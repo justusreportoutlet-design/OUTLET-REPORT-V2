@@ -24,6 +24,7 @@ export interface AnalyticsSummary {
   mtdVariance: number;
   mtdPerformance: number;
   mtdForecastRevenue: number;
+  mtdForecastVariance: number;
   mtdForecastPerformance: number;
   mtdPattyCash: number;
   mtdPattyExpenses: number;
@@ -614,6 +615,7 @@ export function computeAnalytics(
   const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const mtdForecastRevenue =
     mtdRevenue > 0 ? Math.round((mtdRevenue / dayOfMonth) * daysInMonth) : 0;
+  const mtdForecastVariance = mtdForecastRevenue - mtdBudget;
   const mtdForecastPerformance =
     mtdBudget > 0 ? (mtdForecastRevenue / mtdBudget) * 100 : 0;
 
@@ -665,6 +667,7 @@ export function computeAnalytics(
     mtdVariance,
     mtdPerformance,
     mtdForecastRevenue,
+    mtdForecastVariance,
     mtdForecastPerformance,
     mtdPattyCash,
     mtdPattyExpenses,
@@ -718,8 +721,22 @@ export function computeOutletPeriodData(
   const gsiWeights = [100, 75, 50, 25];
   const grStars = [5, 4, 3, 2, 1];
 
+  const year = now.getFullYear();
+  const monthIdx = now.getMonth();
+  const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
+  const todayDay = now.getDate();
+  const sisaHari = Math.max(0, daysInMonth - todayDay);
+  let weekdaySisa = 0;
+  let weekendSisa = 0;
+  for (let d = todayDay + 1; d <= daysInMonth; d++) {
+    const dow = new Date(year, monthIdx, d).getDay();
+    if (dow === 0 || dow === 6) weekendSisa++;
+    else weekdaySisa++;
+  }
+
   type OutletAcc = {
     mtdRev: number;
+    revByDay: Map<number, number>;
     lunchCover: number;
     dinnerCover: number;
     totalCover: number;
@@ -756,6 +773,7 @@ export function computeOutletPeriodData(
 
   const createEmptyAcc = (): OutletAcc => ({
     mtdRev: 0,
+    revByDay: new Map<number, number>(),
     lunchCover: 0,
     dinnerCover: 0,
     totalCover: 0,
@@ -879,6 +897,10 @@ export function computeOutletPeriodData(
           : parseNumericInput(vals[16]) + parseNumericInput(vals[19]);
 
       acc.mtdRev += rev;
+      const dayNum = Number((rec.date ?? '').slice(8, 10));
+      if (Number.isFinite(dayNum) && dayNum >= 1 && dayNum <= daysInMonth) {
+        acc.revByDay.set(dayNum, (acc.revByDay.get(dayNum) ?? 0) + rev);
+      }
       acc.lunchCover += lunchCover;
       acc.dinnerCover += dinnerCover;
       acc.totalCover += totCover;
@@ -999,12 +1021,38 @@ export function computeOutletPeriodData(
     const gsiMtdScore =
       acc.gsiMtdResp > 0 ? acc.gsiMtdWeighted / acc.gsiMtdResp : null;
 
+    const filledDays = Array.from(acc.revByDay.entries());
+    const avgDayRev = filledDays.length > 0 ? acc.mtdRev / filledDays.length : 0;
+    const weekdayEntries = filledDays.filter(([d]) => {
+      const dow = new Date(year, monthIdx, d).getDay();
+      return dow !== 0 && dow !== 6;
+    });
+    const weekendEntries = filledDays.filter(([d]) => {
+      const dow = new Date(year, monthIdx, d).getDay();
+      return dow === 0 || dow === 6;
+    });
+    const avgWeekday =
+      weekdayEntries.length > 0
+        ? weekdayEntries.reduce((s, [, v]) => s + v, 0) / weekdayEntries.length
+        : avgDayRev;
+    const avgWeekend =
+      weekendEntries.length > 0
+        ? weekendEntries.reduce((s, [, v]) => s + v, 0) / weekendEntries.length
+        : avgDayRev;
+    const forecastRemaining = Math.round(
+      weekdaySisa * avgWeekday + weekendSisa * avgWeekend,
+    );
+    const forecastProjected = acc.mtdRev + forecastRemaining;
+
     return {
       name,
       mtdBudget: budgetInfo.mtdBudget,
       periodBudget,
       todayTarget: budgetInfo.todayTarget,
       mtdRev: acc.mtdRev,
+      sisaHari,
+      forecastRemaining,
+      forecastProjected,
       perf,
       lunchCover: acc.lunchCover,
       dinnerCover: acc.dinnerCover,
@@ -1051,6 +1099,14 @@ export function computeOutletPeriodData(
   const totalBudget = cards.reduce((s, r) => s + r.periodBudget, 0);
   const totalTarget = cards.reduce((s, r) => s + r.todayTarget, 0);
   const totalRev = cards.reduce((s, r) => s + r.mtdRev, 0);
+  const totalForecastRemaining = cards.reduce(
+    (s, r) => s + r.forecastRemaining,
+    0,
+  );
+  const totalForecastProjected = cards.reduce(
+    (s, r) => s + r.forecastProjected,
+    0,
+  );
   const totalPerf =
     totalBudget > 0 ? Math.round((totalRev / totalBudget) * 100) : 0;
 
@@ -1133,6 +1189,9 @@ export function computeOutletPeriodData(
       totalBudget,
       totalTarget,
       totalRev,
+      sisaHari,
+      totalForecastRemaining,
+      totalForecastProjected,
       totalPerf,
       totalLunchCover,
       totalDinnerCover,

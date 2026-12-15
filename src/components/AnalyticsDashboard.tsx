@@ -160,13 +160,25 @@ export function AnalyticsDashboard({
   const cardTotals = useMemo(() => {
     let totalMtdRev = 0;
     let totalMtdBudget = 0;
+    let totalMtdCover = 0;
+    let totalForecastProjected = 0;
+    let totalForecastRemaining = 0;
+    let sisaHari = 0;
     for (const card of outletBudgetCards) {
       totalMtdRev += card.mtdRev;
       totalMtdBudget += card.mtdBudget;
+      totalMtdCover += card.totalCover;
+      totalForecastProjected += card.forecastProjected;
+      totalForecastRemaining += card.forecastRemaining;
+      sisaHari = card.sisaHari;
     }
     return {
       totalMtdRev,
       totalMtdBudget,
+      totalMtdCover,
+      totalForecastProjected,
+      totalForecastRemaining,
+      sisaHari,
       totalVariance: totalMtdRev - totalMtdBudget,
     };
   }, [outletBudgetCards]);
@@ -177,9 +189,9 @@ export function AnalyticsDashboard({
   const chartItems = useMemo(
     () => [
       {
-        label: 'Today Rev',
-        value: summary.todayRevenue,
-        color: '#22C55E',
+        label: 'MTD Forecast',
+        value: summary.mtdForecastRevenue,
+        color: '#F59E0B',
       },
       {
         label: 'Today Target',
@@ -304,33 +316,41 @@ export function AnalyticsDashboard({
         </div>
 
         {/* Summary Total Strip */}
-        <div className="mb-4 grid grid-cols-1 gap-2.5 border-y border-slate-200/80 py-3 sm:grid-cols-3">
-          <div className="flex flex-col justify-between">
-            <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
-              Total MTD Budget
-            </span>
-            <span className="mt-0.5 font-mono text-lg font-extrabold text-slate-900 tabular-nums">
-              {formatRupiah(cardTotals.totalMtdBudget)}
-            </span>
-          </div>
+        <div className="mb-4 grid grid-cols-2 gap-3 border-y border-slate-200/80 py-3 sm:grid-cols-3 lg:grid-cols-5">
           <div className="flex flex-col justify-between">
             <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
               Total MTD Revenue
             </span>
             <span
               id="totalMtdRevenue"
-              className="mt-0.5 font-mono text-lg font-extrabold text-[#2563EB] tabular-nums"
+              className="mt-0.5 font-mono text-base font-extrabold text-[#2563EB] tabular-nums sm:text-lg"
             >
               {formatRupiah(cardTotals.totalMtdRev)}
             </span>
           </div>
           <div className="flex flex-col justify-between">
             <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
-              Total Variance vs Budget
+              Total MTD Budget
+            </span>
+            <span className="mt-0.5 font-mono text-base font-extrabold text-[#16A34A] tabular-nums sm:text-lg">
+              {formatRupiah(cardTotals.totalMtdBudget)}
+            </span>
+          </div>
+          <div className="flex flex-col justify-between">
+            <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+              Total MTD Cover
+            </span>
+            <span className="mt-0.5 font-mono text-base font-extrabold text-slate-900 tabular-nums sm:text-lg">
+              {cardTotals.totalMtdCover.toLocaleString('id-ID')} Pax
+            </span>
+          </div>
+          <div className="flex flex-col justify-between">
+            <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+              Variance (MTD vs Budget)
             </span>
             <span
               id="totalVariance"
-              className={`mt-0.5 font-mono text-lg font-extrabold tabular-nums ${
+              className={`mt-0.5 font-mono text-base font-extrabold tabular-nums sm:text-lg ${
                 cardTotals.totalMtdBudget === 0 && cardTotals.totalMtdRev === 0
                   ? 'text-slate-900'
                   : cardTotals.totalVariance >= 0
@@ -343,13 +363,21 @@ export function AnalyticsDashboard({
                 : formatVarianceRupiah(cardTotals.totalVariance)}
             </span>
           </div>
+          <div className="col-span-2 flex flex-col justify-between sm:col-span-1">
+            <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+              Forecast Revenue ({cardTotals.sisaHari} Hari Sisa)
+            </span>
+            <span className="mt-0.5 font-mono text-base font-extrabold text-[#D97706] tabular-nums sm:text-lg">
+              {formatRupiah(cardTotals.totalForecastProjected)}
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {outletBudgetCards.map((item) => {
             const mtdRev = item.mtdRev;
             const mtdBudget = item.mtdBudget;
-            const target = item.todayTarget;
+            const mtdCover = item.totalCover;
             const variance = mtdRev - mtdBudget;
             const persen = mtdBudget > 0 ? (mtdRev / mtdBudget) * 100 : 0;
             const hasData = mtdRev > 0 || mtdBudget > 0;
@@ -365,23 +393,7 @@ export function AnalyticsDashboard({
                   {item.name}
                 </div>
 
-                {/* MTD BUDGET REVENUE */}
-                <div className="mt-3 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-                  MTD BUDGET REVENUE
-                </div>
-                <div className="font-mono text-[22px] leading-tight font-extrabold text-[#16A34A] tabular-nums">
-                  {formatRupiah(mtdBudget)}
-                </div>
-
-                {/* TODAY TARGET */}
-                <div className="mt-3 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-                  TODAY TARGET
-                </div>
-                <div className="font-mono text-[22px] leading-tight font-extrabold text-slate-900 tabular-nums">
-                  {formatRupiah(target)}
-                </div>
-
-                {/* MTD REVENUE (OTOMATIS DARI PENGINPUTAN) */}
+                {/* MTD REVENUE */}
                 <div className="mt-3 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
                   MTD REVENUE
                 </div>
@@ -389,9 +401,25 @@ export function AnalyticsDashboard({
                   {formatRupiah(mtdRev)}
                 </div>
 
-                {/* VARIANCE (MTD REVENUE vs BUDGET) */}
+                {/* MTD BUDGET */}
                 <div className="mt-3 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-                  VARIANCE (MTD REVENUE vs BUDGET)
+                  MTD BUDGET
+                </div>
+                <div className="font-mono text-[22px] leading-tight font-extrabold text-[#16A34A] tabular-nums">
+                  {formatRupiah(mtdBudget)}
+                </div>
+
+                {/* MTD COVER */}
+                <div className="mt-3 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                  MTD COVER
+                </div>
+                <div className="font-mono text-[22px] leading-tight font-extrabold text-slate-900 tabular-nums">
+                  {mtdCover.toLocaleString('id-ID')} Pax
+                </div>
+
+                {/* VARIANCE (MTD REVENUE VS BUDGET) */}
+                <div className="mt-3 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                  VARIANCE (MTD REVENUE VS BUDGET)
                 </div>
                 <div
                   className={`variance-text font-mono text-[22px] leading-tight font-extrabold tabular-nums ${
@@ -455,19 +483,32 @@ export function AnalyticsDashboard({
                     ? `${persen.toFixed(1)}% dari MTD Budget`
                     : '0% dari MTD Budget'}
                 </div>
+
+                {/* FORECAST REVENUE (SISA HARI) */}
+                <div className="mt-3 border-t border-slate-200/80 pt-3">
+                  <div className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                    FORECAST REVENUE (SISA {item.sisaHari} HARI)
+                  </div>
+                  <div className="font-mono text-[22px] leading-tight font-extrabold text-[#D97706] tabular-nums">
+                    {formatRupiah(item.forecastProjected)}
+                  </div>
+                  <div className="mt-0.5 font-mono text-[11px] font-medium text-slate-500 tabular-nums">
+                    Tambahan sisa {item.sisaHari} hari: +{formatRupiah(item.forecastRemaining)}
+                  </div>
+                </div>
               </div>
             );
           })}
         </div>
       </section>
 
-      {/* Grafik Revenue - Today vs MTD */}
+      {/* Grafik Revenue - MTD & Forecast */}
       <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-5">
         <div className="mb-4 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <BarChart3 className="h-4 w-4 text-[#6C3BFF]" />
             <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
-              Grafik Revenue — Today vs MTD
+              Grafik Revenue — MTD &amp; Forecast
             </h2>
           </div>
           <span className="font-mono text-xs text-slate-400 tabular-nums">
@@ -509,7 +550,7 @@ export function AnalyticsDashboard({
         </div>
       </section>
 
-      {/* 1 MATA, 1 AREA: Laporan Analitik Revenue (TODAY, MTD REVENUE, MTD BUDGET, MTD FORECAST REVENUE) */}
+      {/* 1 MATA, 1 AREA: Laporan Analitik Revenue (MTD FORECAST, MTD REVENUE, MTD BUDGET) */}
       <section className="relative rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-6">
         <button
           type="button"
@@ -527,36 +568,36 @@ export function AnalyticsDashboard({
           </h2>
         </div>
 
-        {/* TODAY */}
+        {/* MTD FORECAST */}
         <SectionBand
-          title="TODAY"
-          bgClass="bg-[#F0FDF4]"
-          textClass="text-emerald-800"
-          icon={<TrendingUp className="h-3.5 w-3.5 text-emerald-600" />}
+          title="MTD FORECAST"
+          bgClass="bg-[#FEF3C7]"
+          textClass="text-amber-950"
+          icon={<Sparkles className="h-3.5 w-3.5 text-amber-700" />}
         />
         <div className="px-1">
-          <MetricRow label="Today Revenue" value={formatRupiah(summary.todayRevenue)} />
-          <MetricRow label="Cover" value={`${summary.todayCover} Pax`} />
-          <MetricRow label="Average Check" value={formatRupiah(summary.todayAvgCheck)} />
-          <MetricRow label="Total Discount" value={formatRupiah(summary.todayDiscount)} />
-          <MetricRow label="Today Target" value={formatRupiah(summary.todayTarget)} />
           <MetricRow
-            label="Variance"
-            value={formatVarianceRupiah(summary.todayVariance)}
+            label="MTD Forecast Revenue"
+            value={formatRupiah(summary.mtdForecastRevenue)}
+          />
+          <MetricRow label="MTD Budget" value={formatRupiah(summary.mtdBudget)} />
+          <MetricRow
+            label="Variance vs Budget"
+            value={formatVarianceRupiah(summary.mtdForecastVariance)}
             tone={
-              summary.todayVariance > 0
+              summary.mtdForecastVariance > 0
                 ? 'positive'
-                : summary.todayVariance < 0
+                : summary.mtdForecastVariance < 0
                   ? 'negative'
                   : 'default'
             }
           />
           <MetricRow
             label="Performance"
-            value={`${summary.todayPerformance.toFixed(1)}%`}
+            value={`${summary.mtdForecastPerformance.toFixed(1)}%`}
             tone={
-              summary.todayTarget > 0
-                ? summary.todayPerformance >= 100
+              summary.mtdBudget > 0
+                ? summary.mtdForecastPerformance >= 100
                   ? 'positive'
                   : 'negative'
                 : 'default'
@@ -607,24 +648,6 @@ export function AnalyticsDashboard({
                   : 'negative'
                 : 'default'
             }
-          />
-        </div>
-
-        {/* MTD FORECAST REVENUE */}
-        <SectionBand
-          title="MTD FORECAST REVENUE"
-          bgClass="bg-[#FEF3C7]"
-          textClass="text-amber-950"
-          icon={<Sparkles className="h-3.5 w-3.5 text-amber-700" />}
-        />
-        <div className="px-1">
-          <MetricRow
-            label="MTD Forecast Revenue"
-            value={formatRupiah(summary.mtdForecastRevenue)}
-          />
-          <MetricRow
-            label="Performance"
-            value={`${summary.mtdForecastPerformance.toFixed(1)}%`}
           />
         </div>
 
@@ -740,23 +763,23 @@ export function AnalyticsDashboard({
         onOpenMenuReport={(menuId) => onOpenMenuReport(menuId)}
       />
 
-      {/* TODAY TARGET */}
+      {/* MTD FORECAST VS BUDGET */}
       <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-5">
         <div className="mb-2 flex items-center gap-2">
-          <Target className="h-4 w-4 text-[#3B5BDB]" />
+          <TrendingUp className="h-4 w-4 text-[#D97706]" />
           <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
-            Today Target
+            MTD Forecast
           </h2>
         </div>
-        <MetricRow label="Today Target" value={formatRupiah(summary.todayTarget)} />
-        <MetricRow label="Today Revenue" value={formatRupiah(summary.todayRevenue)} />
+        <MetricRow label="MTD Budget" value={formatRupiah(summary.mtdBudget)} />
+        <MetricRow label="MTD Forecast" value={formatRupiah(summary.mtdForecastRevenue)} />
         <MetricRow
           label="Kurang / Lebih"
-          value={formatVarianceRupiah(summary.todayVariance)}
+          value={formatVarianceRupiah(summary.mtdForecastVariance)}
           tone={
-            summary.todayVariance > 0
+            summary.mtdForecastVariance > 0
               ? 'positive'
-              : summary.todayVariance < 0
+              : summary.mtdForecastVariance < 0
                 ? 'negative'
                 : 'default'
           }
