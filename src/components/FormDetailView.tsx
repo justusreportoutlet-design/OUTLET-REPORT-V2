@@ -130,9 +130,9 @@ export function FormDetailView({
     }
 
     if (editingRecord && editingRecord.menu === menu.id) {
-      const resolvedOutlet = isOutletLocked
-        ? lockedOutlet
-        : (editingRecord.outlet || defaultOutlet);
+      const resolvedOutlet =
+        editingRecord.outlet?.trim() ||
+        (isOutletLocked ? lockedOutlet : defaultOutlet);
       const resolvedDate = editingRecord.date || getTodayDateString();
       setOutlet(resolvedOutlet);
       setDate(resolvedDate);
@@ -457,7 +457,12 @@ export function FormDetailView({
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    const trimmedOutlet = isOutletLocked ? lockedOutlet : outlet.trim();
+    const trimmedOutlet =
+      isEditing && editingRecord?.outlet?.trim()
+        ? editingRecord.outlet.trim()
+        : isOutletLocked
+          ? lockedOutlet
+          : outlet.trim();
     if (!trimmedOutlet) {
       setOutletError('Pilih Nama Outlet terlebih dahulu sebelum mengirim form.');
       outletSelectRef.current?.focus();
@@ -466,6 +471,7 @@ export function FormDetailView({
 
     const activeUser = getActiveSessionUser();
     const record: SubmissionRecord = {
+      ...(isEditing && editingRecord?.id ? { id: editingRecord.id } : {}),
       menu: menu.id,
       label: menu.label,
       outlet: trimmedOutlet,
@@ -538,7 +544,9 @@ export function FormDetailView({
       const existing: SubmissionRecord[] = existingRaw ? JSON.parse(existingRaw) : [];
       if (isEditing && editingRecord) {
         const matchIdx = existing.findIndex(
-          (r) => r.menu === editingRecord.menu && r.ts === editingRecord.ts,
+          (r) =>
+            (editingRecord.id && r.id === editingRecord.id) ||
+            (r.menu === editingRecord.menu && r.ts === editingRecord.ts),
         );
         if (matchIdx >= 0) {
           existing[matchIdx] = record;
@@ -800,20 +808,36 @@ export function FormDetailView({
             <select
               ref={outletSelectRef}
               id="outlet-input"
-              value={isOutletLocked ? lockedOutlet : outlet}
-              disabled={isOutletLocked}
+              value={
+                isEditing
+                  ? outlet || editingRecord?.outlet || lockedOutlet
+                  : isOutletLocked
+                    ? lockedOutlet
+                    : outlet
+              }
+              disabled={isOutletLocked || isEditing}
               onChange={(e) => handleOutletChange(e.target.value)}
               aria-invalid={Boolean(outletError)}
               className={`min-h-[46px] w-full rounded-xl border px-4 py-3 text-sm transition-colors focus:outline-none ${
-                isOutletLocked
+                isOutletLocked || isEditing
                   ? 'cursor-not-allowed border-[#C7D2FE] bg-[#EEF2FF] font-bold text-[#1E2A8A]'
                   : outletError
                     ? 'border-red-500 bg-[#F4F5F9] font-medium text-slate-900 focus:border-red-500 focus:bg-white'
                     : 'border-slate-200 bg-[#F4F5F9] font-medium text-slate-900 focus:border-[#6C3BFF] focus:bg-white'
               }`}
             >
-              {isOutletLocked ? (
-                <option value={lockedOutlet}>{lockedOutlet}</option>
+              {isOutletLocked || isEditing ? (
+                <option
+                  value={
+                    isEditing
+                      ? outlet || editingRecord?.outlet || lockedOutlet
+                      : lockedOutlet
+                  }
+                >
+                  {isEditing
+                    ? outlet || editingRecord?.outlet || lockedOutlet
+                    : lockedOutlet}
+                </option>
               ) : (
                 <>
                   <option value="">
