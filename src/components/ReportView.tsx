@@ -10,6 +10,7 @@ import {
   Lock,
   ShoppingBag,
   Smile,
+  Tag,
   Trash2,
   User,
   Users,
@@ -21,11 +22,13 @@ import {
 } from '../data/menus';
 import type { SubmissionRecord } from '../types/report';
 import {
+  BACKUP_DISCOUNT_VAL_INDEX,
   EYE_REPORT_PERIODS,
   REPORT_FILTER_EVENT,
   buildWaClosingText,
   buildWaLunchText,
   computeAnalytics,
+  computeBackupDiscountTotals,
   computeOutletPeriodData,
   formatDateRangeLabelID,
   formatRupiah,
@@ -440,6 +443,8 @@ export function ReportView({
     let discDBS = 0;
     let discMember = 0;
     let discSatisfaction = 0;
+    let discBackup = 0;
+    const backupByName = new Map<string, number>();
     let grab = 0;
     let gofood = 0;
     let takeaway = 0;
@@ -490,6 +495,18 @@ export function ReportView({
       discMember += justusClosing > 0 ? justusClosing : justusLunch;
 
       discSatisfaction += parseNumericInput(vals[51]);
+      const backupTotals = computeBackupDiscountTotals(
+        vals[BACKUP_DISCOUNT_VAL_INDEX],
+      );
+      discBackup += backupTotals.closingTotal;
+      for (const bItem of backupTotals.items) {
+        if (bItem.closing > 0) {
+          backupByName.set(
+            bItem.name,
+            (backupByName.get(bItem.name) ?? 0) + bItem.closing,
+          );
+        }
+      }
 
       grab +=
         (vals[74] ?? '').trim() !== ''
@@ -520,7 +537,11 @@ export function ReportView({
       discMega +
       discDBS +
       discMember +
-      resolvedSatisfaction;
+      resolvedSatisfaction +
+      discBackup;
+    const backupItems = Array.from(backupByName.entries()).map(
+      ([name, amount]) => ({ name, amount }),
+    );
 
     return {
       targetDate,
@@ -535,6 +556,8 @@ export function ReportView({
       discDBS,
       discMember,
       discSatisfaction: resolvedSatisfaction,
+      discBackup,
+      backupItems,
       totalDisc,
       grab,
       gofood,
@@ -885,9 +908,12 @@ export function ReportView({
 
     for (const r of targetRecords) {
       const vals = r.vals ?? [];
+      const recBackup = computeBackupDiscountTotals(
+        vals[BACKUP_DISCOUNT_VAL_INDEX],
+      );
       revenue += parseNumericInput(vals[1]);
       cover += parseNumericInput(vals[2]);
-      discount += parseNumericInput(vals[3]);
+      discount += Math.max(0, parseNumericInput(vals[3]) - recBackup.lunchTotal);
       grabFood += parseNumericInput(vals[14]);
       goFood += parseNumericInput(vals[15]);
       takeAway += parseNumericInput(vals[16]);
@@ -930,9 +956,12 @@ export function ReportView({
     for (const r of monthRecords) {
       if (r.date) uniqueDates.add(r.date);
       const vals = r.vals ?? [];
+      const recBackup = computeBackupDiscountTotals(
+        vals[BACKUP_DISCOUNT_VAL_INDEX],
+      );
       mtdRevenue += parseNumericInput(vals[1]);
       mtdCover += parseNumericInput(vals[2]);
-      mtdDiscount += parseNumericInput(vals[3]);
+      mtdDiscount += Math.max(0, parseNumericInput(vals[3]) - recBackup.lunchTotal);
     }
 
     const resolvedOutlet =
@@ -1043,9 +1072,13 @@ export function ReportView({
       const closingC = parseNumericInput(vals[12]);
       const closingD = parseNumericInput(vals[13]);
 
+      const recBackup = computeBackupDiscountTotals(
+        vals[BACKUP_DISCOUNT_VAL_INDEX],
+      );
       revenue += closingR > 0 ? closingR : lunchRev + dinnerRev;
       cover += closingC > 0 ? closingC : lunchCov + dinnerCov;
-      discount += closingD > 0 ? closingD : lunchDsc + dinnerDsc;
+      const rawDisc = closingD > 0 ? closingD : lunchDsc + dinnerDsc;
+      discount += Math.max(0, rawDisc - recBackup.closingTotal);
 
       grabFood +=
         (vals[74] ?? '').trim() !== ''
@@ -1127,9 +1160,13 @@ export function ReportView({
       const cCov = parseNumericInput(vals[12]);
       const cDsc = parseNumericInput(vals[13]);
 
+      const recBackup = computeBackupDiscountTotals(
+        vals[BACKUP_DISCOUNT_VAL_INDEX],
+      );
       mtdRevenue += cRev > 0 ? cRev : lRev + dRev;
       mtdCover += cCov > 0 ? cCov : lCov + dCov;
-      mtdDiscount += cDsc > 0 ? cDsc : lDsc + dDsc;
+      const rawMtdDisc = cDsc > 0 ? cDsc : lDsc + dDsc;
+      mtdDiscount += Math.max(0, rawMtdDisc - recBackup.closingTotal);
     }
 
     let inputNonFood = nonFoodTexts.join(', ');
@@ -2139,6 +2176,32 @@ export function ReportView({
                       Rp {dailyReportDetail.discSatisfaction.toLocaleString('id-ID')}
                     </span>
                   </div>
+                  {dailyReportDetail.backupItems.length > 0 ? (
+                    dailyReportDetail.backupItems.map((bItem, bIdx) => (
+                      <div
+                        key={`backup-summary-${bIdx}-${bItem.name}`}
+                        className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200 py-2.5 text-sm text-slate-600"
+                      >
+                        <span className="flex items-center gap-2">
+                          <Tag className="h-3.5 w-3.5 text-[#6C3BFF]" />
+                          {bItem.name}
+                        </span>
+                        <span className="font-mono font-bold text-[#DC2626] tabular-nums">
+                          Rp {bItem.amount.toLocaleString('id-ID')}
+                        </span>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200 py-2.5 text-sm text-slate-600">
+                      <span className="flex items-center gap-2">
+                        <Tag className="h-3.5 w-3.5 text-[#6C3BFF]" />
+                        Discount Cadangan
+                      </span>
+                      <span className="font-mono font-bold text-[#DC2626] tabular-nums">
+                        Rp {dailyReportDetail.discBackup.toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200 py-2.5 text-sm font-extrabold text-[#1E2A8A]">
                     <span>Total Discount</span>
                     <span className="font-mono font-extrabold text-[#DC2626] tabular-nums">

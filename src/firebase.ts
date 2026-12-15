@@ -8,12 +8,12 @@ import {
 } from 'firebase/firestore';
 
 export const firebaseConfig = {
-  apiKey: 'AIzaSyAzPfZjLvz3DK1XWGb_rUC1VzPGeJsbUEk',
-  authDomain: 'outlet-report.firebaseapp.com',
-  projectId: 'outlet-report',
-  storageBucket: 'outlet-report.firebasestorage.app',
-  messagingSenderId: '204679117907',
-  appId: '1:204679117907:web:c9438c0985a2a5645f9aa6',
+  apiKey: 'AIzaSyAblkP8P0n4NbmVF5fBWOS-o_SxjARR9V0',
+  authDomain: 'outlet-report-v2.firebaseapp.com',
+  projectId: 'outlet-report-v2',
+  storageBucket: 'outlet-report-v2.firebasestorage.app',
+  messagingSenderId: '360776315101',
+  appId: '1:360776315101:web:eebcc987ca69f9166d2b34',
 };
 
 export const app: FirebaseApp = initializeApp(firebaseConfig);

@@ -38,7 +38,11 @@ import {
   saveMtdBudgetAmount,
   type MtdBudgetPeriodData,
 } from '../utils/mtdBudgetPeriod';
-import { parseNumericInput, saveInvestorTx } from '../utils/analytics';
+import {
+  BACKUP_DISCOUNT_VAL_INDEX,
+  parseNumericInput,
+  saveInvestorTx,
+} from '../utils/analytics';
 import { syncLocalArrayStoreToCloud } from '../utils/cloudSync';
 
 interface FormDetailViewProps {
@@ -87,7 +91,7 @@ export function FormDetailView({
   const [values, setValues] = useState<string[]>(() =>
     menu.id === 'dailyRevenue'
       ? createInitialDailyRevenueValues(
-          (menu.fields ?? []).length,
+          Math.max((menu.fields ?? []).length, BACKUP_DISCOUNT_VAL_INDEX + 1),
           undefined,
           lockedOutlet || defaultOutlet,
         )
@@ -130,7 +134,15 @@ export function FormDetailView({
         setDate(resolvedDate);
         const investorDefaults =
           menu.id === 'dailyRevenue' ? loadMonthlyInvestorNames() : null;
-        const loadedValues = (menu.fields ?? []).map((_, idx) => {
+        const targetFieldLength =
+          menu.id === 'dailyRevenue'
+            ? Math.max(
+                (menu.fields ?? []).length,
+                parsed.vals?.length ?? 0,
+                BACKUP_DISCOUNT_VAL_INDEX + 1,
+              )
+            : (menu.fields ?? []).length;
+        const loadedValues = Array.from({ length: targetFieldLength }, (_, idx) => {
           const savedVal = parsed.vals?.[idx];
           if (savedVal && savedVal.trim() !== '') return savedVal;
           if (menu.id === 'dailyRevenue') {
@@ -198,7 +210,11 @@ export function FormDetailView({
         setDate(todayStr);
         setValues(
           menu.id === 'dailyRevenue'
-            ? createInitialDailyRevenueValues((menu.fields ?? []).length, todayStr, defaultOutlet)
+            ? createInitialDailyRevenueValues(
+                Math.max((menu.fields ?? []).length, BACKUP_DISCOUNT_VAL_INDEX + 1),
+                todayStr,
+                defaultOutlet,
+              )
             : (menu.fields ?? []).map(() => ''),
         );
         setMatrixValues(createEmptyMatrix(menu));
@@ -210,7 +226,11 @@ export function FormDetailView({
       setDate(todayStr);
       setValues(
         menu.id === 'dailyRevenue'
-          ? createInitialDailyRevenueValues((menu.fields ?? []).length, todayStr, defaultOutlet)
+          ? createInitialDailyRevenueValues(
+              Math.max((menu.fields ?? []).length, BACKUP_DISCOUNT_VAL_INDEX + 1),
+              todayStr,
+              defaultOutlet,
+            )
           : (menu.fields ?? []).map(() => ''),
       );
       setMatrixValues(createEmptyMatrix(menu));
@@ -353,7 +373,11 @@ export function FormDetailView({
     setDate(todayStr);
     setValues(
       menu.id === 'dailyRevenue'
-        ? createInitialDailyRevenueValues((menu.fields ?? []).length, todayStr, defaultOutlet)
+        ? createInitialDailyRevenueValues(
+            Math.max((menu.fields ?? []).length, BACKUP_DISCOUNT_VAL_INDEX + 1),
+            todayStr,
+            defaultOutlet,
+          )
         : (menu.fields ?? []).map(() => ''),
     );
     setMatrixValues(createEmptyMatrix(menu));
@@ -465,7 +489,11 @@ export function FormDetailView({
     const todayStr = getTodayDateString();
     setValues(
       menu.id === 'dailyRevenue'
-        ? createInitialDailyRevenueValues((menu.fields ?? []).length, todayStr, defaultOutlet)
+        ? createInitialDailyRevenueValues(
+            Math.max((menu.fields ?? []).length, BACKUP_DISCOUNT_VAL_INDEX + 1),
+            todayStr,
+            defaultOutlet,
+          )
         : (menu.fields ?? []).map(() => ''),
     );
     setMatrixValues(createEmptyMatrix(menu));

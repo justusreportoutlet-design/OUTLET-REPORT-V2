@@ -938,6 +938,7 @@ export function AnalyticsDetailModal({
                   'DBS',
                   'MEMBERSHIP',
                   'SATISFACTION',
+                  'CADANGAN',
                   'TOTAL',
                 ]}
                 rows={outletPeriodData.cards.map((row) => ({
@@ -950,6 +951,7 @@ export function AnalyticsDetailModal({
                     { text: formatRupiah(row.discDBS) },
                     { text: formatRupiah(row.discMember) },
                     { text: formatRupiah(row.discSatisfaction) },
+                    { text: formatRupiah(row.discBackup) },
                     {
                       text: formatRupiah(row.discTotal),
                       className: 'font-extrabold text-[#DC2626]',
@@ -964,12 +966,41 @@ export function AnalyticsDetailModal({
                   { text: formatRupiah(outletPeriodData.totals.totalDiscDBS) },
                   { text: formatRupiah(outletPeriodData.totals.totalDiscMember) },
                   { text: formatRupiah(outletPeriodData.totals.totalDiscSatisfaction) },
+                  { text: formatRupiah(outletPeriodData.totals.totalDiscBackup) },
                   {
                     text: formatRupiah(outletPeriodData.totals.totalDiscAll),
                     className: 'text-[#DC2626]',
                   },
                 ]}
               />
+
+              {outletPeriodData.cards.some((row) => row.backupBreakdown.length > 0) && (
+                <ModalCategoryTable
+                  title={`RINCIAN DISCOUNT CADANGAN · ${pTag}`}
+                  columns={['OUTLET', 'NAMA DISCOUNT', 'NOMINAL']}
+                  rows={outletPeriodData.cards.flatMap((row) =>
+                    row.backupBreakdown.map((item, bIdx) => ({
+                      key: `disc-backup-${period}-${row.name}-${bIdx}-${item.name}`,
+                      cells: [
+                        { text: row.name },
+                        { text: item.name },
+                        {
+                          text: formatRupiah(item.amount),
+                          className: 'font-bold text-[#DC2626]',
+                        },
+                      ],
+                    })),
+                  )}
+                  totalRow={[
+                    { text: 'TOTAL DISCOUNT CADANGAN' },
+                    { text: '-' },
+                    {
+                      text: formatRupiah(outletPeriodData.totals.totalDiscBackup),
+                      className: 'text-[#DC2626]',
+                    },
+                  ]}
+                />
+              )}
 
               <ModalCategoryTable
                 title={`ONLINE & TAKE AWAY PER OUTLET · ${pTag}`}

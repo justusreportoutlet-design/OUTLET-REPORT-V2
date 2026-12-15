@@ -6,24 +6,31 @@ import {
   CreditCard,
   FileText,
   Moon,
+  Plus,
   Receipt,
   Settings2,
   Smile,
   Sun,
+  Tag,
+  Trash2,
   User,
   Users,
   Wallet,
 } from 'lucide-react';
 import {
+  BACKUP_DISCOUNT_VAL_INDEX,
   buildWaClosingText,
   buildWaLunchText,
+  computeBackupDiscountTotals,
   formatRupiah,
   formatWaLunchDateStr,
   getCustomerSatisfactionBillTotals,
   getTodayDateISO,
   getTodayInvestorTx,
   loadAllSubmissions,
+  parseBackupDiscounts,
   parseNumericInput,
+  type BackupDiscountEntry,
 } from '../utils/analytics';
 import {
   getDailyTargetForDate,
@@ -318,13 +325,18 @@ export function recomputeDailyRevenueValues(
       : '';
   const megaCustom = parseNumericInput(updated[73]);
 
-  // 4. Discounts Auto (CEO + Investor 1..3 + Justus + DBS + Mega + Custom)
-  const hasAnyLunchDisc = [27, 32, 37, 42, 55, 62, 65, 70, 73].some(
-    (idx) => (updated[idx] ?? '').trim() !== '',
+  // 4. Discounts Auto (CEO + Investor 1..3 + Justus + DBS + Mega + Custom + Cadangan)
+  const backupTotals = computeBackupDiscountTotals(
+    updated[BACKUP_DISCOUNT_VAL_INDEX],
   );
-  const hasAnyClosingDisc = [29, 34, 39, 44, 57, 64, 65, 72, 73].some(
-    (idx) => (updated[idx] ?? '').trim() !== '',
-  );
+  const hasAnyLunchDisc =
+    [27, 32, 37, 42, 55, 62, 65, 70, 73].some(
+      (idx) => (updated[idx] ?? '').trim() !== '',
+    ) || backupTotals.hasLunchInput;
+  const hasAnyClosingDisc =
+    [29, 34, 39, 44, 57, 64, 65, 72, 73].some(
+      (idx) => (updated[idx] ?? '').trim() !== '',
+    ) || backupTotals.hasClosingInput;
 
   const lunchDisc =
     ceoLunch +
@@ -335,7 +347,8 @@ export function recomputeDailyRevenueValues(
     dbsRevLunch +
     megaRevLunch +
     dbsCustom +
-    megaCustom;
+    megaCustom +
+    backupTotals.lunchTotal;
   const closingDisc =
     ceoClosing +
     inv1Closing +
@@ -345,7 +358,8 @@ export function recomputeDailyRevenueValues(
     dbsRevClosing +
     megaRevClosing +
     dbsCustom +
-    megaCustom;
+    megaCustom +
+    backupTotals.closingTotal;
 
   updated[3] = hasAnyLunchDisc ? String(lunchDisc) : '';
   updated[13] = hasAnyClosingDisc ? String(closingDisc) : '';
@@ -534,6 +548,13 @@ export function DailyRevenueFormFields({
   const megaRevClosing = parseNumericInput(values[72]);
   const megaCustom = parseNumericInput(values[73]);
 
+  const backupRaw = values[BACKUP_DISCOUNT_VAL_INDEX];
+  const backupEntries = useMemo(() => parseBackupDiscounts(backupRaw), [backupRaw]);
+  const backupTotals = useMemo(
+    () => computeBackupDiscountTotals(backupRaw),
+    [backupRaw],
+  );
+
   const activePromoCount =
     (promoControl.dbsActive ? 1 : 0) + (promoControl.megaActive ? 1 : 0);
 
@@ -553,6 +574,8 @@ export function DailyRevenueFormFields({
     let mtdDinnerRev = 0;
     let mtdDinnerCover = 0;
     let mtdDinnerDisc = 0;
+    let waMtdLunchDisc = 0;
+    let waMtdDinnerDisc = 0;
     const uniqueDates = new Set<string>();
     let hasActiveDateSaved = false;
 
@@ -586,12 +609,24 @@ export function DailyRevenueFormFields({
             ? Math.max(0, cDisc - lDisc)
             : 0;
 
+      const recBackup = computeBackupDiscountTotals(
+        vals[BACKUP_DISCOUNT_VAL_INDEX],
+      );
+      const waLDisc = Math.max(0, lDisc - recBackup.lunchTotal);
+      const waCDisc = cDisc > 0 ? Math.max(0, cDisc - recBackup.closingTotal) : 0;
+      const waDDisc =
+        waCDisc > 0
+          ? Math.max(0, waCDisc - waLDisc)
+          : Math.max(0, dDisc - recBackup.dinnerTotal);
+
       mtdLunchRev += lRev;
       mtdLunchCover += lPax;
       mtdLunchDisc += lDisc;
       mtdDinnerRev += dRev;
       mtdDinnerCover += dPax;
       mtdDinnerDisc += dDisc;
+      waMtdLunchDisc += waLDisc;
+      waMtdDinnerDisc += waDDisc;
     }
 
     if (
@@ -605,6 +640,8 @@ export function DailyRevenueFormFields({
       mtdDinnerRev += dinnerRev;
       mtdDinnerCover += dinnerPax;
       mtdDinnerDisc += dinnerDisc;
+      waMtdLunchDisc += Math.max(0, lunchDisc - backupTotals.lunchTotal);
+      waMtdDinnerDisc += Math.max(0, dinnerDisc - backupTotals.dinnerTotal);
     }
 
     const mtdRev = mtdLunchRev + mtdDinnerRev;
@@ -623,6 +660,8 @@ export function DailyRevenueFormFields({
       mtdDinnerCover,
       mtdDinnerAvgCheck: mtdDinnerCover ? Math.round(mtdDinnerRev / mtdDinnerCover) : 0,
       mtdDinnerDisc,
+      waMtdLunchDisc,
+      waMtdDinnerDisc,
       avgDayLunch: Math.round(mtdLunchRev / days),
       avgDayDinner: Math.round(mtdDinnerRev / days),
       avgDayClosing: Math.round(mtdRev / days),
@@ -638,7 +677,39 @@ export function DailyRevenueFormFields({
     dinnerDisc,
     closingRev,
     closingPax,
+    backupTotals,
   ]);
+
+  const saveBackupEntries = (entries: BackupDiscountEntry[]) => {
+    onChange(
+      BACKUP_DISCOUNT_VAL_INDEX,
+      entries.length > 0 ? JSON.stringify(entries) : '',
+    );
+  };
+
+  const handleAddBackupDiscount = () => {
+    const nextNum = backupEntries.length + 1;
+    const nextEntry: BackupDiscountEntry = {
+      id: `bd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: `Discount Cadangan ${nextNum}`,
+      lunch: '',
+      closing: '',
+    };
+    saveBackupEntries([...backupEntries, nextEntry]);
+  };
+
+  const handleUpdateBackupDiscount = (
+    id: string,
+    patch: Partial<Omit<BackupDiscountEntry, 'id'>>,
+  ) => {
+    saveBackupEntries(
+      backupEntries.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+    );
+  };
+
+  const handleRemoveBackupDiscount = (id: string) => {
+    saveBackupEntries(backupEntries.filter((item) => item.id !== id));
+  };
 
   const handlePromoControlUpdate = (patch: Partial<PromoControlConfig>) => {
     const next = { ...promoControl, ...patch };
@@ -696,18 +767,20 @@ export function DailyRevenueFormFields({
       const lunchDineIn = Math.max(0, lunchRev - gofoodLunch - grabLunch - taLunch);
       const pettyCashVal = (values[7] ?? '').trim() !== '' ? parseNumericInput(values[7]) : 1500000;
 
+      const waLunchDisc = Math.max(0, lunchDisc - backupTotals.lunchTotal);
+
       text = buildWaLunchText({
         outlet: resolvedOutlet,
         dateStr: formatWaLunchDateStr(date),
         revenue: lunchRev,
         cover: lunchPax,
         avg: lunchAvg,
-        discount: lunchDisc,
+        discount: waLunchDisc,
         mtdRevenue: mtdTopSummary.mtdLunchRev,
         mtdCover: mtdTopSummary.mtdLunchCover,
         mtdAvg: mtdTopSummary.mtdLunchAvgCheck,
         mtdAvgPerDay: mtdTopSummary.avgDayLunch,
-        mtdDiscount: mtdTopSummary.mtdLunchDisc,
+        mtdDiscount: mtdTopSummary.waMtdLunchDisc,
         dineIn: lunchDineIn,
         takeAway: taLunch,
         goFood: gofoodLunch,
@@ -726,9 +799,10 @@ export function DailyRevenueFormFields({
         setor: parseNumericInput(values[8]),
       });
     } else if (scope === 'dinner') {
+      const waDinnerDisc = Math.max(0, dinnerDisc - backupTotals.dinnerTotal);
       text = [
         `REPORT DINNER - ${outletLabel} (${date})`,
-        `DINNER REV: ${formatRupiah(dinnerRev)} | PAX: ${dinnerPax} | DISC: ${formatRupiah(dinnerDisc)}`,
+        `DINNER REV: ${formatRupiah(dinnerRev)} | PAX: ${dinnerPax} | DISC: ${formatRupiah(waDinnerDisc)}`,
         `GO-FOOD: ${formatRupiah(gofoodDinner)} | GRABFOOD: ${formatRupiah(grabDinner)} | TAKE AWAY: ${formatRupiah(taDinner)}`,
         `JUSTUS MEMBERSHIP: ${formatRupiah(justusRevDinner)} (${justusCoverDinner} Pax)`,
         `${dbsLabel}: ${formatRupiah(dbsRevDinner)} (${dbsCoverDinner} Pax)`,
@@ -806,18 +880,20 @@ export function DailyRevenueFormFields({
         }
       }
 
+      const waClosingDisc = Math.max(0, closingDisc - backupTotals.closingTotal);
+
       text = buildWaClosingText({
         outlet: resolvedOutlet,
         dateStr: formatWaLunchDateStr(date),
         revenue: closingRev,
         cover: closingPax,
         avg: closingAvg,
-        discount: closingDisc,
+        discount: waClosingDisc,
         mtdRevenue: mtdTopSummary.mtdRev,
         mtdCover: mtdTopSummary.mtdCover,
         mtdAvg: mtdTopSummary.mtdAvgCheck,
         mtdAvgPerDay: mtdTopSummary.avgDayClosing,
-        mtdDiscount: mtdTopSummary.mtdLunchDisc + mtdTopSummary.mtdDinnerDisc,
+        mtdDiscount: mtdTopSummary.waMtdLunchDisc + mtdTopSummary.waMtdDinnerDisc,
         dineIn: totalDineIn,
         takeAway: totalTakeAway,
         goFood: totalGoFood,
@@ -2398,6 +2474,165 @@ export function DailyRevenueFormFields({
               </div>
             );
           })}
+
+          {/* DISCOUNT CADANGAN (MANUAL LUNC & CLOSING - MASUK REPORT, TIDAK MASUK COPY WA) */}
+          <div className="mt-4 border-t border-slate-200/80 pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="flex items-center gap-1.5 text-[13px] font-extrabold tracking-wider text-[#1E2A8A] uppercase">
+                  <Tag className="h-4 w-4 text-[#6C3BFF]" />
+                  <span>DISCOUNT CADANGAN</span>
+                </h4>
+                <p className="mt-0.5 text-[11px] font-medium text-slate-500">
+                  Nama bebas diganti manual · Masuk ke Report, tidak masuk template Copy WA
+                </p>
+              </div>
+              <button
+                type="button"
+                id="btnAddBackupDiscount"
+                onClick={handleAddBackupDiscount}
+                className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-[#6C3BFF] px-3.5 py-2 text-xs font-extrabold whitespace-nowrap text-white shadow-xs transition-colors hover:bg-[#5B2BE8] active:scale-[0.99]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Tambah Discount Cadangan</span>
+              </button>
+            </div>
+
+            {backupEntries.length === 0 ? (
+              <div className="mt-3 rounded-[14px] border border-dashed border-slate-300 bg-[#F4F5F9]/70 px-3.5 py-3 text-xs text-slate-500">
+                Belum ada discount cadangan. Klik{' '}
+                <span className="font-bold text-[#1E2A8A]">Tambah Discount Cadangan</span>{' '}
+                untuk input discount tambahan di luar daftar promo utama.
+              </div>
+            ) : (
+              <div className="mt-3 space-y-3">
+                {backupEntries.map((entry, idx) => {
+                  const computed = backupTotals.items[idx];
+                  const displayName = entry.name.trim() || `DISCOUNT CADANGAN ${idx + 1}`;
+                  const rowClosing = computed?.closing ?? 0;
+                  const rowDinner = computed?.dinner ?? 0;
+
+                  return (
+                    <div
+                      key={entry.id}
+                      className="rounded-[14px] border border-slate-200/80 bg-[#F4F5F9] p-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <b className="flex min-w-0 items-center gap-1.5 text-xs font-extrabold text-[#1E2A8A]">
+                          <Tag className="h-3.5 w-3.5 shrink-0 text-[#6C3BFF]" />
+                          <span className="truncate uppercase">{displayName}</span>
+                        </b>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <span className="rounded-full bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-extrabold whitespace-nowrap text-[#1E2A8A] tabular-nums">
+                            Total: Rp {rowClosing.toLocaleString('id-ID')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveBackupDiscount(entry.id)}
+                            aria-label={`Hapus ${displayName}`}
+                            title="Hapus discount cadangan"
+                            className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-rose-200 bg-white text-rose-600 transition-colors hover:bg-rose-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <input
+                        id={`dr_backupName_${idx}`}
+                        type="text"
+                        aria-label={`Nama Discount Cadangan ${idx + 1}`}
+                        value={entry.name}
+                        onChange={(e) =>
+                          handleUpdateBackupDiscount(entry.id, { name: e.target.value })
+                        }
+                        placeholder="Ketik nama discount cadangan..."
+                        className="my-2.5 min-h-[40px] w-full rounded-[10px] border border-slate-200/80 bg-white px-3 py-2 text-sm font-extrabold text-slate-900 outline-none transition-colors placeholder:font-medium placeholder:text-slate-400 focus:border-[#6C3BFF]"
+                      />
+
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        <div className="rounded-xl border border-slate-200/80 bg-white p-2.5">
+                          <label
+                            htmlFor={`dr_backupLunch_${idx}`}
+                            className="flex flex-wrap items-center gap-1 text-[9px] font-bold text-slate-500 uppercase"
+                          >
+                            <span>LUNCH</span>
+                            <span className="rounded-full bg-[#DCFCE7] px-1.5 py-0.5 text-[8px] font-extrabold text-[#166534]">
+                              MANUAL
+                            </span>
+                          </label>
+                          <input
+                            id={`dr_backupLunch_${idx}`}
+                            type="number"
+                            min="0"
+                            inputMode="numeric"
+                            aria-label={`${displayName} Lunch`}
+                            value={entry.lunch}
+                            onChange={(e) =>
+                              handleUpdateBackupDiscount(entry.id, {
+                                lunch: e.target.value,
+                              })
+                            }
+                            placeholder="RP 0"
+                            className="w-full bg-transparent pt-1 font-mono text-base font-extrabold text-slate-900 outline-none tabular-nums placeholder-slate-300"
+                          />
+                        </div>
+
+                        <div className="rounded-xl border border-slate-200/80 bg-white p-2.5">
+                          <label
+                            htmlFor={`dr_backupClosing_${idx}`}
+                            className="flex flex-wrap items-center gap-1 text-[9px] font-bold text-slate-500 uppercase"
+                          >
+                            <span>CLOSING</span>
+                            <span className="rounded-full bg-[#DBEAFE] px-1.5 py-0.5 text-[8px] font-extrabold text-[#1E40AF]">
+                              MANUAL
+                            </span>
+                          </label>
+                          <input
+                            id={`dr_backupClosing_${idx}`}
+                            type="number"
+                            min="0"
+                            inputMode="numeric"
+                            aria-label={`${displayName} Closing`}
+                            value={entry.closing}
+                            onChange={(e) =>
+                              handleUpdateBackupDiscount(entry.id, {
+                                closing: e.target.value,
+                              })
+                            }
+                            placeholder="RP 0"
+                            className="w-full bg-transparent pt-1 font-mono text-base font-extrabold text-slate-900 outline-none tabular-nums placeholder-slate-300"
+                          />
+                        </div>
+
+                        <div className="rounded-xl border border-indigo-200/70 bg-[#EEF2FF] p-2.5">
+                          <label
+                            htmlFor={`dr_backupDinner_${idx}`}
+                            className="flex flex-wrap items-center gap-1 text-[9px] font-bold text-[#1E2A8A] uppercase"
+                          >
+                            <span>DINNER</span>
+                            <span className="rounded-full bg-[#FEF3C7] px-1.5 py-0.5 text-[8px] font-extrabold text-[#92400E]">
+                              AUTO / BLOCK
+                            </span>
+                          </label>
+                          <input
+                            id={`dr_backupDinner_${idx}`}
+                            type="text"
+                            readOnly
+                            tabIndex={-1}
+                            onFocus={(e) => e.currentTarget.blur()}
+                            aria-label={`${displayName} Dinner Auto`}
+                            value={formatRupiah(rowDinner)}
+                            className="w-full cursor-not-allowed select-none bg-transparent pt-1 font-mono text-base font-extrabold text-[#1E2A8A] outline-none tabular-nums"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* RIGHT: CUSTOMER SATISFACTION + NOTES */}

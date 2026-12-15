@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BarChart3,
   CalendarDays,
+  CheckCircle2,
   CreditCard,
   Eye,
   Lock,
@@ -91,9 +93,12 @@ export function AnalyticsDashboard({
   const [dateRange, setDateRange] = useState<ReportDateRange | null>(() =>
     getReportDateFilter(),
   );
+  const now = useMemo(() => new Date(), []);
 
   useEffect(() => {
-    const refreshBudget = () => setBudgetVersion((v) => v + 1);
+    const refreshBudget = () => {
+      setBudgetVersion((v) => v + 1);
+    };
     const syncDateRange = () => setDateRange(getReportDateFilter());
     window.addEventListener('storage', refreshBudget);
     window.addEventListener('focus', refreshBudget);
@@ -105,7 +110,6 @@ export function AnalyticsDashboard({
     };
   }, []);
 
-  const now = useMemo(() => new Date(), []);
   const formattedDate = useMemo(
     () =>
       now.toLocaleDateString('id-ID', {
@@ -143,8 +147,29 @@ export function AnalyticsDashboard({
         summary.budgetPattyCash,
         dateRange,
       ).cards,
-    [records, targetOutlets, now, budgetVersion, summary.budgetPattyCash, dateRange],
+    [
+      records,
+      targetOutlets,
+      now,
+      budgetVersion,
+      summary.budgetPattyCash,
+      dateRange,
+    ],
   );
+
+  const cardTotals = useMemo(() => {
+    let totalMtdRev = 0;
+    let totalMtdBudget = 0;
+    for (const card of outletBudgetCards) {
+      totalMtdRev += card.mtdRev;
+      totalMtdBudget += card.mtdBudget;
+    }
+    return {
+      totalMtdRev,
+      totalMtdBudget,
+      totalVariance: totalMtdRev - totalMtdBudget,
+    };
+  }, [outletBudgetCards]);
 
   const activeOutletLabel =
     selectedOutlet === 'ALL' ? 'Semua Outlet' : selectedOutlet;
@@ -249,58 +274,190 @@ export function AnalyticsDashboard({
 
       <div
         id="dashNoInputNote"
-        className="flex items-center gap-2 rounded-xl border border-[#FED7AA] bg-[#FFF7ED] px-3.5 py-2.5 text-xs font-medium text-[#9A3412]"
+        className="flex items-center gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3.5 py-2.5 text-xs font-medium text-[#1E2A8A]"
       >
         <Eye className="h-4 w-4 shrink-0" />
         <span>
-          Dashboard hanya untuk melihat data. Untuk input, buka menu <b>INPUT DATA</b>.
+          Dashboard hanya menampilkan ringkasan otomatis dari hasil penginputan. Input &amp; edit data dilakukan melalui menu{' '}
+          <b>INPUT DATA</b>.
         </span>
       </div>
 
       <ReportDateFilterBar value={dateRange} onChange={setDateRange} />
 
-      {/* Budget Revenue Per Outlet (tampil walaupun belum input revenue) */}
+      {/* Budget Revenue & MTD Revenue vs Budget Per Outlet */}
       <section
         id="outletBudgetDashboard"
         className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-5"
       >
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2">
             <Store className="h-4 w-4 text-[#1E2A8A]" />
             <h2 className="text-sm font-extrabold tracking-wide text-[#1E2A8A] uppercase sm:text-base">
-              BUDGET REVENUE PER OUTLET - {currentPeriod}
+              MTD REVENUE &amp; BUDGET PER OUTLET - {currentPeriod}
             </h2>
           </div>
-          <span className="rounded-lg bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-bold text-[#1E2A8A] tabular-nums">
+
+          <span className="text-xs font-bold text-[#1E2A8A] tabular-nums">
             {outletBudgetCards.length} Outlet
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-          {outletBudgetCards.map((item) => (
-            <div
-              key={item.name}
-              className="rounded-[14px] border border-slate-200/80 bg-[#F4F5F9] p-3.5"
+        {/* Summary Total Strip */}
+        <div className="mb-4 grid grid-cols-1 gap-2.5 border-y border-slate-200/80 py-3 sm:grid-cols-3">
+          <div className="flex flex-col justify-between">
+            <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+              Total MTD Budget
+            </span>
+            <span className="mt-0.5 font-mono text-lg font-extrabold text-slate-900 tabular-nums">
+              {formatRupiah(cardTotals.totalMtdBudget)}
+            </span>
+          </div>
+          <div className="flex flex-col justify-between">
+            <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+              Total MTD Revenue
+            </span>
+            <span
+              id="totalMtdRevenue"
+              className="mt-0.5 font-mono text-lg font-extrabold text-[#2563EB] tabular-nums"
             >
-              <b className="block text-[13px] font-extrabold text-[#1E2A8A]">
-                {item.name}
-              </b>
+              {formatRupiah(cardTotals.totalMtdRev)}
+            </span>
+          </div>
+          <div className="flex flex-col justify-between">
+            <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+              Total Variance vs Budget
+            </span>
+            <span
+              id="totalVariance"
+              className={`mt-0.5 font-mono text-lg font-extrabold tabular-nums ${
+                cardTotals.totalMtdBudget === 0 && cardTotals.totalMtdRev === 0
+                  ? 'text-slate-900'
+                  : cardTotals.totalVariance >= 0
+                    ? 'text-[#16A34A]'
+                    : 'text-[#DC2626]'
+              }`}
+            >
+              {cardTotals.totalMtdBudget === 0 && cardTotals.totalMtdRev === 0
+                ? formatRupiah(0)
+                : formatVarianceRupiah(cardTotals.totalVariance)}
+            </span>
+          </div>
+        </div>
 
-              <span className="mt-2 block text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                MTD BUDGET REVENUE
-              </span>
-              <div className="font-mono text-lg font-extrabold text-[#16A34A] tabular-nums">
-                {formatRupiah(item.mtdBudget)}
-              </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {outletBudgetCards.map((item) => {
+            const mtdRev = item.mtdRev;
+            const mtdBudget = item.mtdBudget;
+            const target = item.todayTarget;
+            const variance = mtdRev - mtdBudget;
+            const persen = mtdBudget > 0 ? (mtdRev / mtdBudget) * 100 : 0;
+            const hasData = mtdRev > 0 || mtdBudget > 0;
+            const isAboveBudget = variance >= 0;
 
-              <span className="mt-2 block text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                TODAY TARGET
-              </span>
-              <div className="font-mono text-lg font-extrabold text-slate-900 tabular-nums">
-                {formatRupiah(item.todayTarget)}
+            return (
+              <div
+                key={item.name}
+                data-outlet={item.name}
+                className="outlet-card rounded-2xl border border-slate-200/80 bg-[#F1F5F9] p-4"
+              >
+                <div className="text-base font-extrabold text-[#0A2A6B]">
+                  {item.name}
+                </div>
+
+                {/* MTD BUDGET REVENUE */}
+                <div className="mt-3 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                  MTD BUDGET REVENUE
+                </div>
+                <div className="font-mono text-[22px] leading-tight font-extrabold text-[#16A34A] tabular-nums">
+                  {formatRupiah(mtdBudget)}
+                </div>
+
+                {/* TODAY TARGET */}
+                <div className="mt-3 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                  TODAY TARGET
+                </div>
+                <div className="font-mono text-[22px] leading-tight font-extrabold text-slate-900 tabular-nums">
+                  {formatRupiah(target)}
+                </div>
+
+                {/* MTD REVENUE (OTOMATIS DARI PENGINPUTAN) */}
+                <div className="mt-3 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                  MTD REVENUE
+                </div>
+                <div className="font-mono text-[22px] leading-tight font-extrabold text-[#2563EB] tabular-nums">
+                  {formatRupiah(mtdRev)}
+                </div>
+
+                {/* VARIANCE (MTD REVENUE vs BUDGET) */}
+                <div className="mt-3 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                  VARIANCE (MTD REVENUE vs BUDGET)
+                </div>
+                <div
+                  className={`variance-text font-mono text-[22px] leading-tight font-extrabold tabular-nums ${
+                    !hasData
+                      ? 'text-slate-900'
+                      : isAboveBudget
+                        ? 'text-[#16A34A]'
+                        : 'text-[#DC2626]'
+                  }`}
+                >
+                  {!hasData ? 'Rp 0' : formatVarianceRupiah(variance)}
+                </div>
+
+                <div
+                  className={`variance-label mt-0.5 flex items-center gap-1 text-[11px] font-bold ${
+                    !hasData
+                      ? 'text-slate-500'
+                      : mtdBudget === 0
+                        ? 'text-slate-600'
+                        : isAboveBudget
+                          ? 'text-[#16A34A]'
+                          : 'text-[#DC2626]'
+                  }`}
+                >
+                  {!hasData ? (
+                    <span>Belum ada data MTD Revenue &amp; Budget</span>
+                  ) : mtdBudget === 0 ? (
+                    <span>MTD Budget belum diatur</span>
+                  ) : isAboveBudget ? (
+                    <>
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      <span>DI ATAS BUDGET</span>
+                    </>
+                  ) : (
+                    <>
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        DI BAWAH BUDGET - Kurang {formatRupiah(Math.abs(variance))}
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                {/* PROGRESS BAR */}
+                <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className="variance-bar h-full rounded-full transition-[width,background-color] duration-200"
+                    style={{
+                      width: `${mtdBudget > 0 ? Math.min(persen, 100) : 0}%`,
+                      backgroundColor:
+                        !hasData || mtdBudget === 0
+                          ? '#2563EB'
+                          : isAboveBudget
+                            ? '#16A34A'
+                            : '#DC2626',
+                    }}
+                  />
+                </div>
+                <div className="variance-persen mt-1 font-mono text-[11px] font-medium text-slate-500 tabular-nums">
+                  {mtdBudget > 0
+                    ? `${persen.toFixed(1)}% dari MTD Budget`
+                    : '0% dari MTD Budget'}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
 

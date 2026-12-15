@@ -69,6 +69,100 @@ export function formatVarianceRupiah(amount: number): string {
   return rounded > 0 ? `+ Rp ${absFormatted}` : `- Rp ${absFormatted}`;
 }
 
+export const BACKUP_DISCOUNT_VAL_INDEX = 78;
+
+export interface BackupDiscountEntry {
+  id: string;
+  name: string;
+  lunch: string;
+  closing: string;
+}
+
+export interface ComputedBackupDiscountItem {
+  id: string;
+  name: string;
+  lunch: number;
+  dinner: number;
+  closing: number;
+  hasLunch: boolean;
+  hasClosing: boolean;
+}
+
+export interface BackupDiscountTotals {
+  items: ComputedBackupDiscountItem[];
+  lunchTotal: number;
+  dinnerTotal: number;
+  closingTotal: number;
+  hasLunchInput: boolean;
+  hasClosingInput: boolean;
+}
+
+export function parseBackupDiscounts(
+  raw: string | undefined,
+): BackupDiscountEntry[] {
+  if (!raw || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item, idx) => ({
+        id: typeof item.id === 'string' && item.id.trim() ? item.id : `bd-${idx}`,
+        name: typeof item.name === 'string' ? item.name : '',
+        lunch: typeof item.lunch === 'string' ? item.lunch : String(item.lunch ?? ''),
+        closing: typeof item.closing === 'string' ? item.closing : String(item.closing ?? ''),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function computeBackupDiscountTotals(
+  raw: string | undefined,
+): BackupDiscountTotals {
+  const entries = parseBackupDiscounts(raw);
+  let lunchTotal = 0;
+  let dinnerTotal = 0;
+  let closingTotal = 0;
+  let hasLunchInput = false;
+  let hasClosingInput = false;
+
+  const items: ComputedBackupDiscountItem[] = entries.map((entry) => {
+    const hasLunch = entry.lunch.trim() !== '';
+    const hasClosing = entry.closing.trim() !== '';
+    const lunch = parseNumericInput(entry.lunch);
+    const closingRaw = parseNumericInput(entry.closing);
+    const closing = hasClosing ? closingRaw : lunch;
+    const dinner = hasClosing ? Math.max(0, closingRaw - lunch) : 0;
+
+    if (hasLunch) hasLunchInput = true;
+    if (hasClosing) hasClosingInput = true;
+
+    lunchTotal += lunch;
+    dinnerTotal += dinner;
+    closingTotal += closing;
+
+    return {
+      id: entry.id,
+      name: entry.name.trim() || 'Discount Cadangan',
+      lunch,
+      dinner,
+      closing,
+      hasLunch,
+      hasClosing,
+    };
+  });
+
+  return {
+    items,
+    lunchTotal,
+    dinnerTotal,
+    closingTotal,
+    hasLunchInput,
+    hasClosingInput,
+  };
+}
+
 export type EyeReportPeriod = 'harian' | 'mingguan' | 'bulanan' | 'tahunan';
 
 export const EYE_REPORT_PERIODS: Array<{ id: EyeReportPeriod; label: string }> = [
@@ -542,6 +636,8 @@ export function computeOutletPeriodData(
     discDBS: number;
     discMember: number;
     discSatisfaction: number;
+    discBackup: number;
+    backupByName: Map<string, number>;
     csBillSum: number;
     grab: number;
     gofood: number;
@@ -576,6 +672,8 @@ export function computeOutletPeriodData(
     discDBS: 0,
     discMember: 0,
     discSatisfaction: 0,
+    discBackup: 0,
+    backupByName: new Map<string, number>(),
     csBillSum: 0,
     grab: 0,
     gofood: 0,
@@ -670,6 +768,9 @@ export function computeOutletPeriodData(
       const discMember = justusClosing > 0 ? justusClosing : justusLunch;
 
       const discSatisfaction = parseNumericInput(vals[51]);
+      const backupTotals = computeBackupDiscountTotals(
+        vals[BACKUP_DISCOUNT_VAL_INDEX],
+      );
 
       const grab =
         (vals[74] ?? '').trim() !== ''
@@ -694,6 +795,15 @@ export function computeOutletPeriodData(
       acc.discDBS += discDBS;
       acc.discMember += discMember;
       acc.discSatisfaction += discSatisfaction;
+      acc.discBackup += backupTotals.closingTotal;
+      for (const bItem of backupTotals.items) {
+        if (bItem.closing > 0) {
+          acc.backupByName.set(
+            bItem.name,
+            (acc.backupByName.get(bItem.name) ?? 0) + bItem.closing,
+          );
+        }
+      }
       acc.grab += grab;
       acc.gofood += gofood;
       acc.takeaway += takeaway;
@@ -774,7 +884,11 @@ export function computeOutletPeriodData(
       acc.discMega +
       acc.discDBS +
       acc.discMember +
-      resolvedSatisfaction;
+      resolvedSatisfaction +
+      acc.discBackup;
+    const backupBreakdown = Array.from(acc.backupByName.entries()).map(
+      ([label, amount]) => ({ name: label, amount }),
+    );
     const onlineTotal = acc.grab + acc.gofood + acc.takeaway;
     const pattyRemaining = pattyBudgetCap - acc.pattyMtdExp;
 
@@ -804,6 +918,8 @@ export function computeOutletPeriodData(
       discDBS: acc.discDBS,
       discMember: acc.discMember,
       discSatisfaction: resolvedSatisfaction,
+      discBackup: acc.discBackup,
+      backupBreakdown,
       discTotal,
       grab: acc.grab,
       gofood: acc.gofood,
@@ -855,6 +971,7 @@ export function computeOutletPeriodData(
     (s, r) => s + r.discSatisfaction,
     0,
   );
+  const totalDiscBackup = cards.reduce((s, r) => s + r.discBackup, 0);
   const totalDiscAll = cards.reduce((s, r) => s + r.discTotal, 0);
 
   const totalGrab = cards.reduce((s, r) => s + r.grab, 0);
@@ -929,6 +1046,7 @@ export function computeOutletPeriodData(
       totalDiscDBS,
       totalDiscMember,
       totalDiscSatisfaction,
+      totalDiscBackup,
       totalDiscAll,
       totalGrab,
       totalGofood,
