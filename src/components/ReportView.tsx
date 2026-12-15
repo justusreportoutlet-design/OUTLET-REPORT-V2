@@ -8,6 +8,7 @@ import {
   Gem,
   Landmark,
   Lock,
+  Pencil,
   ShoppingBag,
   Smile,
   Tag,
@@ -74,6 +75,7 @@ interface ReportViewProps {
   defaultOutlet?: string;
   onBack: () => void;
   onOpenInput: () => void;
+  onEditRecord?: (record: SubmissionRecord) => void;
   onDataChange?: () => void;
 }
 
@@ -84,7 +86,7 @@ function loadReportsForMenu(menuId: string): SubmissionRecord[] {
     const parsed = JSON.parse(raw) as SubmissionRecord[];
     return parsed
       .filter((item) => item.menu === menuId)
-      .sort((a, b) => b.ts - a.ts);
+      .sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.ts - b.ts);
   } catch {
     return [];
   }
@@ -198,6 +200,7 @@ export function ReportView({
   defaultOutlet = '',
   onBack,
   onOpenInput,
+  onEditRecord,
   onDataChange,
 }: ReportViewProps) {
   const [records, setRecords] = useState<SubmissionRecord[]>(() =>
@@ -236,17 +239,20 @@ export function ReportView({
   const isOvertime = menu.id === 'overtime';
 
   const filteredRecords = useMemo(() => {
-    return records.filter((r) => {
-      const matchOutlet = !outletFilter || r.outlet === outletFilter;
-      const matchDate = dateRange
-        ? matchesReportDateRange(r.date, dateRange)
-        : dateFilter
-          ? r.date === dateFilter
-          : isSpecialMenu
-            ? true
-            : matchesReportPeriod(r.date, period, now);
-      return matchOutlet && matchDate;
-    });
+    return records
+      .filter((r) => {
+        const matchOutlet = !outletFilter || r.outlet === outletFilter;
+        const matchDate = dateRange
+          ? matchesReportDateRange(r.date, dateRange)
+          : dateFilter
+            ? r.date === dateFilter
+            : isSpecialMenu
+              ? true
+              : matchesReportPeriod(r.date, period, now);
+        return matchOutlet && matchDate;
+      })
+      .slice()
+      .sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.ts - b.ts);
   }, [records, outletFilter, dateFilter, dateRange, isSpecialMenu, period, now]);
 
   const allRecordsForPeriod = useMemo(() => {
@@ -301,7 +307,7 @@ export function ReportView({
       setRecords(
         updatedAll
           .filter((item) => item.menu === menu.id)
-          .sort((a, b) => b.ts - a.ts),
+          .sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.ts - b.ts),
       );
       void syncLocalArrayStoreToCloud(
         'v2_data',
@@ -322,7 +328,9 @@ export function ReportView({
   }, [isPattyCash, filteredRecords]);
   const dailyReportSummary = useMemo(() => {
     if (!isDailyRevenue) return null;
-    const sorted = [...filteredRecords].sort((a, b) => a.date.localeCompare(b.date));
+    const sorted = [...filteredRecords].sort(
+      (a, b) => (a.date || '').localeCompare(b.date || '') || a.ts - b.ts,
+    );
     const totals = {
       lc: 0,
       lr: 0,
@@ -384,6 +392,7 @@ export function ReportView({
 
       return {
         key: `${r.menu}-${r.ts}`,
+        record: r,
         date: r.date || '',
         outlet: r.outlet || '',
         submittedByName: r.submittedByName?.trim() || '-',
@@ -675,6 +684,9 @@ export function ReportView({
     let gofood = 0;
     let takeaway = 0;
 
+    const breakdownRecords =
+      dateRange || dateFilter ? targetRecords : filteredRecords;
+
     for (const r of targetRecords) {
       const vals = r.vals ?? [];
       const lunchRev = parseNumericInput(vals[1]);
@@ -686,6 +698,10 @@ export function ReportView({
 
       totalRev += closingRev > 0 ? closingRev : lunchRev + dinnerRev;
       totalCover += closingPax > 0 ? closingPax : lunchPax + dinnerPax;
+    }
+
+    for (const r of breakdownRecords) {
+      const vals = r.vals ?? [];
 
       const ceoClosing = parseNumericInput(vals[29]);
       const ceoLunch = parseNumericInput(vals[27]);
@@ -726,10 +742,14 @@ export function ReportView({
       );
       discBackup += backupTotals.closingTotal;
       for (const bItem of backupTotals.items) {
-        if (bItem.closing > 0) {
+        if (bItem.closing > 0 || bItem.hasLunch || bItem.hasClosing) {
+          const existingKey = Array.from(backupByName.keys()).find(
+            (k) => k.toLowerCase() === bItem.name.toLowerCase(),
+          );
+          const mapKey = existingKey ?? bItem.name;
           backupByName.set(
-            bItem.name,
-            (backupByName.get(bItem.name) ?? 0) + bItem.closing,
+            mapKey,
+            (backupByName.get(mapKey) ?? 0) + bItem.closing,
           );
         }
       }
@@ -748,13 +768,23 @@ export function ReportView({
           : parseNumericInput(vals[16]) + parseNumericInput(vals[19]);
     }
 
-    const csBillToday = getCustomerSatisfactionBillTotals(
-      allRecordsForPeriod,
-      targetDate,
-      outletFilter || undefined,
-    ).todayBill;
+    const csBillPeriod =
+      dateRange || dateFilter
+        ? getCustomerSatisfactionBillTotals(
+            allRecordsForPeriod,
+            targetDate,
+            outletFilter || undefined,
+          ).todayBill
+        : allRecordsForPeriod
+            .filter(
+              (r) =>
+                r.menu === 'customerSatisfaction' &&
+                (!outletFilter || r.outlet === outletFilter) &&
+                matchesReportPeriod(r.date, period, now),
+            )
+            .reduce((sum, r) => sum + parseNumericInput(r.vals?.[2]), 0);
     const resolvedSatisfaction =
-      csBillToday > 0 ? csBillToday : discSatisfaction;
+      csBillPeriod > 0 ? csBillPeriod : discSatisfaction;
 
     const avgCheck = totalCover ? Math.round(totalRev / totalCover) : 0;
     const totalDisc =
@@ -789,7 +819,7 @@ export function ReportView({
       gofood,
       takeaway,
     };
-  }, [isDailyRevenue, filteredRecords, allRecordsForPeriod, outletFilter, dateFilter, dateRange]);
+  }, [isDailyRevenue, filteredRecords, allRecordsForPeriod, outletFilter, dateFilter, dateRange, period, now]);
 
   const weeklyRevenueImage = useMemo(() => {
     if (!isDailyRevenue) return null;
@@ -1891,6 +1921,12 @@ export function ReportView({
                     <th colSpan={4} className="px-2 py-2.5 text-center">
                       TOTAL FB REVENUE
                     </th>
+                    <th
+                      rowSpan={2}
+                      className="px-2 py-2.5 text-center whitespace-nowrap"
+                    >
+                      AKSI
+                    </th>
                   </tr>
                   <tr className="bg-[#1E2A8A] text-[10px] font-bold tracking-wider text-white">
                     <th className="px-2 py-2.5">COVER</th>
@@ -1910,7 +1946,7 @@ export function ReportView({
                 <tbody className="font-mono tabular-nums text-slate-900">
                   {dailyReportSummary.rows.length === 0 ? (
                     <tr className="border-b border-slate-100 bg-white">
-                      {Array.from({ length: 14 }).map((_, idx) => (
+                      {Array.from({ length: 15 }).map((_, idx) => (
                         <td
                           key={`empty-dr-${idx}`}
                           className={`px-2 py-2.5 text-slate-400 ${
@@ -1969,6 +2005,32 @@ export function ReportView({
                           <td className="px-2 py-2">
                             {row.td ? row.td.toLocaleString('id-ID') : '-'}
                           </td>
+                          <td className="px-2 py-2 text-center font-sans whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              {onEditRecord && (
+                                <button
+                                  type="button"
+                                  onClick={() => onEditRecord(row.record)}
+                                  aria-label={`Edit laporan ${row.outlet} ${row.date}`}
+                                  title="Edit"
+                                  className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-white px-2 py-1 text-[10px] font-bold text-[#1E2A8A] transition-colors hover:bg-[#EEF2FF]"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  Edit
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(row.record.ts)}
+                                aria-label={`Hapus laporan ${row.outlet} ${row.date}`}
+                                title="Hapus"
+                                className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-white px-2 py-1 text-[10px] font-bold text-rose-600 transition-colors hover:bg-rose-50"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                Hapus
+                              </button>
+                            </div>
+                          </td>
                         </tr>
                       );
                     })
@@ -2016,6 +2078,7 @@ export function ReportView({
                     <td className="px-2 py-2.5">
                       {dailyReportSummary.totals.td.toLocaleString('id-ID')}
                     </td>
+                    <td className="px-2 py-2.5" />
                   </tr>
                 </tfoot>
               </table>
@@ -2574,7 +2637,7 @@ export function ReportView({
                       Rp {dailyReportDetail.discSatisfaction.toLocaleString('id-ID')}
                     </span>
                   </div>
-                  {dailyReportDetail.backupItems.length > 0 ? (
+                  {dailyReportDetail.backupItems.length > 0 &&
                     dailyReportDetail.backupItems.map((bItem, bIdx) => (
                       <div
                         key={`backup-summary-${bIdx}-${bItem.name}`}
@@ -2588,18 +2651,7 @@ export function ReportView({
                           Rp {bItem.amount.toLocaleString('id-ID')}
                         </span>
                       </div>
-                    ))
-                  ) : (
-                    <div className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200 py-2.5 text-sm text-slate-600">
-                      <span className="flex items-center gap-2">
-                        <Tag className="h-3.5 w-3.5 text-[#6C3BFF]" />
-                        Discount Cadangan
-                      </span>
-                      <span className="font-mono font-bold text-[#DC2626] tabular-nums">
-                        Rp {dailyReportDetail.discBackup.toLocaleString('id-ID')}
-                      </span>
-                    </div>
-                  )}
+                    ))}
                   <div className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200 py-2.5 text-sm font-extrabold text-[#1E2A8A]">
                     <span>Total Discount</span>
                     <span className="font-mono font-extrabold text-[#DC2626] tabular-nums">
@@ -2995,15 +3047,28 @@ export function ReportView({
                       </p>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(item.ts)}
-                      aria-label={`Hapus laporan ${item.outlet} ${item.date}`}
-                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Hapus
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {onEditRecord && (
+                        <button
+                          type="button"
+                          onClick={() => onEditRecord(item)}
+                          aria-label={`Edit laporan ${item.outlet} ${item.date}`}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-bold text-[#1E2A8A] transition-colors hover:bg-[#EEF2FF] whitespace-nowrap shrink-0"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          Edit
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(item.ts)}
+                        aria-label={`Hapus laporan ${item.outlet} ${item.date}`}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600 whitespace-nowrap shrink-0"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Hapus
+                      </button>
+                    </div>
                   </article>
                 );
               }

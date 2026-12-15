@@ -144,7 +144,7 @@ export function computeBackupDiscountTotals(
 
     return {
       id: entry.id,
-      name: entry.name.trim() || 'Discount Cadangan',
+      name: entry.name.trim() || 'Discount Tambahan',
       lunch,
       dinner,
       closing,
@@ -857,10 +857,14 @@ export function computeOutletPeriodData(
       acc.discSatisfaction += discSatisfaction;
       acc.discBackup += backupTotals.closingTotal;
       for (const bItem of backupTotals.items) {
-        if (bItem.closing > 0) {
+        if (bItem.closing > 0 || bItem.hasLunch || bItem.hasClosing) {
+          const existingKey = Array.from(acc.backupByName.keys()).find(
+            (k) => k.toLowerCase() === bItem.name.toLowerCase(),
+          );
+          const mapKey = existingKey ?? bItem.name;
           acc.backupByName.set(
-            bItem.name,
-            (acc.backupByName.get(bItem.name) ?? 0) + bItem.closing,
+            mapKey,
+            (acc.backupByName.get(mapKey) ?? 0) + bItem.closing,
           );
         }
       }

@@ -80,6 +80,7 @@ export default function App() {
   const [session, setSession] = useState<UserSession | null>(() => loadSession());
   const [selectedMenuId, setSelectedMenuId] = useState<string | null>(null);
   const [detailMode, setDetailMode] = useState<DetailMode>('input');
+  const [editingRecord, setEditingRecord] = useState<SubmissionRecord | null>(null);
   const [expandedMenuId, setExpandedMenuId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -129,6 +130,7 @@ export default function App() {
     setSession(newSession);
     refreshRecords();
     setSelectedMenuId(null);
+    setEditingRecord(null);
     setDrawerOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -140,6 +142,7 @@ export default function App() {
     localStorage.removeItem('selectedOutlet');
     setSession(null);
     setSelectedMenuId(null);
+    setEditingRecord(null);
     setDrawerOpen(false);
     setExpandedMenuId(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -195,13 +198,23 @@ export default function App() {
   }, [searchQuery]);
 
   const openMenu = (id: string, mode: DetailMode = 'input') => {
+    setEditingRecord(null);
     setSelectedMenuId(id);
     setDetailMode(mode);
     setDrawerOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleEditRecord = (record: SubmissionRecord) => {
+    setEditingRecord(record);
+    setSelectedMenuId(record.menu);
+    setDetailMode('input');
+    setDrawerOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const goHome = () => {
+    setEditingRecord(null);
     setSelectedMenuId(null);
     setDrawerOpen(false);
     refreshRecords();
@@ -457,8 +470,21 @@ export default function App() {
           <FormDetailView
             menu={activeMenu}
             defaultOutlet={session.outlet}
+            editingRecord={editingRecord?.menu === activeMenu.id ? editingRecord : null}
+            onCancelEdit={() => {
+              setEditingRecord(null);
+              setDetailMode('laporan');
+            }}
+            onFinishEdit={() => {
+              setEditingRecord(null);
+              refreshRecords();
+              setDetailMode('laporan');
+            }}
             onBack={goHome}
-            onOpenReport={() => setDetailMode('laporan')}
+            onOpenReport={() => {
+              setEditingRecord(null);
+              setDetailMode('laporan');
+            }}
             onDraftChange={refreshDrafts}
             onDataChange={refreshRecords}
           />
@@ -467,7 +493,11 @@ export default function App() {
             menu={activeMenu}
             defaultOutlet={session.outlet}
             onBack={goHome}
-            onOpenInput={() => setDetailMode('input')}
+            onOpenInput={() => {
+              setEditingRecord(null);
+              setDetailMode('input');
+            }}
+            onEditRecord={handleEditRecord}
             onDataChange={refreshRecords}
           />
         )}

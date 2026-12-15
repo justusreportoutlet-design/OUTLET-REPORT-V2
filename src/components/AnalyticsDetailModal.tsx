@@ -237,25 +237,28 @@ export function AnalyticsDetailModal({
     matchesReportPeriod(r.date, period, now),
   );
 
+  const sortByDateAsc = (a: SubmissionRecord, b: SubmissionRecord) =>
+    (a.date || '').localeCompare(b.date || '') || a.ts - b.ts;
+
   const dailyRecords = periodRecords
     .filter((r) => r.menu === 'dailyRevenue')
     .slice()
-    .sort((a, b) => b.ts - a.ts);
+    .sort(sortByDateAsc);
 
   const pettyRecords = periodRecords
     .filter((r) => r.menu === 'pettyCash')
     .slice()
-    .sort((a, b) => b.ts - a.ts);
+    .sort(sortByDateAsc);
 
   const gsiRecords = periodRecords
     .filter((r) => r.menu === 'gsi')
     .slice()
-    .sort((a, b) => b.ts - a.ts);
+    .sort(sortByDateAsc);
 
   const grRecords = periodRecords
     .filter((r) => r.menu === 'googleReview')
     .slice()
-    .sort((a, b) => b.ts - a.ts);
+    .sort(sortByDateAsc);
 
   const periodPattyTotal = pettyRecords.reduce(
     (s, d) => s + parseNumericInput(d.vals?.[2]),
@@ -994,79 +997,113 @@ export function AnalyticsDetailModal({
                 ]}
               />
 
-              <ModalCategoryTable
-                title={`DISCOUNT PER OUTLET · ${pTag}`}
-                columns={[
-                  'OUTLET',
-                  'CEO',
-                  'INVESTOR',
-                  'BANK MEGA',
-                  'DBS',
-                  'MEMBERSHIP',
-                  'SATISFACTION',
-                  'CADANGAN',
-                  'TOTAL',
-                ]}
-                rows={outletPeriodData.cards.map((row) => ({
-                  key: `disc-${period}-${row.name}`,
-                  cells: [
-                    { text: row.name },
-                    { text: formatRupiah(row.discCeo) },
-                    { text: formatRupiah(row.discInvestor) },
-                    { text: formatRupiah(row.discMega) },
-                    { text: formatRupiah(row.discDBS) },
-                    { text: formatRupiah(row.discMember) },
-                    { text: formatRupiah(row.discSatisfaction) },
-                    { text: formatRupiah(row.discBackup) },
-                    {
-                      text: formatRupiah(row.discTotal),
-                      className: 'font-extrabold text-[#DC2626]',
-                    },
-                  ],
-                }))}
-                totalRow={[
-                  { text: 'TOTAL' },
-                  { text: formatRupiah(outletPeriodData.totals.totalDiscCeo) },
-                  { text: formatRupiah(outletPeriodData.totals.totalDiscInvestor) },
-                  { text: formatRupiah(outletPeriodData.totals.totalDiscMega) },
-                  { text: formatRupiah(outletPeriodData.totals.totalDiscDBS) },
-                  { text: formatRupiah(outletPeriodData.totals.totalDiscMember) },
-                  { text: formatRupiah(outletPeriodData.totals.totalDiscSatisfaction) },
-                  { text: formatRupiah(outletPeriodData.totals.totalDiscBackup) },
-                  {
-                    text: formatRupiah(outletPeriodData.totals.totalDiscAll),
-                    className: 'text-[#DC2626]',
-                  },
-                ]}
-              />
+              {(() => {
+                const customDiscountNames: string[] = [];
+                const seenLower = new Set<string>();
+                for (const card of outletPeriodData.cards) {
+                  for (const item of card.backupBreakdown) {
+                    const key = item.name.toLowerCase();
+                    if (!seenLower.has(key)) {
+                      seenLower.add(key);
+                      customDiscountNames.push(item.name);
+                    }
+                  }
+                }
+                const findCustomAmount = (
+                  list: Array<{ name: string; amount: number }>,
+                  targetName: string,
+                ) =>
+                  list
+                    .filter((b) => b.name.toLowerCase() === targetName.toLowerCase())
+                    .reduce((s, b) => s + b.amount, 0);
 
-              {outletPeriodData.cards.some((row) => row.backupBreakdown.length > 0) && (
-                <ModalCategoryTable
-                  title={`RINCIAN DISCOUNT CADANGAN · ${pTag}`}
-                  columns={['OUTLET', 'NAMA DISCOUNT', 'NOMINAL']}
-                  rows={outletPeriodData.cards.flatMap((row) =>
-                    row.backupBreakdown.map((item, bIdx) => ({
-                      key: `disc-backup-${period}-${row.name}-${bIdx}-${item.name}`,
-                      cells: [
-                        { text: row.name },
-                        { text: item.name },
+                return (
+                  <>
+                    <ModalCategoryTable
+                      title={`DISCOUNT PER OUTLET · ${pTag}`}
+                      columns={[
+                        'OUTLET',
+                        'CEO',
+                        'INVESTOR',
+                        'BANK MEGA',
+                        'DBS',
+                        'MEMBERSHIP',
+                        'SATISFACTION',
+                        ...customDiscountNames.map((n) => n.toUpperCase()),
+                        'TOTAL',
+                      ]}
+                      rows={outletPeriodData.cards.map((row) => ({
+                        key: `disc-${period}-${row.name}`,
+                        cells: [
+                          { text: row.name },
+                          { text: formatRupiah(row.discCeo) },
+                          { text: formatRupiah(row.discInvestor) },
+                          { text: formatRupiah(row.discMega) },
+                          { text: formatRupiah(row.discDBS) },
+                          { text: formatRupiah(row.discMember) },
+                          { text: formatRupiah(row.discSatisfaction) },
+                          ...customDiscountNames.map((dName) => ({
+                            text: formatRupiah(findCustomAmount(row.backupBreakdown, dName)),
+                          })),
+                          {
+                            text: formatRupiah(row.discTotal),
+                            className: 'font-extrabold text-[#DC2626]',
+                          },
+                        ],
+                      }))}
+                      totalRow={[
+                        { text: 'TOTAL' },
+                        { text: formatRupiah(outletPeriodData.totals.totalDiscCeo) },
+                        { text: formatRupiah(outletPeriodData.totals.totalDiscInvestor) },
+                        { text: formatRupiah(outletPeriodData.totals.totalDiscMega) },
+                        { text: formatRupiah(outletPeriodData.totals.totalDiscDBS) },
+                        { text: formatRupiah(outletPeriodData.totals.totalDiscMember) },
+                        { text: formatRupiah(outletPeriodData.totals.totalDiscSatisfaction) },
+                        ...customDiscountNames.map((dName) => ({
+                          text: formatRupiah(
+                            outletPeriodData.cards.reduce(
+                              (sum, c) => sum + findCustomAmount(c.backupBreakdown, dName),
+                              0,
+                            ),
+                          ),
+                        })),
                         {
-                          text: formatRupiah(item.amount),
-                          className: 'font-bold text-[#DC2626]',
+                          text: formatRupiah(outletPeriodData.totals.totalDiscAll),
+                          className: 'text-[#DC2626]',
                         },
-                      ],
-                    })),
-                  )}
-                  totalRow={[
-                    { text: 'TOTAL DISCOUNT CADANGAN' },
-                    { text: '-' },
-                    {
-                      text: formatRupiah(outletPeriodData.totals.totalDiscBackup),
-                      className: 'text-[#DC2626]',
-                    },
-                  ]}
-                />
-              )}
+                      ]}
+                    />
+
+                    {customDiscountNames.length > 0 && (
+                      <ModalCategoryTable
+                        title={`RINCIAN DISCOUNT TAMBAHAN · ${pTag}`}
+                        columns={['OUTLET', 'NAMA DISCOUNT', 'NOMINAL']}
+                        rows={outletPeriodData.cards.flatMap((row) =>
+                          row.backupBreakdown.map((item, bIdx) => ({
+                            key: `disc-custom-${period}-${row.name}-${bIdx}-${item.name}`,
+                            cells: [
+                              { text: row.name },
+                              { text: item.name },
+                              {
+                                text: formatRupiah(item.amount),
+                                className: 'font-bold text-[#DC2626]',
+                              },
+                            ],
+                          })),
+                        )}
+                        totalRow={[
+                          { text: 'TOTAL DISCOUNT TAMBAHAN' },
+                          { text: '-' },
+                          {
+                            text: formatRupiah(outletPeriodData.totals.totalDiscBackup),
+                            className: 'text-[#DC2626]',
+                          },
+                        ]}
+                      />
+                    )}
+                  </>
+                );
+              })()}
 
               <ModalCategoryTable
                 title={`ONLINE & TAKE AWAY PER OUTLET · ${pTag}`}

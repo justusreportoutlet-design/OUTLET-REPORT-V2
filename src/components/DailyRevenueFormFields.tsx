@@ -688,10 +688,9 @@ export function DailyRevenueFormFields({
   };
 
   const handleAddBackupDiscount = () => {
-    const nextNum = backupEntries.length + 1;
     const nextEntry: BackupDiscountEntry = {
       id: `bd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      name: `Discount Cadangan ${nextNum}`,
+      name: '',
       lunch: '',
       closing: '',
     };
@@ -2508,7 +2507,7 @@ export function DailyRevenueFormFields({
               <div className="mt-3 space-y-3">
                 {backupEntries.map((entry, idx) => {
                   const computed = backupTotals.items[idx];
-                  const displayName = entry.name.trim() || `DISCOUNT CADANGAN ${idx + 1}`;
+                  const displayName = entry.name.trim() || `DISCOUNT TAMBAHAN ${idx + 1}`;
                   const rowClosing = computed?.closing ?? 0;
                   const rowDinner = computed?.dinner ?? 0;
 

@@ -49,6 +49,9 @@ import { syncLocalArrayStoreToCloud } from '../utils/cloudSync';
 interface FormDetailViewProps {
   menu: MenuDefinition;
   defaultOutlet?: string;
+  editingRecord?: SubmissionRecord | null;
+  onCancelEdit?: () => void;
+  onFinishEdit?: () => void;
   onBack: () => void;
   onOpenReport: () => void;
   onDraftChange: () => void;
@@ -71,11 +74,15 @@ function createEmptyMatrix(menu: MenuDefinition): string[][] {
 export function FormDetailView({
   menu,
   defaultOutlet = '',
+  editingRecord = null,
+  onCancelEdit,
+  onFinishEdit,
   onBack,
   onOpenReport,
   onDraftChange,
   onDataChange,
 }: FormDetailViewProps) {
+  const isEditing = Boolean(editingRecord && editingRecord.menu === menu.id);
   const outletSelectRef = useRef<HTMLSelectElement>(null);
   const lockedOutlet = defaultOutlet.trim();
   const isOutletLocked = lockedOutlet.length > 0;
@@ -119,6 +126,49 @@ export function FormDetailView({
       setMtdBudgetPeriod(loadMtdBudgetPeriod(new Date(), defaultOutlet));
       setLastSavedText(null);
       setOutletError('');
+      return;
+    }
+
+    if (editingRecord && editingRecord.menu === menu.id) {
+      const resolvedOutlet = isOutletLocked
+        ? lockedOutlet
+        : (editingRecord.outlet || defaultOutlet);
+      const resolvedDate = editingRecord.date || getTodayDateString();
+      setOutlet(resolvedOutlet);
+      setDate(resolvedDate);
+      const targetLen =
+        menu.id === 'dailyRevenue'
+          ? Math.max(
+              (menu.fields ?? []).length,
+              editingRecord.vals?.length ?? 0,
+              BACKUP_DISCOUNT_VAL_INDEX + 1,
+            )
+          : (menu.fields ?? []).length;
+      const loadedVals = Array.from(
+        { length: targetLen },
+        (_, idx) => editingRecord.vals?.[idx] ?? '',
+      );
+      setValues(
+        menu.id === 'dailyRevenue'
+          ? recomputeDailyRevenueValues(loadedVals, resolvedDate, resolvedOutlet)
+          : loadedVals,
+      );
+      if (menu.matrix) {
+        setMatrixValues(
+          menu.matrix.rows.map((_, ri) =>
+            menu.matrix!.cols.map((__, ci) =>
+              editingRecord.matrix?.values?.[ri]?.[ci] !== undefined
+                ? String(editingRecord.matrix.values[ri][ci])
+                : '',
+            ),
+          ),
+        );
+      } else {
+        setMatrixValues([]);
+      }
+      setSubmittedBanner(null);
+      setOutletError('');
+      setLastSavedText(`Mode Edit · Tanggal ${resolvedDate}`);
       return;
     }
 
@@ -238,7 +288,7 @@ export function FormDetailView({
       setLastSavedText(null);
     }
     setOutletError('');
-  }, [menu, defaultOutlet]);
+  }, [menu, defaultOutlet, editingRecord, isOutletLocked, lockedOutlet]);
 
   const persistDraft = (
     nextOutlet: string,
@@ -246,6 +296,9 @@ export function FormDetailView({
     nextVals: string[],
     nextMatrixVals: string[][],
   ) => {
+    if (editingRecord && editingRecord.menu === menu.id) {
+      return;
+    }
     const hasFieldContent = nextVals.some((val) => val.trim().length > 0);
     const hasMatrixContent = nextMatrixVals.some((row) =>
       row.some((cell) => cell.trim().length > 0),
@@ -417,9 +470,17 @@ export function FormDetailView({
       label: menu.label,
       outlet: trimmedOutlet,
       date,
-      ts: Date.now(),
-      ...(activeUser.name ? { submittedByName: activeUser.name } : {}),
-      ...(activeUser.role ? { submittedByRole: activeUser.role } : {}),
+      ts: isEditing && editingRecord ? editingRecord.ts : Date.now(),
+      ...(activeUser.name
+        ? { submittedByName: activeUser.name }
+        : isEditing && editingRecord?.submittedByName
+          ? { submittedByName: editingRecord.submittedByName }
+          : {}),
+      ...(activeUser.role
+        ? { submittedByRole: activeUser.role }
+        : isEditing && editingRecord?.submittedByRole
+          ? { submittedByRole: editingRecord.submittedByRole }
+          : {}),
     };
 
     if (menu.matrix) {
@@ -475,7 +536,18 @@ export function FormDetailView({
     try {
       const existingRaw = localStorage.getItem('v2_data');
       const existing: SubmissionRecord[] = existingRaw ? JSON.parse(existingRaw) : [];
-      existing.push(record);
+      if (isEditing && editingRecord) {
+        const matchIdx = existing.findIndex(
+          (r) => r.menu === editingRecord.menu && r.ts === editingRecord.ts,
+        );
+        if (matchIdx >= 0) {
+          existing[matchIdx] = record;
+        } else {
+          existing.push(record);
+        }
+      } else {
+        existing.push(record);
+      }
       localStorage.setItem('v2_data', JSON.stringify(existing));
     } catch {
       localStorage.setItem('v2_data', JSON.stringify([record]));
@@ -487,6 +559,14 @@ export function FormDetailView({
     }
     if (menu.id === 'dailyRevenue') {
       void syncLocalArrayStoreToCloud('data_investor', trimmedOutlet);
+    }
+
+    if (isEditing) {
+      onDataChange?.();
+      if (onFinishEdit) {
+        onFinishEdit();
+        return;
+      }
     }
 
     localStorage.removeItem(`v2_draft_${menu.id}`);
@@ -588,6 +668,31 @@ export function FormDetailView({
         </div>
       )}
 
+      {isEditing && editingRecord && (
+        <div
+          role="status"
+          className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4"
+        >
+          <div>
+            <p className="text-sm font-extrabold text-amber-950">
+              Mode Edit Laporan {menu.label}
+            </p>
+            <p className="mt-0.5 text-xs font-medium text-amber-800 tabular-nums">
+              Mengedit data tanggal {editingRecord.date} · {editingRecord.outlet}
+            </p>
+          </div>
+          {onCancelEdit && (
+            <button
+              type="button"
+              onClick={onCancelEdit}
+              className="rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-xs font-bold text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0"
+            >
+              Batal Edit
+            </button>
+          )}
+        </div>
+      )}
+
       <form
         onSubmit={handleSubmit}
         noValidate
@@ -599,7 +704,7 @@ export function FormDetailView({
         >
           <Pencil className="h-3.5 w-3.5 shrink-0" />
           <span>
-            INPUT DATA -{' '}
+            {isEditing ? 'EDIT DATA - ' : 'INPUT DATA - '}
             {menu.id === 'cityLedger' ||
             menu.id === 'customerSatisfaction' ||
             menu.id === 'complimentary'
@@ -615,22 +720,35 @@ export function FormDetailView({
             </div>
             <div>
               <h1 className="text-lg font-extrabold tracking-tight text-slate-900 sm:text-xl">
-                {menu.label} — Input
+                {menu.label} — {isEditing ? 'Edit Data' : 'Input'}
               </h1>
               <p className="mt-0.5 text-xs text-slate-500">
-                Form Input Only · Draft tersimpan otomatis di perangkat
+                {isEditing
+                  ? 'Ubah nilai yang diperlukan lalu klik Simpan Perubahan'
+                  : 'Form Input Only · Draft tersimpan otomatis di perangkat'}
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleResetDraft}
-            className="inline-flex min-h-[40px] items-center gap-2 self-start rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-200/70 hover:text-slate-900 sm:self-center whitespace-nowrap shrink-0"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Bersihkan Form
-          </button>
+          {isEditing && onCancelEdit ? (
+            <button
+              type="button"
+              onClick={onCancelEdit}
+              className="inline-flex min-h-[40px] items-center gap-2 self-start rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 sm:self-center whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Batal Edit
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleResetDraft}
+              className="inline-flex min-h-[40px] items-center gap-2 self-start rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-200/70 hover:text-slate-900 sm:self-center whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Bersihkan Form
+            </button>
+          )}
         </div>
 
         {/* Info Outlet Terkunci untuk Input vs Outlet Lihat Data */}
@@ -933,7 +1051,11 @@ export function FormDetailView({
               className="flex min-h-[50px] w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#6C3BFF] to-[#3B82F6] px-6 py-3.5 text-sm font-extrabold tracking-wide text-white shadow-sm transition-transform hover:brightness-105 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6C3BFF]"
             >
               <RefreshCw className="h-4 w-4" />
-              {menu.id === 'mtdBudgetMenu' ? 'SIMPAN PERIODE' : 'SYNC & SUBMIT'}
+              {isEditing
+                ? 'SIMPAN PERUBAHAN'
+                : menu.id === 'mtdBudgetMenu'
+                  ? 'SIMPAN PERIODE'
+                  : 'SYNC & SUBMIT'}
             </button>
           </div>
         )}
