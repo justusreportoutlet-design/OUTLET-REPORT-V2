@@ -9,7 +9,6 @@ import {
   Lock,
   Menu,
   Smile,
-  Sparkles,
   Star,
   Store,
   Target,
@@ -550,7 +549,7 @@ export function AnalyticsDashboard({
         </div>
       </section>
 
-      {/* 1 MATA, 1 AREA: Laporan Analitik Revenue (MTD FORECAST, MTD REVENUE, MTD BUDGET) */}
+      {/* 1 MATA, 1 AREA: Laporan Analitik Revenue (TODAY FB REVENUE, TARGET TODAY, MTD FB REVENUE, MTD BUDGET) */}
       <section className="relative rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-6">
         <button
           type="button"
@@ -568,36 +567,54 @@ export function AnalyticsDashboard({
           </h2>
         </div>
 
-        {/* MTD FORECAST */}
+        {/* TODAY FB REVENUE */}
         <SectionBand
-          title="MTD FORECAST"
-          bgClass="bg-[#FEF3C7]"
-          textClass="text-amber-950"
-          icon={<Sparkles className="h-3.5 w-3.5 text-amber-700" />}
+          title="TODAY FB REVENUE"
+          bgClass="bg-[#F0FDF4]"
+          textClass="text-emerald-800"
+          icon={<TrendingUp className="h-3.5 w-3.5 text-emerald-600" />}
         />
         <div className="px-1">
           <MetricRow
-            label="MTD Forecast Revenue"
-            value={formatRupiah(summary.mtdForecastRevenue)}
+            label="Today FB Revenue"
+            value={formatRupiah(summary.todayRevenue)}
           />
-          <MetricRow label="MTD Budget" value={formatRupiah(summary.mtdBudget)} />
           <MetricRow
-            label="Variance vs Budget"
-            value={formatVarianceRupiah(summary.mtdForecastVariance)}
+            label="Cover"
+            value={`${summary.todayCover.toLocaleString('id-ID')} Pax`}
+          />
+          <MetricRow
+            label="Average Check"
+            value={formatRupiah(summary.todayAvgCheck)}
+          />
+        </div>
+
+        {/* TARGET TODAY */}
+        <SectionBand
+          title="TARGET TODAY"
+          bgClass="bg-[#F0F9FF]"
+          textClass="text-sky-900"
+          icon={<Target className="h-3.5 w-3.5 text-sky-600" />}
+        />
+        <div className="px-1">
+          <MetricRow label="Target Today" value={formatRupiah(summary.todayTarget)} />
+          <MetricRow
+            label="Variance"
+            value={formatVarianceRupiah(summary.todayVariance)}
             tone={
-              summary.mtdForecastVariance > 0
+              summary.todayVariance > 0
                 ? 'positive'
-                : summary.mtdForecastVariance < 0
+                : summary.todayVariance < 0
                   ? 'negative'
                   : 'default'
             }
           />
           <MetricRow
             label="Performance"
-            value={`${summary.mtdForecastPerformance.toFixed(1)}%`}
+            value={`${summary.todayPerformance.toFixed(1)}%`}
             tone={
-              summary.mtdBudget > 0
-                ? summary.mtdForecastPerformance >= 100
+              summary.todayTarget > 0
+                ? summary.todayPerformance >= 100
                   ? 'positive'
                   : 'negative'
                 : 'default'
@@ -605,17 +622,26 @@ export function AnalyticsDashboard({
           />
         </div>
 
-        {/* MTD REVENUE */}
+        {/* MTD FB REVENUE */}
         <SectionBand
-          title="MTD REVENUE"
+          title="MTD FB REVENUE"
           bgClass="bg-[#EFF6FF]"
           textClass="text-blue-900"
           icon={<CalendarDays className="h-3.5 w-3.5 text-[#3B5BDB]" />}
         />
         <div className="px-1">
-          <MetricRow label="MTD Revenue" value={formatRupiah(summary.mtdRevenue)} />
-          <MetricRow label="Cover" value={`${summary.mtdCover} Pax`} />
-          <MetricRow label="Average Check" value={formatRupiah(summary.mtdAvgCheck)} />
+          <MetricRow
+            label="MTD FB Revenue"
+            value={formatRupiah(summary.mtdRevenue)}
+          />
+          <MetricRow
+            label="MTD Cover"
+            value={`${summary.mtdCover.toLocaleString('id-ID')} Pax`}
+          />
+          <MetricRow
+            label="Average Check"
+            value={formatRupiah(summary.mtdAvgCheck)}
+          />
         </div>
 
         {/* MTD BUDGET */}
@@ -639,7 +665,7 @@ export function AnalyticsDashboard({
             }
           />
           <MetricRow
-            label="Performance"
+            label="MTD Performance"
             value={`${summary.mtdPerformance.toFixed(1)}%`}
             tone={
               summary.mtdBudget > 0
