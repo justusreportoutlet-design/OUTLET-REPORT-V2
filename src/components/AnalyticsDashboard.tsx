@@ -367,7 +367,7 @@ export function AnalyticsDashboard({
               Forecast Revenue ({cardTotals.sisaHari} Hari Sisa)
             </span>
             <span className="mt-0.5 font-mono text-base font-extrabold text-[#D97706] tabular-nums sm:text-lg">
-              {formatRupiah(cardTotals.totalForecastProjected)}
+              {formatRupiah(summary.mtdForecastRevenue)}
             </span>
           </div>
         </div>

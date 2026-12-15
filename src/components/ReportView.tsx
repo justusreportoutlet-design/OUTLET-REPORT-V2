@@ -32,6 +32,7 @@ import {
   computeAnalytics,
   computeBackupDiscountTotals,
   computeOutletPeriodData,
+  computeRevenueExtraProjection,
   formatDateRangeLabelID,
   formatRupiah,
   formatWaLunchDateStr,
@@ -46,6 +47,7 @@ import {
   matchesReportDateRange,
   matchesReportPeriod,
   parseNumericInput,
+  resolveForecastRefDate,
   setReportDateFilter,
   type EyeReportPeriod,
   type ReportDateRange,
@@ -983,156 +985,47 @@ export function ReportView({
 
   const revenueExtraData = useMemo(() => {
     if (!isDailyRevenue) return null;
-    const refSource = dateRange?.end || dateFilter;
-    const refDate =
-      refSource && /^\d{4}-\d{2}-\d{2}$/.test(refSource)
-        ? new Date(
-            Number(refSource.slice(0, 4)),
-            Number(refSource.slice(5, 7)) - 1,
-            Number(refSource.slice(8, 10)),
-          )
-        : now;
+    const refDate = resolveForecastRefDate(now, dateRange, dateFilter);
     const year = refDate.getFullYear();
     const monthIdx = refDate.getMonth();
-    const days = new Date(year, monthIdx + 1, 0).getDate();
-    const todayDay = refDate.getDate();
-    const monthPrefix = `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
 
     const outletScoped = records.filter(
-      (r) =>
-        (!outletFilter || r.outlet === outletFilter) &&
-        (dateRange
-          ? matchesReportDateRange(r.date, dateRange)
-          : r.date?.startsWith(monthPrefix)),
+      (r) => !outletFilter || r.outlet === outletFilter,
     );
 
-    const byDay = new Map<number, { lunch: number; dinner: number }>();
-    for (const r of outletScoped) {
-      const dayNum = Number(r.date.slice(8, 10));
-      if (!Number.isFinite(dayNum) || dayNum < 1 || dayNum > days) continue;
-      const vals = r.vals ?? [];
-      const lunch = parseNumericInput(vals[1]);
-      const closingRev = parseNumericInput(vals[11]);
-      const dinner =
-        (vals[4] ?? '').trim() !== ''
-          ? parseNumericInput(vals[4])
-          : closingRev > 0
-            ? Math.max(0, closingRev - lunch)
-            : 0;
-      const prev = byDay.get(dayNum) ?? { lunch: 0, dinner: 0 };
-      byDay.set(dayNum, {
-        lunch: prev.lunch + lunch,
-        dinner: prev.dinner + dinner,
-      });
-    }
-
-    if (byDay.size === 0) {
-      try {
-        const legacyRaw = localStorage.getItem('data_revenue');
-        if (legacyRaw) {
-          const legacyArr = JSON.parse(legacyRaw) as Array<{
-            month?: number;
-            year?: number;
-            day?: number;
-            lunch?: number;
-            dinner?: number;
-          }>;
-          if (Array.isArray(legacyArr)) {
-            for (const x of legacyArr) {
-              if (x && x.month === monthIdx + 1 && x.year === year) {
-                const d = Number(x.day || 1);
-                if (d >= 1 && d <= days) {
-                  const prev = byDay.get(d) ?? { lunch: 0, dinner: 0 };
-                  byDay.set(d, {
-                    lunch: prev.lunch + Number(x.lunch || 0),
-                    dinner: prev.dinner + Number(x.dinner || 0),
-                  });
-                }
-              }
+    const legacyDays: Array<{ day: number; lunch: number; dinner: number }> = [];
+    try {
+      const legacyRaw = localStorage.getItem('data_revenue');
+      if (legacyRaw) {
+        const legacyArr = JSON.parse(legacyRaw) as Array<{
+          month?: number;
+          year?: number;
+          day?: number;
+          lunch?: number;
+          dinner?: number;
+        }>;
+        if (Array.isArray(legacyArr)) {
+          for (const x of legacyArr) {
+            if (x && x.month === monthIdx + 1 && x.year === year) {
+              legacyDays.push({
+                day: Number(x.day || 1),
+                lunch: Number(x.lunch || 0),
+                dinner: Number(x.dinner || 0),
+              });
             }
           }
         }
-      } catch {
-        // Ignore malformed legacy data_revenue
       }
+    } catch {
+      // Ignore malformed legacy data_revenue
     }
 
-    const filledDays = Array.from(byDay.entries()).map(([day, val]) => ({
-      day,
-      lunch: val.lunch,
-      dinner: val.dinner,
-      total: val.lunch + val.dinner,
-    }));
-
-    const lunch = filledDays.reduce((s, x) => s + x.lunch, 0);
-    const dinner = filledDays.reduce((s, x) => s + x.dinner, 0);
-    const total = lunch + dinner;
-
-    const todayEntry = byDay.get(todayDay);
-    const todayLunch = todayEntry?.lunch ?? 0;
-    const todayDinner = todayEntry?.dinner ?? 0;
-    const todayTotal = todayLunch + todayDinner;
-
-    const filledCount = filledDays.length;
-    const avgLunch = filledCount ? lunch / filledCount : 0;
-    const avgDinner = filledCount ? dinner / filledCount : 0;
-    const avgTotal = filledCount ? total / filledCount : 0;
-
-    const sisaHari = Math.max(0, days - todayDay);
-    let weekdaySisa = 0;
-    let weekendSisa = 0;
-    for (let d = todayDay + 1; d <= days; d++) {
-      const dow = new Date(year, monthIdx, d).getDay();
-      if (dow === 0 || dow === 6) weekendSisa++;
-      else weekdaySisa++;
-    }
-
-    const weekdayData = filledDays.filter((x) => {
-      const dow = new Date(year, monthIdx, x.day).getDay();
-      return dow !== 0 && dow !== 6;
-    });
-    const weekendData = filledDays.filter((x) => {
-      const dow = new Date(year, monthIdx, x.day).getDay();
-      return dow === 0 || dow === 6;
-    });
-
-    const avgWeekday = weekdayData.length
-      ? weekdayData.reduce((s, x) => s + x.total, 0) / weekdayData.length
-      : avgTotal;
-    const avgWeekend = weekendData.length
-      ? weekendData.reduce((s, x) => s + x.total, 0) / weekendData.length
-      : avgTotal;
-
-    const forecastWeekday = weekdaySisa * avgWeekday;
-    const forecastWeekend = weekendSisa * avgWeekend;
-    const projected = total + forecastWeekday + forecastWeekend;
-
-    return {
-      monthLong: refDate.toLocaleString('id-ID', { month: 'long' }),
-      monthShort: refDate.toLocaleString('id-ID', { month: 'short' }),
-      year,
-      todayDay,
-      lunch,
-      dinner,
-      total,
-      todayLunch,
-      todayDinner,
-      todayTotal,
-      avgLunch,
-      avgDinner,
-      avgTotal,
-      filledCount,
-      weekdayCount: weekdayData.length,
-      weekendCount: weekendData.length,
-      avgWeekday,
-      avgWeekend,
-      sisaHari,
-      weekdaySisa,
-      weekendSisa,
-      forecastWeekday,
-      forecastWeekend,
-      projected,
-    };
+    return computeRevenueExtraProjection(
+      outletScoped,
+      refDate,
+      dateRange,
+      legacyDays,
+    );
   }, [isDailyRevenue, records, outletFilter, dateFilter, dateRange, now]);
 
   const handleCopyWaLunch = async () => {
