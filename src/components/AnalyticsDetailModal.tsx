@@ -375,6 +375,7 @@ export function AnalyticsDetailModal({
                 columns={[
                   'OUTLET',
                   'PATTY CASH',
+                  'BUDGET',
                   'TODAY EXPENSE',
                   `EXPENSES (${pTag})`,
                   'REMAINING BUDGET',
@@ -384,6 +385,12 @@ export function AnalyticsDetailModal({
                   cells: [
                     { text: row.name },
                     { text: formatRupiah(row.pattyCash) },
+                    {
+                      text:
+                        row.pattyCashPercent !== null
+                          ? `${formatRupiah(row.pattyBudget)} (${row.pattyCashPercent}%)`
+                          : formatRupiah(row.pattyBudget),
+                    },
                     { text: formatRupiah(row.pattyTodayExp) },
                     { text: formatRupiah(row.pattyMtdExp) },
                     {
@@ -397,6 +404,7 @@ export function AnalyticsDetailModal({
                 totalRow={[
                   { text: 'TOTAL' },
                   { text: formatRupiah(outletPeriodData.totals.totalPattyCash) },
+                  { text: formatRupiah(outletPeriodData.totals.totalPattyBudget) },
                   { text: formatRupiah(outletPeriodData.totals.totalPattyTodayExp) },
                   { text: formatRupiah(outletPeriodData.totals.totalPattyMtdExp) },
                   {

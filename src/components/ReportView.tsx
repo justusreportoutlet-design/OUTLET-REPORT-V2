@@ -2782,6 +2782,7 @@ export function ReportView({
                 { label: 'OUTLET', align: 'left' },
                 { label: 'EXPENSES TODAY' },
                 { label: 'EXPENSES PERIODE' },
+                { label: 'BUDGET' },
                 { label: 'SISA BUDGET' },
                 { label: 'PATTY CASH' },
               ]}
@@ -2791,6 +2792,9 @@ export function ReportView({
                   r.name,
                   formatRupiah(r.pattyTodayExp),
                   formatRupiah(r.pattyMtdExp),
+                  r.pattyCashPercent !== null
+                    ? `${formatRupiah(r.pattyBudget)} (${r.pattyCashPercent}%)`
+                    : formatRupiah(r.pattyBudget),
                   formatRupiah(r.pattyRemaining),
                   formatRupiah(r.pattyCash),
                 ],
@@ -2799,6 +2803,7 @@ export function ReportView({
                 'TOTAL',
                 formatRupiah(periodData.totals.totalPattyTodayExp),
                 formatRupiah(periodData.totals.totalPattyMtdExp),
+                formatRupiah(periodData.totals.totalPattyBudget),
                 formatRupiah(periodData.totals.totalPattyRemaining),
                 formatRupiah(periodData.totals.totalPattyCash),
               ]}

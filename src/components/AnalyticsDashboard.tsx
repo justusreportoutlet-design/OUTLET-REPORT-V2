@@ -707,7 +707,11 @@ export function AnalyticsDashboard({
           value={formatRupiah(summary.todayPattyExpenses)}
         />
         <MetricRow
-          label="Budget Patty Cash"
+          label={
+            summary.pattyCashPercent !== null
+              ? `Budget Patty Cash (${summary.pattyCashPercent}% MTD Rev)`
+              : 'Budget Patty Cash'
+          }
           value={formatRupiah(summary.budgetPattyCash)}
         />
         <MetricRow

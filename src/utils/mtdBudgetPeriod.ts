@@ -6,12 +6,14 @@ export interface MtdBudgetPeriodData {
   period: string;
   mtdBudget: string;
   todayTarget?: string;
+  pattyCashPercent?: string;
   daily: Record<number, string>;
 }
 
 export interface OutletBudgetSummary {
   mtdBudget: number;
   todayTarget: number;
+  pattyCashPercent: number | null;
 }
 
 export function getOutletBudgetStorageKey(outlet?: string): string {
@@ -62,6 +64,12 @@ function parseStoredPeriodData(
           : parsed.todayTarget !== undefined
             ? String(parsed.todayTarget)
             : undefined,
+      pattyCashPercent:
+        typeof parsed.pattyCashPercent === 'string'
+          ? parsed.pattyCashPercent
+          : parsed.pattyCashPercent !== undefined
+            ? String(parsed.pattyCashPercent)
+            : undefined,
       daily,
     };
   } catch {
@@ -81,6 +89,7 @@ export function loadMtdBudgetPeriod(
     period,
     mtdBudget: '',
     todayTarget: '',
+    pattyCashPercent: '',
     daily: {},
   };
 }
@@ -135,6 +144,23 @@ export function saveMtdBudgetAmount(
     {
       ...current,
       mtdBudget: value,
+    },
+    outlet,
+    now,
+  );
+}
+
+export function savePattyCashPercent(
+  value: string,
+  outlet?: string,
+  now: Date = new Date(),
+): MtdBudgetPeriodData {
+  const current = loadMtdBudgetPeriod(now, outlet);
+  const cleaned = value.trim().replace(',', '.');
+  return persistMtdBudgetPeriod(
+    {
+      ...current,
+      pattyCashPercent: cleaned,
     },
     outlet,
     now,
@@ -229,6 +255,7 @@ export function resetMtdBudgetPeriod(
       period: getCurrentMtdPeriod(now),
       mtdBudget: '',
       todayTarget: '',
+      pattyCashPercent: '',
       daily: {},
     },
     outlet,
@@ -255,6 +282,22 @@ export function getDailyTargetForDate(
   return data.daily[todayDay] ?? data.todayTarget ?? '';
 }
 
+function parsePattyPercentValue(raw?: string): number | null {
+  if (!raw || !raw.trim()) return null;
+  const parsed = Number(raw.trim().replace(',', '.'));
+  if (!Number.isFinite(parsed) || parsed < 0) return null;
+  return parsed;
+}
+
+export function getGlobalPattyCashPercent(now: Date = new Date()): number | null {
+  const period = getCurrentMtdPeriod(now);
+  const globalParsed = parseStoredPeriodData(
+    localStorage.getItem(MTD_BUDGET_STORAGE_KEY),
+    period,
+  );
+  return parsePattyPercentValue(globalParsed?.pattyCashPercent);
+}
+
 export function getOutletBudgetSummary(
   outletName: string,
   now: Date = new Date(),
@@ -264,12 +307,14 @@ export function getOutletBudgetSummary(
     localStorage.getItem(getOutletBudgetStorageKey(outletName)),
     period,
   );
+  const outletPercent = parsePattyPercentValue(parsed?.pattyCashPercent);
+  const pattyCashPercent = outletPercent ?? getGlobalPattyCashPercent(now);
   if (!parsed) {
-    return { mtdBudget: 0, todayTarget: 0 };
+    return { mtdBudget: 0, todayTarget: 0, pattyCashPercent };
   }
   const todayDay = now.getDate();
   const mtdBudget = parseFloat(parsed.mtdBudget || '0') || 0;
   const rawTarget = parsed.daily[todayDay] ?? parsed.todayTarget ?? '0';
   const todayTarget = parseFloat(rawTarget || '0') || 0;
-  return { mtdBudget, todayTarget };
+  return { mtdBudget, todayTarget, pattyCashPercent };
 }

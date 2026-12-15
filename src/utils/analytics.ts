@@ -6,7 +6,7 @@ import {
   OUTLETS,
 } from '../data/menus';
 import type { SubmissionRecord } from '../types/report';
-import { getOutletBudgetSummary } from './mtdBudgetPeriod';
+import { getGlobalPattyCashPercent, getOutletBudgetSummary } from './mtdBudgetPeriod';
 
 export interface AnalyticsSummary {
   outlets: string[];
@@ -31,6 +31,7 @@ export interface AnalyticsSummary {
   mtdPattyExpenses: number;
   todayPattyExpenses: number;
   budgetPattyCash: number;
+  pattyCashPercent: number | null;
   remainingPattyBudget: number;
   gsiTodayScore: number | null;
   gsiTodayResponses: number;
@@ -735,6 +736,7 @@ export function computeAnalytics(
   let mtdCover = 0;
   let mtdTargetSum = 0;
   let mtdPattyCash = 0;
+  const mtdRevenueByOutlet = new Map<string, number>();
   const latestOutletMtdBudget = new Map<string, { ts: number; amount: number }>();
 
   const dailyMap = new Map<string, { revenue: number; target: number }>();
@@ -757,6 +759,12 @@ export function computeAnalytics(
     mtdRevenue += rev;
     mtdCover += pax;
     mtdPattyCash += pattyCash;
+
+    const revOutletKey = rec.outlet?.trim() || 'DEFAULT';
+    mtdRevenueByOutlet.set(
+      revOutletKey,
+      (mtdRevenueByOutlet.get(revOutletKey) ?? 0) + rev,
+    );
 
     if (explicitMtdBudget > 0) {
       const outletKey = rec.outlet?.trim() || 'DEFAULT';
@@ -845,6 +853,46 @@ export function computeAnalytics(
     0,
   );
 
+  let budgetPattyCash = BUDGET_PATTY_CASH;
+  let pattyCashPercent: number | null = null;
+  const globalPattyPercent = getGlobalPattyCashPercent(now);
+  if (selectedOutlet !== 'ALL') {
+    const pct = getOutletBudgetSummary(selectedOutlet, now).pattyCashPercent;
+    pattyCashPercent = pct;
+    budgetPattyCash =
+      pct !== null ? Math.round(mtdRevenue * (pct / 100)) : BUDGET_PATTY_CASH;
+  } else {
+    const allScopeKeys = Array.from(
+      new Set<string>([...scopeOutlets, ...mtdRevenueByOutlet.keys()]),
+    );
+    const pctSet = new Set<number | null>();
+    let hasConfiguredPercent = globalPattyPercent !== null;
+    let sumPercentBudget = 0;
+    for (const outletKey of allScopeKeys) {
+      const pct =
+        outletKey === 'DEFAULT'
+          ? globalPattyPercent
+          : getOutletBudgetSummary(outletKey, now).pattyCashPercent;
+      pctSet.add(pct);
+      if (pct !== null) {
+        hasConfiguredPercent = true;
+        const outletRev = mtdRevenueByOutlet.get(outletKey) ?? 0;
+        sumPercentBudget += Math.round(outletRev * (pct / 100));
+      } else {
+        sumPercentBudget += BUDGET_PATTY_CASH;
+      }
+    }
+    if (hasConfiguredPercent) {
+      budgetPattyCash = sumPercentBudget;
+      const nonNullPcts = Array.from(pctSet).filter((v): v is number => v !== null);
+      if (nonNullPcts.length === 1 && !pctSet.has(null)) {
+        pattyCashPercent = nonNullPcts[0];
+      } else if (globalPattyPercent !== null && pctSet.size <= 1) {
+        pattyCashPercent = globalPattyPercent;
+      }
+    }
+  }
+
   // GSI & Google Review
   const gsiToday = computeGsiScore(todayRecords.filter((r) => r.menu === 'gsi'));
   const gsiMtd = computeGsiScore(mtdRecords.filter((r) => r.menu === 'gsi'));
@@ -886,8 +934,9 @@ export function computeAnalytics(
     mtdPattyCash,
     mtdPattyExpenses,
     todayPattyExpenses,
-    budgetPattyCash: BUDGET_PATTY_CASH,
-    remainingPattyBudget: BUDGET_PATTY_CASH - mtdPattyExpenses,
+    budgetPattyCash,
+    pattyCashPercent,
+    remainingPattyBudget: budgetPattyCash - mtdPattyExpenses,
     gsiTodayScore: gsiToday.score,
     gsiTodayResponses: gsiToday.responses,
     gsiMtdScore: gsiMtd.score,
@@ -1180,7 +1229,8 @@ export function computeOutletPeriodData(
   }
 
   const pattyBudgetCap =
-    period === 'tahunan' ? budgetPattyCash * 12 : budgetPattyCash;
+    period === 'tahunan' ? BUDGET_PATTY_CASH * 12 : BUDGET_PATTY_CASH;
+  void budgetPattyCash;
 
   const cards = targetOutlets.map((name) => {
     const budgetInfo = getOutletBudgetSummary(name, now);
@@ -1212,7 +1262,11 @@ export function computeOutletPeriodData(
       ([label, amount]) => ({ name: label, amount }),
     );
     const onlineTotal = acc.grab + acc.gofood + acc.takeaway;
-    const pattyRemaining = pattyBudgetCap - acc.pattyMtdExp;
+    const outletPattyBudget =
+      budgetInfo.pattyCashPercent !== null
+        ? Math.round(acc.mtdRev * (budgetInfo.pattyCashPercent / 100))
+        : pattyBudgetCap;
+    const pattyRemaining = outletPattyBudget - acc.pattyMtdExp;
 
     const grTodayRating =
       acc.grTodayCount > 0 ? acc.grTodayStarSum / acc.grTodayCount : null;
@@ -1263,6 +1317,8 @@ export function computeOutletPeriodData(
       takeaway: acc.takeaway,
       onlineTotal,
       pattyCash: acc.pattyCash,
+      pattyCashPercent: budgetInfo.pattyCashPercent,
+      pattyBudget: outletPattyBudget,
       pattyTodayExp: acc.pattyTodayExp,
       pattyMtdExp: acc.pattyMtdExp,
       pattyRemaining,
@@ -1325,10 +1381,10 @@ export function computeOutletPeriodData(
   const totalOnlineAll = cards.reduce((s, r) => s + r.onlineTotal, 0);
 
   const totalPattyCash = cards.reduce((s, r) => s + r.pattyCash, 0);
+  const totalPattyBudget = cards.reduce((s, r) => s + r.pattyBudget, 0);
   const totalPattyTodayExp = cards.reduce((s, r) => s + r.pattyTodayExp, 0);
   const totalPattyMtdExp = cards.reduce((s, r) => s + r.pattyMtdExp, 0);
-  const totalPattyRemaining =
-    cards.length * pattyBudgetCap - totalPattyMtdExp;
+  const totalPattyRemaining = totalPattyBudget - totalPattyMtdExp;
 
   const totalGrTodayStarSum = cards.reduce((s, r) => s + r.grTodayStarSum, 0);
   const totalGrTodayCount = cards.reduce((s, r) => s + r.grTodayCount, 0);
@@ -1401,6 +1457,7 @@ export function computeOutletPeriodData(
       totalTakeaway,
       totalOnlineAll,
       totalPattyCash,
+      totalPattyBudget,
       totalPattyTodayExp,
       totalPattyMtdExp,
       totalPattyRemaining,

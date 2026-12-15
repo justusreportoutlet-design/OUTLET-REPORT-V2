@@ -31,16 +31,20 @@ import {
   autoDistributeMtdBudget,
   clearAllDailyTargets,
   getDailyTargetForDate,
+  getGlobalPattyCashPercent,
   loadMtdBudgetForDailyRevenue,
   loadMtdBudgetPeriod,
   resetMtdBudgetPeriod,
   saveDailyTarget,
   saveMtdBudgetAmount,
+  savePattyCashPercent,
   type MtdBudgetPeriodData,
 } from '../utils/mtdBudgetPeriod';
 import {
   BACKUP_DISCOUNT_VAL_INDEX,
+  computeAnalytics,
   getActiveSessionUser,
+  loadAllSubmissions,
   parseNumericInput,
   saveInvestorTx,
 } from '../utils/analytics';
@@ -397,6 +401,10 @@ export function FormDetailView({
 
   const handleMtdBudgetAmountChange = (val: string) => {
     markMtdSaved(saveMtdBudgetAmount(val, outlet));
+  };
+
+  const handleSavePattyCashPercent = (val: string) => {
+    markMtdSaved(savePattyCashPercent(val, outlet));
   };
 
   const handleDailyTargetChange = (day: number, val: string) => {
@@ -967,7 +975,19 @@ export function FormDetailView({
         ) : menu.id === 'mtdBudgetMenu' ? (
           <MtdBudgetMenuFields
             data={mtdBudgetPeriod}
+            outletName={outlet}
+            currentMtdRevenue={
+              computeAnalytics(
+                loadAllSubmissions(),
+                outlet.trim() || 'ALL',
+                new Date(),
+              ).mtdRevenue
+            }
+            globalPattyPercent={
+              outlet.trim() ? getGlobalPattyCashPercent(new Date()) : null
+            }
             onChangeMtdBudget={handleMtdBudgetAmountChange}
+            onSavePattyCashPercent={handleSavePattyCashPercent}
             onChangeDailyTarget={handleDailyTargetChange}
             onApplyAllDaily={handleApplyAllDaily}
             onAutoDistribute={handleAutoDistributeDaily}
