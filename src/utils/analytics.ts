@@ -26,6 +26,7 @@ export interface AnalyticsSummary {
   mtdForecastRevenue: number;
   mtdForecastVariance: number;
   mtdForecastPerformance: number;
+  mtdForecastProjection: RevenueForecastProjection;
   mtdPattyCash: number;
   mtdPattyExpenses: number;
   todayPattyExpenses: number;
@@ -479,6 +480,8 @@ export interface RevenueForecastProjection {
   filledCount: number;
   weekdayCount: number;
   weekendCount: number;
+  monthWeekdayCount: number;
+  monthWeekendCount: number;
   avgWeekday: number;
   avgWeekend: number;
   sisaHari: number;
@@ -486,6 +489,8 @@ export interface RevenueForecastProjection {
   weekendSisa: number;
   forecastWeekday: number;
   forecastWeekend: number;
+  forecastFullWeekday: number;
+  forecastFullWeekend: number;
   forecastRemaining: number;
   projected: number;
 }
@@ -528,7 +533,7 @@ export function computeRevenueExtraProjection(
   const todayDay = refDate.getDate();
   const monthPrefix = `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
 
-  const byDay = new Map<number, { lunch: number; dinner: number }>();
+  const byDay = new Map<number, { lunch: number; dinner: number; total: number }>();
 
   for (const r of dailyRecords) {
     if (r.menu !== 'dailyRevenue') continue;
@@ -548,45 +553,57 @@ export function computeRevenueExtraProjection(
         : closingRev > 0
           ? Math.max(0, closingRev - lunch)
           : 0;
-    const prev = byDay.get(dayNum) ?? { lunch: 0, dinner: 0 };
+    const dayTotal = closingRev > 0 ? closingRev : lunch + dinner;
+    const prev = byDay.get(dayNum) ?? { lunch: 0, dinner: 0, total: 0 };
     byDay.set(dayNum, {
       lunch: prev.lunch + lunch,
       dinner: prev.dinner + dinner,
+      total: prev.total + dayTotal,
     });
   }
 
   if (byDay.size === 0 && legacyDays && legacyDays.length > 0) {
     for (const x of legacyDays) {
       if (x.day >= 1 && x.day <= daysInMonth) {
-        const prev = byDay.get(x.day) ?? { lunch: 0, dinner: 0 };
+        const prev = byDay.get(x.day) ?? { lunch: 0, dinner: 0, total: 0 };
         byDay.set(x.day, {
           lunch: prev.lunch + x.lunch,
           dinner: prev.dinner + x.dinner,
+          total: prev.total + x.lunch + x.dinner,
         });
       }
     }
   }
 
-  const filledDays = Array.from(byDay.entries()).map(([day, val]) => ({
+  const allDays = Array.from(byDay.entries()).map(([day, val]) => ({
     day,
     lunch: val.lunch,
     dinner: val.dinner,
-    total: val.lunch + val.dinner,
+    total: val.total,
   }));
+  const filledDays = allDays.filter((x) => x.total > 0);
 
-  const lunch = filledDays.reduce((s, x) => s + x.lunch, 0);
-  const dinner = filledDays.reduce((s, x) => s + x.dinner, 0);
-  const total = lunch + dinner;
+  const lunch = allDays.reduce((s, x) => s + x.lunch, 0);
+  const dinner = allDays.reduce((s, x) => s + x.dinner, 0);
+  const total = allDays.reduce((s, x) => s + x.total, 0);
 
   const todayEntry = byDay.get(todayDay);
   const todayLunch = todayEntry?.lunch ?? 0;
   const todayDinner = todayEntry?.dinner ?? 0;
-  const todayTotal = todayLunch + todayDinner;
+  const todayTotal = todayEntry?.total ?? 0;
 
   const filledCount = filledDays.length;
   const avgLunch = filledCount ? lunch / filledCount : 0;
   const avgDinner = filledCount ? dinner / filledCount : 0;
   const avgTotal = filledCount ? total / filledCount : 0;
+
+  let monthWeekdayCount = 0;
+  let monthWeekendCount = 0;
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dow = new Date(year, monthIdx, d).getDay();
+    if (dow === 0 || dow === 6) monthWeekendCount++;
+    else monthWeekdayCount++;
+  }
 
   const sisaHari = Math.max(0, daysInMonth - todayDay);
   let weekdaySisa = 0;
@@ -615,8 +632,10 @@ export function computeRevenueExtraProjection(
 
   const forecastWeekday = weekdaySisa * avgWeekday;
   const forecastWeekend = weekendSisa * avgWeekend;
+  const forecastFullWeekday = monthWeekdayCount * avgWeekday;
+  const forecastFullWeekend = monthWeekendCount * avgWeekend;
   const forecastRemaining = Math.round(forecastWeekday + forecastWeekend);
-  const projected = Math.round(total + forecastWeekday + forecastWeekend);
+  const projected = Math.round(forecastFullWeekday + forecastFullWeekend);
 
   return {
     monthLong: refDate.toLocaleString('id-ID', { month: 'long' }),
@@ -636,6 +655,8 @@ export function computeRevenueExtraProjection(
     filledCount,
     weekdayCount: weekdayData.length,
     weekendCount: weekendData.length,
+    monthWeekdayCount,
+    monthWeekendCount,
     avgWeekday,
     avgWeekend,
     sisaHari,
@@ -643,6 +664,8 @@ export function computeRevenueExtraProjection(
     weekendSisa,
     forecastWeekday,
     forecastWeekend,
+    forecastFullWeekday,
+    forecastFullWeekend,
     forecastRemaining,
     projected,
   };
@@ -859,6 +882,7 @@ export function computeAnalytics(
     mtdForecastRevenue,
     mtdForecastVariance,
     mtdForecastPerformance,
+    mtdForecastProjection: forecastProjection,
     mtdPattyCash,
     mtdPattyExpenses,
     todayPattyExpenses,
@@ -1214,6 +1238,10 @@ export function computeOutletPeriodData(
       todayTarget: budgetInfo.todayTarget,
       mtdRev: acc.mtdRev,
       sisaHari: outletProjection.sisaHari,
+      monthWeekdayCount: outletProjection.monthWeekdayCount,
+      monthWeekendCount: outletProjection.monthWeekendCount,
+      avgWeekday: outletProjection.avgWeekday,
+      avgWeekend: outletProjection.avgWeekend,
       forecastRemaining,
       forecastProjected,
       perf,

@@ -23,6 +23,7 @@ import {
   parseNumericInput,
   type EyeReportPeriod,
 } from '../utils/analytics';
+import { useCurrentDayDate } from '../utils/useCurrentDayDate';
 
 export type AnalyticsDetailScope =
   | 'revenue'
@@ -195,7 +196,7 @@ export function AnalyticsDetailModal({
     }
   }, [scope]);
 
-  const now = useMemo(() => new Date(), [scope]);
+  const now = useCurrentDayDate();
   const summary = useMemo(
     () => computeAnalytics(records, selectedOutlet, now),
     [records, selectedOutlet, now],
@@ -290,8 +291,7 @@ export function AnalyticsDetailModal({
     { target: 0, rev: 0, pax: 0 },
   );
 
-  const dayOfMonth = Math.max(1, now.getDate());
-  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const mtdForecastProj = summary.mtdForecastProjection;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -904,15 +904,33 @@ export function AnalyticsDetailModal({
                     </b>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-600">Hari Berjalan / Total Hari</span>
+                    <span className="text-slate-600">
+                      Periode {mtdForecastProj.monthLong} {mtdForecastProj.year}
+                    </span>
                     <b className="font-mono tabular-nums text-slate-900">
-                      {dayOfMonth} / {daysInMonth} hari
+                      {mtdForecastProj.daysInMonth} hari ({mtdForecastProj.monthWeekdayCount} WD + {mtdForecastProj.monthWeekendCount} WE)
                     </b>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-600">Rata-rata Harian</span>
+                    <span className="text-slate-600">
+                      Rata-rata Weekday ({mtdForecastProj.weekdayCount} hari) × {mtdForecastProj.monthWeekdayCount} WD
+                    </span>
                     <b className="font-mono tabular-nums text-slate-900">
-                      {formatRupiah(summary.mtdRevenue / dayOfMonth)}
+                      {formatRupiah(mtdForecastProj.avgWeekday)} → {formatRupiah(mtdForecastProj.forecastFullWeekday)}
+                    </b>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">
+                      Rata-rata Weekend ({mtdForecastProj.weekendCount} hari) × {mtdForecastProj.monthWeekendCount} WE
+                    </span>
+                    <b className="font-mono tabular-nums text-slate-900">
+                      {formatRupiah(mtdForecastProj.avgWeekend)} → {formatRupiah(mtdForecastProj.forecastFullWeekend)}
+                    </b>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">Sisa Hari Berjalan</span>
+                    <b className="font-mono tabular-nums text-slate-900">
+                      {mtdForecastProj.sisaHari} hari ({mtdForecastProj.weekdaySisa} WD + {mtdForecastProj.weekendSisa} WE)
                     </b>
                   </div>
                   <div className="flex justify-between border-t border-slate-200 pt-2">
