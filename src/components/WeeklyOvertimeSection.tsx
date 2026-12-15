@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Coins, Pencil } from 'lucide-react';
 import { getManpowerTotalStaff } from './ManpowerTableSection';
+import { getActiveSessionUser } from '../utils/analytics';
 import { syncLocalObjectStoreToCloud } from '../utils/cloudSync';
 
 export interface OvertimeWeekEntry {
@@ -11,11 +12,15 @@ export interface OvertimeWeekEntry {
   kitchen: number;
   budget: number;
   note: string;
+  updatedByName?: string;
+  updatedByRole?: string;
 }
 
 export interface OvertimePayload {
   rate: number;
   weeks: OvertimeWeekEntry[];
+  updatedByName?: string;
+  updatedByRole?: string;
 }
 
 declare global {
@@ -102,6 +107,8 @@ function loadOvertimeData(outlet?: string, now: Date = new Date()): OvertimePayl
       if (parsed && Array.isArray(parsed.weeks)) {
         const normalized: OvertimePayload = {
           rate: Number(parsed.rate) || 0,
+          updatedByName: parsed.updatedByName,
+          updatedByRole: parsed.updatedByRole,
           weeks: defaultRanges.map((def, idx) => {
             const w = parsed.weeks?.[idx];
             return {
@@ -112,6 +119,8 @@ function loadOvertimeData(outlet?: string, now: Date = new Date()): OvertimePayl
               kitchen: Number(w?.kitchen) || 0,
               budget: Number(w?.budget) || 0,
               note: w?.note ?? '',
+              updatedByName: w?.updatedByName,
+              updatedByRole: w?.updatedByRole,
             };
           }),
         };
@@ -128,6 +137,8 @@ function loadOvertimeData(outlet?: string, now: Date = new Date()): OvertimePayl
   if (typeof window !== 'undefined' && window._overtime?.weeks?.length) {
     return {
       rate: Number(window._overtime.rate) || 0,
+      updatedByName: window._overtime.updatedByName,
+      updatedByRole: window._overtime.updatedByRole,
       weeks: defaultRanges.map((def, idx) => {
         const w = window._overtime?.weeks?.[idx];
         return {
@@ -138,6 +149,8 @@ function loadOvertimeData(outlet?: string, now: Date = new Date()): OvertimePayl
           kitchen: Number(w?.kitchen) || 0,
           budget: Number(w?.budget) || 0,
           note: w?.note ?? '',
+          updatedByName: w?.updatedByName,
+          updatedByRole: w?.updatedByRole,
         };
       }),
     };
@@ -238,9 +251,12 @@ export function WeeklyOvertimeSection({
   const handleSaveRate = () => {
     const parsed = Number(rateInput);
     const nextRate = !Number.isNaN(parsed) && parsed >= 0 ? Math.round(parsed) : 0;
+    const activeUser = getActiveSessionUser();
     const nextPayload: OvertimePayload = {
       ...data,
       rate: nextRate,
+      ...(activeUser.name ? { updatedByName: activeUser.name } : {}),
+      ...(activeUser.role ? { updatedByRole: activeUser.role } : {}),
     };
     setData(nextPayload);
     persistOvertimeData(nextPayload, outlet);
@@ -265,6 +281,7 @@ export function WeeklyOvertimeSection({
       const n = Number(raw);
       return !Number.isNaN(n) && n >= 0 ? n : 0;
     };
+    const activeUser = getActiveSessionUser();
 
     const nextWeeks = weeks.map((w, idx) =>
       idx === editingWeekIdx
@@ -275,6 +292,8 @@ export function WeeklyOvertimeSection({
             kitchen: parseVal(weekKitchenInput),
             budget: Math.round(parseVal(weekBudgetInput)),
             note: weekNoteInput.trim(),
+            ...(activeUser.name ? { updatedByName: activeUser.name } : {}),
+            ...(activeUser.role ? { updatedByRole: activeUser.role } : {}),
           }
         : { ...w },
     );
@@ -282,6 +301,8 @@ export function WeeklyOvertimeSection({
     const nextPayload: OvertimePayload = {
       ...data,
       weeks: nextWeeks,
+      ...(activeUser.name ? { updatedByName: activeUser.name } : {}),
+      ...(activeUser.role ? { updatedByRole: activeUser.role } : {}),
     };
     setData(nextPayload);
     persistOvertimeData(nextPayload, outlet);
@@ -370,9 +391,18 @@ export function WeeklyOvertimeSection({
       {/* Main Weekly Overtime Table Card */}
       <div className="rounded-[18px] bg-[#1E2A8A] p-3.5 text-white shadow-xs sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <b className="text-xs font-extrabold tracking-wide uppercase sm:text-[13px]">
-            📋 TABEL INPUT &amp; REKAP MINGGUAN OVERTIME (CUT OFF 26 - 25)
-          </b>
+          <div>
+            <b className="block text-xs font-extrabold tracking-wide uppercase sm:text-[13px]">
+              📋 TABEL INPUT &amp; REKAP MINGGUAN OVERTIME (CUT OFF 26 – 25 BULAN BERIKUTNYA)
+            </b>
+            {weeks.length >= 4 && (
+              <div className="mt-0.5 text-[11px] text-[#C7D2FE]">
+                Periode Cut Off Aktif: {weeks[0].range.split('-')[0].trim()} –{' '}
+                {weeks[3].range.split('-')[1]?.trim()}
+                {data.updatedByName ? ` · Terakhir diinput: ${data.updatedByName}` : ''}
+              </div>
+            )}
+          </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {statusMessage && (
@@ -390,7 +420,7 @@ export function WeeklyOvertimeSection({
         </div>
 
         <div className="mt-3 overflow-x-auto">
-          <table className="w-full min-w-[920px] border-collapse text-center text-xs">
+          <table className="w-full min-w-[980px] border-collapse text-center text-xs">
             <thead>
               <tr className="text-[10px] font-bold tracking-wider text-[#C7D2FE] uppercase">
                 <th className="px-2.5 py-2.5">NO</th>
@@ -404,6 +434,7 @@ export function WeeklyOvertimeSection({
                 <th className="px-2.5 py-2.5">BUDGET OT (RP)</th>
                 <th className="px-2.5 py-2.5">ESTIMASI BIAYA</th>
                 <th className="px-2.5 py-2.5">SISA / VARIAN</th>
+                <th className="px-2.5 py-2.5 text-left">DIINPUT OLEH</th>
                 <th className="px-2.5 py-2.5">CATATAN / STATUS</th>
                 {editable && <th className="px-2.5 py-2.5">AKSI</th>}
               </tr>
@@ -414,6 +445,7 @@ export function WeeklyOvertimeSection({
                 const av = totalStaff > 0 ? tot / totalStaff : 0;
                 const es = tot * rate;
                 const sisa = (w.budget || 0) - es;
+                const userDisplay = w.updatedByName || data.updatedByName || '-';
 
                 return (
                   <tr
@@ -467,6 +499,14 @@ export function WeeklyOvertimeSection({
                       }`}
                     >
                       {sisa < 0 ? `-${formatRp(Math.abs(sisa))}` : formatRp(sisa)}
+                    </td>
+                    <td className="px-2.5 py-2.5 text-left text-[11px] font-semibold text-white whitespace-nowrap">
+                      {userDisplay}
+                      {w.updatedByRole ? (
+                        <div className="text-[10px] font-normal text-[#C7D2FE]">
+                          {w.updatedByRole}
+                        </div>
+                      ) : null}
                     </td>
                     <td className="px-2.5 py-2.5 text-[11px] text-[#E0E7FF]">
                       {w.note || 'AUTO SYNCED'}

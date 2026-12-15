@@ -24,6 +24,7 @@ import type { SubmissionRecord } from '../types/report';
 import {
   BACKUP_DISCOUNT_VAL_INDEX,
   EYE_REPORT_PERIODS,
+  MONTH_NAMES_ID,
   REPORT_FILTER_EVENT,
   buildWaClosingText,
   buildWaLunchText,
@@ -34,6 +35,8 @@ import {
   formatRupiah,
   formatWaLunchDateStr,
   getCustomerSatisfactionBillTotals,
+  getMonthWeekNumber,
+  getMonthWeekRanges,
   getReportDateFilter,
   getReportPeriodBadgeText,
   getTodayDateISO,
@@ -239,12 +242,12 @@ export function ReportView({
         ? matchesReportDateRange(r.date, dateRange)
         : dateFilter
           ? r.date === dateFilter
-          : isSpecialMenu || isDailyRevenue
+          : isSpecialMenu
             ? true
             : matchesReportPeriod(r.date, period, now);
       return matchOutlet && matchDate;
     });
-  }, [records, outletFilter, dateFilter, dateRange, isSpecialMenu, isDailyRevenue, period, now]);
+  }, [records, outletFilter, dateFilter, dateRange, isSpecialMenu, period, now]);
 
   const allRecordsForPeriod = useMemo(() => {
     void records;
@@ -383,6 +386,7 @@ export function ReportView({
         key: `${r.menu}-${r.ts}`,
         date: r.date || '',
         outlet: r.outlet || '',
+        submittedByName: r.submittedByName?.trim() || '-',
         lc,
         lr,
         lac,
@@ -404,6 +408,228 @@ export function ReportView({
 
     return { rows, totals, mLac, mDac, mTac };
   }, [isDailyRevenue, filteredRecords]);
+
+  const weeklySummaryData = useMemo(() => {
+    if (dateRange || dateFilter || period !== 'mingguan') return null;
+    const weeks = getMonthWeekRanges(now);
+    return weeks.map((wk) => {
+      const wkRecs = filteredRecords.filter(
+        (r) => getMonthWeekNumber(r.date) === wk.weekNum,
+      );
+      if (isDailyRevenue) {
+        let lr = 0;
+        let dr = 0;
+        let tc = 0;
+        let tr = 0;
+        let td = 0;
+        for (const r of wkRecs) {
+          const vals = r.vals ?? [];
+          const lRev = parseNumericInput(vals[1]);
+          const lCov = parseNumericInput(vals[2]);
+          const lDsc = parseNumericInput(vals[3]);
+          const cRev = parseNumericInput(vals[11]);
+          const cCov = parseNumericInput(vals[12]);
+          const cDsc = parseNumericInput(vals[13]);
+          const dRev =
+            (vals[4] ?? '').trim() !== ''
+              ? parseNumericInput(vals[4])
+              : cRev > 0
+                ? Math.max(0, cRev - lRev)
+                : 0;
+          const dCov =
+            (vals[5] ?? '').trim() !== ''
+              ? parseNumericInput(vals[5])
+              : cCov > 0
+                ? Math.max(0, cCov - lCov)
+                : 0;
+          const dDsc =
+            (vals[6] ?? '').trim() !== ''
+              ? parseNumericInput(vals[6])
+              : cDsc > 0
+                ? Math.max(0, cDsc - lDsc)
+                : 0;
+          lr += lRev;
+          dr += dRev;
+          tc += cCov > 0 ? cCov : lCov + dCov;
+          tr += cRev > 0 ? cRev : lRev + dRev;
+          td += cDsc > 0 ? cDsc : lDsc + dDsc;
+        }
+        return {
+          ...wk,
+          count: wkRecs.length,
+          lr,
+          dr,
+          tc,
+          tr,
+          tac: tc > 0 ? Math.round(tr / tc) : 0,
+          td,
+          nominal: tr,
+          stars: [0, 0, 0, 0, 0],
+          grTotal: 0,
+          grAvg: null as number | null,
+        };
+      }
+      if (isGoogleReview) {
+        const stars = [0, 0, 0, 0, 0];
+        for (const r of wkRecs) {
+          for (const row of r.matrix?.values ?? []) {
+            for (let ci = 0; ci < 5; ci++) {
+              stars[ci] += Number(row?.[ci] ?? 0) || 0;
+            }
+          }
+        }
+        const grTotal = stars.reduce((a, b) => a + b, 0);
+        const pts = stars[0] * 5 + stars[1] * 4 + stars[2] * 3 + stars[3] * 2 + stars[4];
+        return {
+          ...wk,
+          count: wkRecs.length,
+          lr: 0,
+          dr: 0,
+          tc: 0,
+          tr: 0,
+          tac: 0,
+          td: 0,
+          nominal: 0,
+          stars,
+          grTotal,
+          grAvg: grTotal > 0 ? pts / grTotal : null,
+        };
+      }
+      const numericFieldIdx = (menu.fields ?? []).findIndex(
+        (f) => f.inputMode === 'numeric' && /nominal|biaya|target|actual/i.test(f.label),
+      );
+      const nomIdx = isPattyCash ? 2 : numericFieldIdx;
+      const nominal =
+        nomIdx >= 0
+          ? wkRecs.reduce((s, r) => s + parseNumericInput(r.vals?.[nomIdx]), 0)
+          : 0;
+      return {
+        ...wk,
+        count: wkRecs.length,
+        lr: 0,
+        dr: 0,
+        tc: 0,
+        tr: 0,
+        tac: 0,
+        td: 0,
+        nominal,
+        stars: [0, 0, 0, 0, 0],
+        grTotal: 0,
+        grAvg: null as number | null,
+      };
+    });
+  }, [dateRange, dateFilter, period, now, filteredRecords, isDailyRevenue, isGoogleReview, isPattyCash, menu.fields]);
+
+  const yearlySummaryData = useMemo(() => {
+    if (dateRange || dateFilter || period !== 'tahunan') return null;
+    const yr = String(now.getFullYear());
+    const numericFieldIdx = (menu.fields ?? []).findIndex(
+      (f) => f.inputMode === 'numeric' && /nominal|biaya|target|actual/i.test(f.label),
+    );
+    const nomIdx = isPattyCash ? 2 : numericFieldIdx;
+
+    return MONTH_NAMES_ID.map((monthName, mIdx) => {
+      const prefix = `${yr}-${String(mIdx + 1).padStart(2, '0')}`;
+      const moRecs = filteredRecords.filter((r) => r.date?.startsWith(prefix));
+      if (isDailyRevenue) {
+        let lr = 0;
+        let dr = 0;
+        let tc = 0;
+        let tr = 0;
+        let td = 0;
+        for (const r of moRecs) {
+          const vals = r.vals ?? [];
+          const lRev = parseNumericInput(vals[1]);
+          const lCov = parseNumericInput(vals[2]);
+          const lDsc = parseNumericInput(vals[3]);
+          const cRev = parseNumericInput(vals[11]);
+          const cCov = parseNumericInput(vals[12]);
+          const cDsc = parseNumericInput(vals[13]);
+          const dRev =
+            (vals[4] ?? '').trim() !== ''
+              ? parseNumericInput(vals[4])
+              : cRev > 0
+                ? Math.max(0, cRev - lRev)
+                : 0;
+          const dCov =
+            (vals[5] ?? '').trim() !== ''
+              ? parseNumericInput(vals[5])
+              : cCov > 0
+                ? Math.max(0, cCov - lCov)
+                : 0;
+          const dDsc =
+            (vals[6] ?? '').trim() !== ''
+              ? parseNumericInput(vals[6])
+              : cDsc > 0
+                ? Math.max(0, cDsc - lDsc)
+                : 0;
+          lr += lRev;
+          dr += dRev;
+          tc += cCov > 0 ? cCov : lCov + dCov;
+          tr += cRev > 0 ? cRev : lRev + dRev;
+          td += cDsc > 0 ? cDsc : lDsc + dDsc;
+        }
+        return {
+          monthName,
+          count: moRecs.length,
+          lr,
+          dr,
+          tc,
+          tr,
+          tac: tc > 0 ? Math.round(tr / tc) : 0,
+          td,
+          nominal: tr,
+          stars: [0, 0, 0, 0, 0],
+          grTotal: 0,
+          grAvg: null as number | null,
+        };
+      }
+      if (isGoogleReview) {
+        const stars = [0, 0, 0, 0, 0];
+        for (const r of moRecs) {
+          for (const row of r.matrix?.values ?? []) {
+            for (let ci = 0; ci < 5; ci++) {
+              stars[ci] += Number(row?.[ci] ?? 0) || 0;
+            }
+          }
+        }
+        const grTotal = stars.reduce((a, b) => a + b, 0);
+        const pts = stars[0] * 5 + stars[1] * 4 + stars[2] * 3 + stars[3] * 2 + stars[4];
+        return {
+          monthName,
+          count: moRecs.length,
+          lr: 0,
+          dr: 0,
+          tc: 0,
+          tr: 0,
+          tac: 0,
+          td: 0,
+          nominal: 0,
+          stars,
+          grTotal,
+          grAvg: grTotal > 0 ? pts / grTotal : null,
+        };
+      }
+      const nominal =
+        nomIdx >= 0
+          ? moRecs.reduce((s, r) => s + parseNumericInput(r.vals?.[nomIdx]), 0)
+          : 0;
+      return {
+        monthName,
+        count: moRecs.length,
+        lr: 0,
+        dr: 0,
+        tc: 0,
+        tr: 0,
+        tac: 0,
+        td: 0,
+        nominal,
+        stars: [0, 0, 0, 0, 0],
+        grTotal: 0,
+        grAvg: null as number | null,
+      };
+    });
+  }, [dateRange, dateFilter, period, now, filteredRecords, isDailyRevenue, isGoogleReview, isPattyCash, menu.fields]);
 
   const dailyReportDetail = useMemo(() => {
     if (!isDailyRevenue) return null;
@@ -882,8 +1108,11 @@ export function ReportView({
     const todayISO = getTodayDateISO(now);
     const targetDate = dateFilter || todayISO;
     const monthPrefix = targetDate.slice(0, 7);
-    const targetRecords = filteredRecords.filter((r) => r.date === targetDate);
-    const monthRecords = filteredRecords.filter((r) =>
+    const outletRecs = records.filter(
+      (r) => !outletFilter || r.outlet === outletFilter,
+    );
+    const targetRecords = outletRecs.filter((r) => r.date === targetDate);
+    const monthRecords = outletRecs.filter((r) =>
       r.date?.startsWith(monthPrefix),
     );
 
@@ -1035,8 +1264,11 @@ export function ReportView({
     const todayISO = getTodayDateISO(now);
     const targetDate = dateFilter || todayISO;
     const monthPrefix = targetDate.slice(0, 7);
-    const targetRecords = filteredRecords.filter((r) => r.date === targetDate);
-    const monthRecords = filteredRecords.filter((r) =>
+    const outletRecs = records.filter(
+      (r) => !outletFilter || r.outlet === outletFilter,
+    );
+    const targetRecords = outletRecs.filter((r) => r.date === targetDate);
+    const monthRecords = outletRecs.filter((r) =>
       r.date?.startsWith(monthPrefix),
     );
 
@@ -1367,7 +1599,7 @@ export function ReportView({
           </div>
         )}
 
-        {!isSpecialMenu && !isDailyRevenue && (
+        {!isSpecialMenu && !isManPower && !isOvertime && (
           <div className="mb-5 flex flex-col gap-2.5 rounded-xl border border-slate-200/80 bg-[#F4F5F9]/70 p-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap gap-1.5">
               {EYE_REPORT_PERIODS.map((p) => {
@@ -1447,6 +1679,84 @@ export function ReportView({
                 periodData.totals.totalGrMtdCount,
               ]}
             />
+
+            {weeklySummaryData && (
+              <ReportPeriodTable
+                title="REKAP GOOGLE REVIEW PER MINGGU (WEEK 1 – WEEK 4)"
+                headers={[
+                  { label: 'MINGGU', align: 'left' },
+                  { label: '5 ★', align: 'center' },
+                  { label: '4 ★', align: 'center' },
+                  { label: '3 ★', align: 'center' },
+                  { label: '2 ★', align: 'center' },
+                  { label: '1 ★', align: 'center' },
+                  { label: 'TOTAL ULASAN' },
+                  { label: 'RATING', align: 'center' },
+                ]}
+                rows={weeklySummaryData.map((wk) => ({
+                  key: `gr-wk-${wk.weekNum}`,
+                  cells: [
+                    `${wk.label} (${wk.rangeLabel})`,
+                    wk.stars[0],
+                    wk.stars[1],
+                    wk.stars[2],
+                    wk.stars[3],
+                    wk.stars[4],
+                    wk.grTotal,
+                    wk.grAvg !== null ? `★ ${wk.grAvg.toFixed(1)}` : '-',
+                  ],
+                }))}
+                footer={[
+                  'TOTAL MINGGUAN',
+                  weeklySummaryData.reduce((s, w) => s + w.stars[0], 0),
+                  weeklySummaryData.reduce((s, w) => s + w.stars[1], 0),
+                  weeklySummaryData.reduce((s, w) => s + w.stars[2], 0),
+                  weeklySummaryData.reduce((s, w) => s + w.stars[3], 0),
+                  weeklySummaryData.reduce((s, w) => s + w.stars[4], 0),
+                  weeklySummaryData.reduce((s, w) => s + w.grTotal, 0),
+                  '-',
+                ]}
+              />
+            )}
+
+            {yearlySummaryData && (
+              <ReportPeriodTable
+                title={`REKAP GOOGLE REVIEW TAHUNAN (JANUARI – DESEMBER ${now.getFullYear()})`}
+                headers={[
+                  { label: 'BULAN', align: 'left' },
+                  { label: '5 ★', align: 'center' },
+                  { label: '4 ★', align: 'center' },
+                  { label: '3 ★', align: 'center' },
+                  { label: '2 ★', align: 'center' },
+                  { label: '1 ★', align: 'center' },
+                  { label: 'TOTAL ULASAN' },
+                  { label: 'RATING', align: 'center' },
+                ]}
+                rows={yearlySummaryData.map((mo) => ({
+                  key: `gr-yr-${mo.monthName}`,
+                  cells: [
+                    mo.monthName,
+                    mo.stars[0],
+                    mo.stars[1],
+                    mo.stars[2],
+                    mo.stars[3],
+                    mo.stars[4],
+                    mo.grTotal,
+                    mo.grAvg !== null ? `★ ${mo.grAvg.toFixed(1)}` : '-',
+                  ],
+                }))}
+                footer={[
+                  `TOTAL ${now.getFullYear()}`,
+                  yearlySummaryData.reduce((s, m) => s + m.stars[0], 0),
+                  yearlySummaryData.reduce((s, m) => s + m.stars[1], 0),
+                  yearlySummaryData.reduce((s, m) => s + m.stars[2], 0),
+                  yearlySummaryData.reduce((s, m) => s + m.stars[3], 0),
+                  yearlySummaryData.reduce((s, m) => s + m.stars[4], 0),
+                  yearlySummaryData.reduce((s, m) => s + m.grTotal, 0),
+                  '-',
+                ]}
+              />
+            )}
           </div>
         )}
 
@@ -1474,12 +1784,90 @@ export function ReportView({
               </button>
             </div>
 
+            {weeklySummaryData && (
+              <ReportPeriodTable
+                title="REKAP DAILY REVENUE PER MINGGU (WEEK 1 – WEEK 4)"
+                headers={[
+                  { label: 'MINGGU', align: 'left' },
+                  { label: 'HARI', align: 'center' },
+                  { label: 'LUNCH REV' },
+                  { label: 'DINNER REV' },
+                  { label: 'TOTAL COVER' },
+                  { label: 'TOTAL REVENUE' },
+                  { label: 'AVG CHECK' },
+                  { label: 'DISCOUNT' },
+                ]}
+                rows={weeklySummaryData.map((wk) => ({
+                  key: `dr-wk-${wk.weekNum}`,
+                  cells: [
+                    `${wk.label} (${wk.rangeLabel})`,
+                    wk.count,
+                    formatRupiah(wk.lr),
+                    formatRupiah(wk.dr),
+                    wk.tc.toLocaleString('id-ID'),
+                    formatRupiah(wk.tr),
+                    formatRupiah(wk.tac),
+                    formatRupiah(wk.td),
+                  ],
+                }))}
+                footer={[
+                  'TOTAL MINGGUAN',
+                  weeklySummaryData.reduce((s, w) => s + w.count, 0),
+                  formatRupiah(weeklySummaryData.reduce((s, w) => s + w.lr, 0)),
+                  formatRupiah(weeklySummaryData.reduce((s, w) => s + w.dr, 0)),
+                  weeklySummaryData.reduce((s, w) => s + w.tc, 0).toLocaleString('id-ID'),
+                  formatRupiah(weeklySummaryData.reduce((s, w) => s + w.tr, 0)),
+                  '-',
+                  formatRupiah(weeklySummaryData.reduce((s, w) => s + w.td, 0)),
+                ]}
+              />
+            )}
+
+            {yearlySummaryData && (
+              <ReportPeriodTable
+                title={`REKAP DAILY REVENUE TAHUNAN (JANUARI – DESEMBER ${now.getFullYear()})`}
+                headers={[
+                  { label: 'BULAN', align: 'left' },
+                  { label: 'HARI', align: 'center' },
+                  { label: 'LUNCH REV' },
+                  { label: 'DINNER REV' },
+                  { label: 'TOTAL COVER' },
+                  { label: 'TOTAL REVENUE' },
+                  { label: 'AVG CHECK' },
+                  { label: 'DISCOUNT' },
+                ]}
+                rows={yearlySummaryData.map((mo) => ({
+                  key: `dr-yr-${mo.monthName}`,
+                  cells: [
+                    mo.monthName,
+                    mo.count,
+                    formatRupiah(mo.lr),
+                    formatRupiah(mo.dr),
+                    mo.tc.toLocaleString('id-ID'),
+                    formatRupiah(mo.tr),
+                    formatRupiah(mo.tac),
+                    formatRupiah(mo.td),
+                  ],
+                }))}
+                footer={[
+                  `TOTAL ${now.getFullYear()}`,
+                  yearlySummaryData.reduce((s, m) => s + m.count, 0),
+                  formatRupiah(yearlySummaryData.reduce((s, m) => s + m.lr, 0)),
+                  formatRupiah(yearlySummaryData.reduce((s, m) => s + m.dr, 0)),
+                  yearlySummaryData.reduce((s, m) => s + m.tc, 0).toLocaleString('id-ID'),
+                  formatRupiah(yearlySummaryData.reduce((s, m) => s + m.tr, 0)),
+                  '-',
+                  formatRupiah(yearlySummaryData.reduce((s, m) => s + m.td, 0)),
+                ]}
+              />
+            )}
+
             <div
               id="reportDailyRevenueBox"
               data-report="dailyRevenue"
               className="overflow-x-auto rounded-[18px] border border-slate-200/80 bg-white p-3.5 shadow-xs"
             >
-              <table className="w-full min-w-[900px] border-collapse bg-white text-right text-[11px]">
+              <table className="w-full min-w-[980px] border-collapse bg-white text-right text-[11px]">
                 <thead>
                   <tr className="bg-[#1E2A8A] text-[10px] font-bold tracking-wider text-white">
                     <th
@@ -1487,6 +1875,12 @@ export function ReportView({
                       className="px-2 py-2.5 text-left whitespace-nowrap"
                     >
                       DATE
+                    </th>
+                    <th
+                      rowSpan={2}
+                      className="px-2 py-2.5 text-left whitespace-nowrap"
+                    >
+                      DIINPUT OLEH
                     </th>
                     <th colSpan={4} className="px-2 py-2.5 text-center">
                       LUNCH
@@ -1516,11 +1910,11 @@ export function ReportView({
                 <tbody className="font-mono tabular-nums text-slate-900">
                   {dailyReportSummary.rows.length === 0 ? (
                     <tr className="border-b border-slate-100 bg-white">
-                      {Array.from({ length: 13 }).map((_, idx) => (
+                      {Array.from({ length: 14 }).map((_, idx) => (
                         <td
                           key={`empty-dr-${idx}`}
                           className={`px-2 py-2.5 text-slate-400 ${
-                            idx === 0 ? 'text-left' : 'text-center'
+                            idx <= 1 ? 'text-left' : 'text-center'
                           }`}
                         >
                           -
@@ -1547,6 +1941,9 @@ export function ReportView({
                                 · {row.outlet}
                               </span>
                             ) : null}
+                          </td>
+                          <td className="px-2 py-2 text-left font-sans font-semibold text-slate-700 whitespace-nowrap">
+                            {row.submittedByName}
                           </td>
                           <td className="px-2 py-2">{row.lc.toLocaleString('id-ID')}</td>
                           <td className={`${revCellBg} px-2 py-2`}>
@@ -1580,8 +1977,9 @@ export function ReportView({
                 <tfoot className="font-mono tabular-nums text-white">
                   <tr className="bg-[#1E2A8A] font-extrabold">
                     <td className="px-2 py-2.5 text-left font-sans whitespace-nowrap">
-                      MONTH TO DATE
+                      TOTAL ({period.toUpperCase()})
                     </td>
+                    <td className="px-2 py-2.5" />
                     <td className="px-2 py-2.5">
                       {dailyReportSummary.totals.lc.toLocaleString('id-ID')}
                     </td>
@@ -2268,12 +2666,61 @@ export function ReportView({
           !isManPower &&
           !isOvertime &&
           (menu.fields?.length ?? 0) > 0 && (
-            <div className="mb-5">
+            <div className="mb-5 space-y-4">
+              {weeklySummaryData && (
+                <ReportPeriodTable
+                  title={`REKAP MINGGUAN ${menu.label} (WEEK 1 – WEEK 4)`}
+                  headers={[
+                    { label: 'MINGGU', align: 'left' },
+                    { label: 'JUMLAH DATA', align: 'center' },
+                    { label: 'TOTAL NOMINAL' },
+                  ]}
+                  rows={weeklySummaryData.map((wk) => ({
+                    key: `gen-wk-${wk.weekNum}`,
+                    cells: [
+                      `${wk.label} (${wk.rangeLabel})`,
+                      wk.count,
+                      wk.nominal > 0 ? formatRupiah(wk.nominal) : '-',
+                    ],
+                  }))}
+                  footer={[
+                    'TOTAL MINGGUAN',
+                    weeklySummaryData.reduce((s, w) => s + w.count, 0),
+                    formatRupiah(weeklySummaryData.reduce((s, w) => s + w.nominal, 0)),
+                  ]}
+                />
+              )}
+
+              {yearlySummaryData && (
+                <ReportPeriodTable
+                  title={`REKAP TAHUNAN ${menu.label} (JANUARI – DESEMBER ${now.getFullYear()})`}
+                  headers={[
+                    { label: 'BULAN', align: 'left' },
+                    { label: 'JUMLAH DATA', align: 'center' },
+                    { label: 'TOTAL NOMINAL' },
+                  ]}
+                  rows={yearlySummaryData.map((mo) => ({
+                    key: `gen-yr-${mo.monthName}`,
+                    cells: [
+                      mo.monthName,
+                      mo.count,
+                      mo.nominal > 0 ? formatRupiah(mo.nominal) : '-',
+                    ],
+                  }))}
+                  footer={[
+                    `TOTAL ${now.getFullYear()}`,
+                    yearlySummaryData.reduce((s, m) => s + m.count, 0),
+                    formatRupiah(yearlySummaryData.reduce((s, m) => s + m.nominal, 0)),
+                  ]}
+                />
+              )}
+
               <ReportPeriodTable
                 title={`REKAP ${menu.label}`}
                 headers={[
                   { label: 'TANGGAL', align: 'left' },
                   { label: 'OUTLET', align: 'left' },
+                  { label: 'DIINPUT OLEH', align: 'left' },
                   ...(menu.fields ?? []).map((f) => ({
                     label: f.label.toUpperCase(),
                     align: (f.inputMode === 'numeric' || f.inputMode === 'decimal'
@@ -2290,6 +2737,7 @@ export function ReportView({
                           cells: [
                             '-',
                             '-',
+                            '-',
                             ...(menu.fields ?? []).map(() => '-'),
                           ],
                         },
@@ -2299,6 +2747,7 @@ export function ReportView({
                         cells: [
                           item.date || '-',
                           item.outlet || '-',
+                          item.submittedByName?.trim() || '-',
                           ...(menu.fields ?? []).map((f, idx) => {
                             const raw = item.vals?.[idx]?.trim();
                             if (!raw) return '-';
@@ -2316,6 +2765,7 @@ export function ReportView({
                 footer={[
                   'TOTAL',
                   `${filteredRecords.length} data`,
+                  '-',
                   ...(menu.fields ?? []).map((f, idx) => {
                     if (
                       f.inputMode === 'numeric' &&
@@ -2339,10 +2789,35 @@ export function ReportView({
             <PettyCashDailyTableBox
               allRecords={allRecordsForPeriod}
               outletFilter={outletFilter}
+              period={period}
               dateFilter={dateFilter}
               dateRange={dateRange}
               now={now}
             />
+
+            {yearlySummaryData && (
+              <ReportPeriodTable
+                title={`REKAP TAHUNAN PATTY CASH (JANUARI – DESEMBER ${now.getFullYear()})`}
+                headers={[
+                  { label: 'BULAN', align: 'left' },
+                  { label: 'JUMLAH ITEM', align: 'center' },
+                  { label: 'TOTAL PENGELUARAN' },
+                ]}
+                rows={yearlySummaryData.map((mo) => ({
+                  key: `pc-yr-${mo.monthName}`,
+                  cells: [
+                    mo.monthName,
+                    mo.count,
+                    formatRupiah(mo.nominal),
+                  ],
+                }))}
+                footer={[
+                  `TOTAL ${now.getFullYear()}`,
+                  yearlySummaryData.reduce((s, m) => s + m.count, 0),
+                  formatRupiah(yearlySummaryData.reduce((s, m) => s + m.nominal, 0)),
+                ]}
+              />
+            )}
 
             <ReportPeriodTable
               title="PATTY CASH PER OUTLET"
@@ -2434,7 +2909,10 @@ export function ReportView({
                                 {item.vals?.[1]?.trim() || '-'}
                               </p>
                               <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
-                                {item.date} · {item.outlet}
+                                {item.date} · {item.outlet} · Oleh:{' '}
+                                <span className="font-semibold text-slate-700">
+                                  {item.submittedByName?.trim() || '-'}
+                                </span>
                               </p>
                             </div>
 
@@ -2510,7 +2988,10 @@ export function ReportView({
                         {item.outlet}
                       </h2>
                       <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-                        {item.date} · Pukul {submittedTime}
+                        {item.date} · Pukul {submittedTime} · Oleh:{' '}
+                        <span className="font-semibold text-slate-700">
+                          {item.submittedByName?.trim() || '-'}
+                        </span>
                       </p>
                     </div>
 
@@ -2538,7 +3019,10 @@ export function ReportView({
                         {item.outlet}
                       </h2>
                       <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-                        {item.date} · Pukul {submittedTime}
+                        {item.date} · Pukul {submittedTime} · Oleh:{' '}
+                        <span className="font-semibold text-slate-700">
+                          {item.submittedByName?.trim() || '-'}
+                        </span>
                       </p>
                     </div>
 

@@ -9,8 +9,11 @@ import {
 import type { SubmissionRecord } from '../types/report';
 import {
   EYE_REPORT_PERIODS,
+  MONTH_NAMES_ID,
   formatDateRangeLabelID,
   formatRupiah,
+  getMonthWeekNumber,
+  getMonthWeekRanges,
   getReportPeriodBadgeText,
   getTodayDateISO,
   matchesReportDateRange,
@@ -112,6 +115,8 @@ export function DailySpecialRecapEyeTable({
   const {
     periodBadge,
     rows,
+    weeklySummary,
+    yearlyMonthlySummary,
     todayTotal,
     todayCount,
     mtdTotal,
@@ -175,16 +180,18 @@ export function DailySpecialRecapEyeTable({
     const builtRows: Array<{
       key: string;
       dayLabel: string;
+      weekNum?: 1 | 2 | 3 | 4;
       staff: string;
       outlet: string;
       itemMenu: string;
       harga: number | null;
       masalah: string;
       pic: string;
+      submittedByName: string;
       rowTotal: number;
     }> = [];
 
-    if (!dateRange && period === 'bulanan') {
+    if (!dateRange && (period === 'bulanan' || period === 'harian')) {
       const byDay = new Map<number, SubmissionRecord[]>();
       for (const rec of periodRecords) {
         const dayNum = Number(rec.date.slice(8, 10));
@@ -194,7 +201,8 @@ export function DailySpecialRecapEyeTable({
         byDay.set(dayNum, list);
       }
 
-      for (let d = 1; d <= days; d++) {
+      const maxDay = period === 'harian' ? Math.max(1, now.getDate()) : days;
+      for (let d = 1; d <= maxDay; d++) {
         const dayLabel = `${d} ${mShort}`;
         const list = byDay.get(d);
         if (!list || list.length === 0) {
@@ -207,6 +215,7 @@ export function DailySpecialRecapEyeTable({
             harga: null,
             masalah: '-',
             pic: '-',
+            submittedByName: '-',
             rowTotal: 0,
           });
         } else {
@@ -222,6 +231,47 @@ export function DailySpecialRecapEyeTable({
               harga,
               masalah: vals[3]?.trim() || '-',
               pic: vals[4]?.trim() || '-',
+              submittedByName: rec.submittedByName?.trim() || '-',
+              rowTotal: harga,
+            });
+          }
+        }
+      }
+    } else if (!dateRange && period === 'mingguan') {
+      const weekRanges = getMonthWeekRanges(now);
+      for (const wk of weekRanges) {
+        const wkRecs = periodRecords.filter(
+          (rec) => getMonthWeekNumber(rec.date) === wk.weekNum,
+        );
+        if (wkRecs.length === 0) {
+          builtRows.push({
+            key: `empty-wk-${wk.weekNum}`,
+            dayLabel: `${wk.label} (${wk.rangeLabel})`,
+            weekNum: wk.weekNum,
+            staff: '-',
+            outlet: '',
+            itemMenu: 'Belum ada data',
+            harga: null,
+            masalah: '-',
+            pic: '-',
+            submittedByName: '-',
+            rowTotal: 0,
+          });
+        } else {
+          for (const rec of wkRecs) {
+            const vals = rec.vals ?? [];
+            const harga = parseNumericInput(vals[2]);
+            builtRows.push({
+              key: `rec-wk-${wk.weekNum}-${rec.ts}`,
+              dayLabel: formatDateCompact(rec.date),
+              weekNum: wk.weekNum,
+              staff: vals[0]?.trim() || '-',
+              outlet: rec.outlet?.trim() || '',
+              itemMenu: vals[1]?.trim() || '-',
+              harga,
+              masalah: vals[3]?.trim() || '-',
+              pic: vals[4]?.trim() || '-',
+              submittedByName: rec.submittedByName?.trim() || '-',
               rowTotal: harga,
             });
           }
@@ -230,13 +280,14 @@ export function DailySpecialRecapEyeTable({
     } else if (periodRecords.length === 0) {
       builtRows.push({
         key: `empty-${period}`,
-        dayLabel: period === 'harian' ? formatDateCompact(todayISO) : '-',
+        dayLabel: '-',
         staff: '-',
         outlet: '',
         itemMenu: 'Belum ada data',
         harga: null,
         masalah: '-',
         pic: '-',
+        submittedByName: '-',
         rowTotal: 0,
       });
     } else {
@@ -252,26 +303,64 @@ export function DailySpecialRecapEyeTable({
           harga,
           masalah: vals[3]?.trim() || '-',
           pic: vals[4]?.trim() || '-',
+          submittedByName: rec.submittedByName?.trim() || '-',
           rowTotal: harga,
         });
       }
     }
 
+    const weeklySummary =
+      !dateRange && period === 'mingguan'
+        ? getMonthWeekRanges(now).map((wk) => {
+            const wkRecs = periodRecords.filter(
+              (rec) => getMonthWeekNumber(rec.date) === wk.weekNum,
+            );
+            return {
+              ...wk,
+              count: wkRecs.length,
+              total: wkRecs.reduce(
+                (s, rec) => s + parseNumericInput(rec.vals?.[2]),
+                0,
+              ),
+            };
+          })
+        : [];
+
+    const yearlyMonthlySummary =
+      !dateRange && period === 'tahunan'
+        ? MONTH_NAMES_ID.map((monthName, mIdx) => {
+            const prefix = `${y}-${String(mIdx + 1).padStart(2, '0')}`;
+            const moRecs = periodRecords.filter((rec) =>
+              rec.date?.startsWith(prefix),
+            );
+            return {
+              monthName,
+              count: moRecs.length,
+              total: moRecs.reduce(
+                (s, rec) => s + parseNumericInput(rec.vals?.[2]),
+                0,
+              ),
+            };
+          })
+        : [];
+
     const totalTitle = dateRange
       ? `TOTAL (${formatDateRangeLabelID(dateRange)})`
       : period === 'harian'
-        ? `TOTAL HARIAN (${todayISO})`
+        ? `TOTAL HARIAN (1 s/d ${now.getDate()} ${mShort.toUpperCase()} ${y})`
         : period === 'mingguan'
-          ? 'TOTAL MINGGUAN (7 HARI TERAKHIR)'
+          ? `TOTAL MINGGUAN (WEEK 1–4 · ${mLong.toUpperCase()} ${y})`
           : period === 'bulanan'
             ? `TOTAL BULANAN (${mLong.toUpperCase()} ${y})`
-            : `TOTAL TAHUNAN (${y})`;
+            : `TOTAL TAHUNAN (JAN–DES ${y})`;
 
     return {
       periodBadge: dateRange
         ? formatDateRangeLabelID(dateRange)
         : getReportPeriodBadgeText(period, now),
       rows: builtRows,
+      weeklySummary,
+      yearlyMonthlySummary,
       todayTotal: todaySum,
       todayCount: todayEntries,
       mtdTotal: mtdSum,
@@ -414,8 +503,60 @@ export function DailySpecialRecapEyeTable({
           ))}
         </div>
 
+        {weeklySummary.length > 0 && (
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {weeklySummary.map((wk) => (
+              <div
+                key={`sp-wk-${wk.weekNum}`}
+                className="rounded-xl border border-slate-200/80 bg-[#F4F5F9] p-2.5"
+              >
+                <div className="flex items-center justify-between text-[10px] font-extrabold text-[#1E2A8A] uppercase">
+                  <span>{wk.label}</span>
+                  <span className="text-slate-500">{wk.rangeLabel}</span>
+                </div>
+                <div className="mt-1 font-mono text-sm font-black text-slate-900 tabular-nums">
+                  {formatRupiah(wk.total)}
+                </div>
+                <div className="text-[10px] font-medium text-slate-500 tabular-nums">
+                  {wk.count} data
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {yearlyMonthlySummary.length > 0 && (
+          <div className="overflow-x-auto rounded-xl border border-slate-200/80">
+            <table className="w-full min-w-[420px] border-collapse text-right text-xs">
+              <thead>
+                <tr className="bg-[#1E2A8A] text-[11px] font-bold tracking-wider text-white uppercase">
+                  <th className="px-3 py-2 text-left whitespace-nowrap">BULAN</th>
+                  <th className="px-3 py-2 text-right whitespace-nowrap">JUMLAH DATA</th>
+                  <th className="px-3 py-2 text-right whitespace-nowrap">TOTAL NOMINAL</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono tabular-nums text-slate-800">
+                {yearlyMonthlySummary.map((mo) => (
+                  <tr
+                    key={mo.monthName}
+                    className="border-b border-slate-100 even:bg-[#F4F5F9] last:border-b-0"
+                  >
+                    <td className="px-3 py-2 text-left font-sans font-bold text-[#1E2A8A]">
+                      {mo.monthName}
+                    </td>
+                    <td className="px-3 py-2">{mo.count.toLocaleString('id-ID')}</td>
+                    <td className="px-3 py-2 font-bold text-[#1E2A8A]">
+                      {formatRupiah(mo.total)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
         <div className="overflow-x-auto rounded-xl border border-slate-200/80">
-          <table className="w-full min-w-[680px] border-collapse text-right text-xs">
+          <table className="w-full min-w-[780px] border-collapse text-right text-xs">
             <thead>
               <tr className="bg-[#1E2A8A] text-[11px] font-bold tracking-wider text-white uppercase">
                 <th className="px-3 py-2.5 text-left whitespace-nowrap">TANGGAL</th>
@@ -424,6 +565,7 @@ export function DailySpecialRecapEyeTable({
                 <th className="px-3 py-2.5 text-right whitespace-nowrap">HARGA</th>
                 <th className="px-3 py-2.5 text-left whitespace-nowrap">TEMUAN MASALAH</th>
                 <th className="px-3 py-2.5 text-left whitespace-nowrap">PIC</th>
+                <th className="px-3 py-2.5 text-left whitespace-nowrap">DIINPUT OLEH</th>
                 <th className="px-3 py-2.5 text-right whitespace-nowrap">TOTAL</th>
               </tr>
             </thead>
@@ -434,6 +576,11 @@ export function DailySpecialRecapEyeTable({
                   className="border-b border-slate-100 even:bg-[#F4F5F9] last:border-b-0"
                 >
                   <td className="px-3 py-2 text-left font-sans font-bold text-[#1E2A8A] whitespace-nowrap">
+                    {row.weekNum && !row.dayLabel.startsWith('Week') ? (
+                      <span className="mr-1.5 text-[10px] font-extrabold text-[#6C3BFF]">
+                        [W{row.weekNum}]
+                      </span>
+                    ) : null}
                     {row.dayLabel}
                   </td>
                   <td className="px-3 py-2 text-left font-sans">
@@ -462,6 +609,9 @@ export function DailySpecialRecapEyeTable({
                   <td className="px-3 py-2 text-left font-sans text-slate-700">
                     {row.pic}
                   </td>
+                  <td className="px-3 py-2 text-left font-sans font-semibold text-slate-700 whitespace-nowrap">
+                    {row.submittedByName}
+                  </td>
                   <td className="px-3 py-2 font-bold text-[#1E2A8A] whitespace-nowrap">
                     {formatRupiah(row.rowTotal)}
                   </td>
@@ -470,7 +620,7 @@ export function DailySpecialRecapEyeTable({
             </tbody>
             <tfoot className="font-mono tabular-nums">
               <tr className="bg-[#EEF2FF] font-extrabold text-[#1E2A8A]">
-                <td colSpan={6} className="px-3 py-2.5 text-left font-sans">
+                <td colSpan={7} className="px-3 py-2.5 text-left font-sans">
                   {footerLabel}
                 </td>
                 <td className="px-3 py-2.5 whitespace-nowrap">

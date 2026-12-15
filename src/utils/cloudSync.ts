@@ -1,6 +1,6 @@
 import {
-  createUserWithEmailAndPassword,
-  signInWithEmailAndPassword,
+  GoogleAuthProvider,
+  signInWithPopup,
   signOut,
 } from 'firebase/auth';
 import {
@@ -27,11 +27,7 @@ declare global {
       obj: Record<string, unknown>,
       outletId?: string,
     ) => Promise<void>;
-    loginOutlet?: (
-      email: string,
-      password: string,
-      outletId: string,
-    ) => Promise<boolean>;
+    loginOutlet?: (outletId: string) => Promise<boolean>;
     logoutOutlet?: (outletId?: string) => Promise<void>;
   }
 }
@@ -247,20 +243,20 @@ export async function syncLocalObjectStoreToCloud(
 
 function mapFirebaseAuthError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
-  if (msg.includes('auth/invalid-credential') || msg.includes('auth/wrong-password') || msg.includes('auth/user-not-found')) {
-    return 'Email atau password salah. Jika belum punya akun, pilih tab Daftar Akun Baru.';
+  if (msg.includes('auth/popup-closed-by-user')) {
+    return 'Login Google dibatalkan. Silakan klik tombol Masuk dengan Google lagi.';
   }
-  if (msg.includes('auth/email-already-in-use')) {
-    return 'Email sudah terdaftar. Silakan pindah ke tab Masuk (Login).';
+  if (msg.includes('auth/popup-blocked')) {
+    return 'Popup Google Sign-In diblokir browser. Izinkan popup lalu coba lagi.';
   }
-  if (msg.includes('auth/weak-password')) {
-    return 'Password minimal 6 karakter.';
+  if (msg.includes('auth/cancelled-popup-request')) {
+    return 'Permintaan login sebelumnya dibatalkan. Silakan coba lagi.';
   }
-  if (msg.includes('auth/invalid-email')) {
-    return 'Format email tidak valid.';
+  if (msg.includes('auth/unauthorized-domain')) {
+    return 'Domain ini belum terdaftar di Firebase Console > Authentication > Settings > Authorized domains.';
   }
   if (msg.includes('auth/operation-not-allowed')) {
-    return 'Aktifkan Email/Password Sign-in di Firebase Console > Authentication > Sign-in method.';
+    return 'Aktifkan Google Sign-In di Firebase Console > Authentication > Sign-in method.';
   }
   if (msg.includes('permission-denied') || msg.includes('Missing or insufficient permissions')) {
     return 'Akses Firestore ditolak. Pastikan Firestore Rules sudah dipublish di Firebase Console.';
@@ -272,47 +268,53 @@ export interface LoginOutletResult {
   ok: boolean;
   uid?: string;
   email?: string;
+  displayName?: string;
   error?: string;
 }
 
-export async function loginOutletWithAuth(params: {
-  email: string;
-  password: string;
+export async function loginOutletWithGoogle(params: {
   outlet: string;
-  mode?: 'login' | 'register';
 }): Promise<LoginOutletResult> {
-  const emailNorm = params.email.trim().toLowerCase();
   const outlet = params.outlet.trim();
-  const password = params.password;
-
-  if (!emailNorm || !password || !outlet) {
-    return { ok: false, error: 'Email, password, dan outlet wajib diisi.' };
+  if (!outlet) {
+    return { ok: false, error: 'Pilih nama outlet terlebih dahulu.' };
   }
 
   try {
-    const cred =
-      params.mode === 'register'
-        ? await createUserWithEmailAndPassword(auth, emailNorm, password)
-        : await signInWithEmailAndPassword(auth, emailNorm, password);
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const cred = await signInWithPopup(auth, provider);
 
     const uid = cred.user.uid;
+    const emailNorm = (cred.user.email || '').trim().toLowerCase();
+    if (!emailNorm) {
+      await signOut(auth);
+      return {
+        ok: false,
+        error: 'Akun Google tidak memiliki alamat email yang valid.',
+      };
+    }
 
-    // 1. Cek apakah email yang sama sudah aktif login di outlet yang sama
+    // 1. Cek apakah email yang sama sedang aktif login oleh akun berbeda di outlet ini
     const activeQ = query(
       collection(db, 'activeSessions'),
       where('email', '==', emailNorm),
       where('outletId', '==', outlet),
     );
     const activeSnap = await getDocs(activeQ);
-    if (!activeSnap.empty) {
+    const activeByOtherUid = activeSnap.docs.some((d) => {
+      const data = d.data() as { uid?: string };
+      return data.uid !== uid;
+    });
+    if (activeByOtherUid) {
       await signOut(auth);
       return {
         ok: false,
-        error: `DITOLAK: Email ${emailNorm} sudah login di outlet ${outlet}. 1 email hanya boleh login di 1 outlet yang sama.`,
+        error: `DITOLAK: Email ${emailNorm} sudah login oleh akun lain di outlet ${outlet}.`,
       };
     }
 
-    // 2. Cek apakah email yang sama sudah terdaftar dengan akun lain di outlet tersebut
+    // 2. Cek apakah email yang sama sudah terdaftar dengan UID lain di outlet tersebut
     const membersSnap = await getDocs(collection(db, 'outlets', outlet, 'members'));
     let usedByOther = false;
     membersSnap.forEach((d) => {
@@ -325,7 +327,7 @@ export async function loginOutletWithAuth(params: {
       await signOut(auth);
       return {
         ok: false,
-        error: `DITOLAK: Email ${emailNorm} sudah terdaftar / login di outlet ${outlet}. Gunakan email lain atau logout dulu dari outlet tersebut.`,
+        error: `DITOLAK: Email ${emailNorm} sudah terdaftar pada akun lain di outlet ${outlet}.`,
       };
     }
 
@@ -341,13 +343,17 @@ export async function loginOutletWithAuth(params: {
       });
     }
 
-    // 4. Catat active session
-    await setDoc(doc(db, 'activeSessions', `${uid}_${outlet}`), {
-      uid,
-      email: emailNorm,
-      outletId: outlet,
-      loginAt: Date.now(),
-    });
+    // 4. Catat / perbarui active session
+    await setDoc(
+      doc(db, 'activeSessions', `${uid}_${outlet}`),
+      {
+        uid,
+        email: emailNorm,
+        outletId: outlet,
+        loginAt: Date.now(),
+      },
+      { merge: true },
+    );
 
     // 5. Pastikan dokumen outlet ada
     const outletRef = doc(db, 'outlets', outlet);
@@ -362,7 +368,12 @@ export async function loginOutletWithAuth(params: {
     localStorage.setItem('inputOutlet', outlet);
     await loadOutletData(outlet);
 
-    return { ok: true, uid, email: emailNorm };
+    return {
+      ok: true,
+      uid,
+      email: emailNorm,
+      displayName: cred.user.displayName || '',
+    };
   } catch (err) {
     return {
       ok: false,
@@ -393,8 +404,8 @@ export async function logoutOutlet(outletId?: string): Promise<void> {
 if (typeof window !== 'undefined') {
   window.loadOutletData = loadOutletData;
   window.saveToCloud = saveToCloud;
-  window.loginOutlet = async (email: string, password: string, outletId: string) => {
-    const res = await loginOutletWithAuth({ email, password, outlet: outletId });
+  window.loginOutlet = async (outletId: string) => {
+    const res = await loginOutletWithGoogle({ outlet: outletId });
     return res.ok;
   };
   window.logoutOutlet = logoutOutlet;

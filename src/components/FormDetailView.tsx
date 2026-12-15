@@ -40,6 +40,7 @@ import {
 } from '../utils/mtdBudgetPeriod';
 import {
   BACKUP_DISCOUNT_VAL_INDEX,
+  getActiveSessionUser,
   parseNumericInput,
   saveInvestorTx,
 } from '../utils/analytics';
@@ -410,12 +411,15 @@ export function FormDetailView({
       return;
     }
 
+    const activeUser = getActiveSessionUser();
     const record: SubmissionRecord = {
       menu: menu.id,
       label: menu.label,
       outlet: trimmedOutlet,
       date,
       ts: Date.now(),
+      ...(activeUser.name ? { submittedByName: activeUser.name } : {}),
+      ...(activeUser.role ? { submittedByRole: activeUser.role } : {}),
     };
 
     if (menu.matrix) {

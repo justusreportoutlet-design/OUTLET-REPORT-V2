@@ -1,8 +1,8 @@
 import { useRef, useState } from 'react';
-import { Loader2, Lock, LogIn, Mail, Sprout, UserPlus } from 'lucide-react';
+import { Loader2, Sprout } from 'lucide-react';
 import { OUTLETS } from '../data/menus';
 import type { UserSession } from '../types/report';
-import { loginOutletWithAuth } from '../utils/cloudSync';
+import { loginOutletWithGoogle } from '../utils/cloudSync';
 
 interface LoginViewProps {
   onLogin: (session: UserSession) => void;
@@ -17,18 +17,37 @@ const ROLES = [
   'Bar',
   'Supervisor',
   'Manager',
+  'Regional Manager',
 ];
+
+function GoogleLogoIcon() {
+  return (
+    <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#EA4335"
+        d="M12 10.2v3.9h5.4c-.2 1.2-1.5 3.6-5.4 3.6-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.1 14.6 2 12 2 6.5 2 2 6.5 2 12s4.5 10 10 10c5.8 0 9.6-4.1 9.6-9.8 0-.7-.1-1.2-.2-2H12z"
+      />
+      <path
+        fill="#34A853"
+        d="M3.2 7.3l3.2 2.3C7.3 7.4 9.5 6 12 6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.1 14.6 2 12 2 8.2 2 4.9 4.2 3.2 7.3z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M12 22c2.6 0 4.8-.9 6.4-2.3l-3-2.5c-.8.6-1.9 1-3.4 1-2.6 0-4.8-1.7-5.6-4.1l-3.2 2.5C4.9 19.8 8.2 22 12 22z"
+      />
+      <path
+        fill="#4285F4"
+        d="M21.6 12.2c0-.7-.1-1.2-.2-2H12v3.9h5.4c-.3 1.4-1.1 2.5-2 3.1l3 2.5c1.8-1.6 3.2-4.1 3.2-7.5z"
+      />
+    </svg>
+  );
+}
 
 export function LoginView({ onLogin }: LoginViewProps) {
   const nameInputRef = useRef<HTMLInputElement>(null);
-  const emailInputRef = useRef<HTMLInputElement>(null);
-  const passwordInputRef = useRef<HTMLInputElement>(null);
   const outletSelectRef = useRef<HTMLSelectElement>(null);
 
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [role, setRole] = useState('Staff');
   const [outlet, setOutlet] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -39,24 +58,11 @@ export function LoginView({ onLogin }: LoginViewProps) {
     if (submitting) return;
 
     const trimmedName = name.trim();
-    const trimmedEmail = email.trim().toLowerCase();
     const selectedOutlet = outlet.trim();
 
     if (!trimmedName) {
       setErrorMsg('Isi nama lengkap terlebih dahulu.');
       nameInputRef.current?.focus();
-      return;
-    }
-
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setErrorMsg('Isi email yang valid terlebih dahulu.');
-      emailInputRef.current?.focus();
-      return;
-    }
-
-    if (!password || password.length < 6) {
-      setErrorMsg('Isi password minimal 6 karakter.');
-      passwordInputRef.current?.focus();
       return;
     }
 
@@ -69,17 +75,14 @@ export function LoginView({ onLogin }: LoginViewProps) {
     setErrorMsg('');
     setSubmitting(true);
 
-    const res = await loginOutletWithAuth({
-      email: trimmedEmail,
-      password,
+    const res = await loginOutletWithGoogle({
       outlet: selectedOutlet,
-      mode: authMode,
     });
 
     setSubmitting(false);
 
     if (!res.ok) {
-      setErrorMsg(res.error || 'Login gagal. Periksa email, password, atau koneksi.');
+      setErrorMsg(res.error || 'Login Google gagal. Periksa koneksi atau pengaturan Firebase.');
       return;
     }
 
@@ -88,7 +91,7 @@ export function LoginView({ onLogin }: LoginViewProps) {
       role,
       outlet: selectedOutlet,
       loggedInAt: Date.now(),
-      email: res.email || trimmedEmail,
+      email: res.email,
       uid: res.uid,
     });
   };
@@ -103,51 +106,20 @@ export function LoginView({ onLogin }: LoginViewProps) {
         <h1 className="text-[28px] font-black tracking-tight text-[#1E2A8A] leading-tight">
           REPORT <span className="text-[#3B5BDB]">OUTLET</span>
         </h1>
-        <p className="mt-1.5 mb-4 text-[13px] font-medium text-slate-500">
-          Masuk untuk akses Dashboard &amp; Input Laporan
+        <p className="mt-1.5 mb-5 text-[13px] font-medium text-slate-500">
+          Isi nama, jabatan &amp; outlet lalu masuk dengan Google
         </p>
-
-        <div className="mb-4 grid grid-cols-2 gap-1.5 rounded-xl bg-[#F4F5F9] p-1">
-          <button
-            type="button"
-            onClick={() => {
-              setAuthMode('login');
-              setErrorMsg('');
-            }}
-            className={`rounded-lg py-2 text-xs font-extrabold transition-colors ${
-              authMode === 'login'
-                ? 'bg-[#1E2A8A] text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Masuk (Login)
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAuthMode('register');
-              setErrorMsg('');
-            }}
-            className={`rounded-lg py-2 text-xs font-extrabold transition-colors ${
-              authMode === 'register'
-                ? 'bg-[#1E2A8A] text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Daftar Akun Baru
-          </button>
-        </div>
 
         {errorMsg && (
           <div
             role="alert"
-            className="mb-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-left text-xs font-semibold text-red-700"
+            className="mb-3.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-left text-xs font-semibold text-red-700"
           >
             {errorMsg}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} noValidate className="space-y-3 text-left">
+        <form onSubmit={handleSubmit} noValidate className="space-y-3.5 text-left">
           <div>
             <label
               htmlFor="login-name"
@@ -168,56 +140,6 @@ export function LoginView({ onLogin }: LoginViewProps) {
               autoComplete="name"
               className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm text-slate-900 placeholder-slate-400 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
             />
-          </div>
-
-          <div>
-            <label
-              htmlFor="login-email"
-              className="mb-1 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
-            >
-              Email Akun
-            </label>
-            <div className="relative">
-              <Mail className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                ref={emailInputRef}
-                id="login-email"
-                type="email"
-                value={email}
-                onChange={(e) => {
-                  setEmail(e.target.value);
-                  if (errorMsg) setErrorMsg('');
-                }}
-                placeholder="nama@outlet.com"
-                autoComplete="email"
-                className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] py-[13px] pr-[13px] pl-10 text-sm text-slate-900 placeholder-slate-400 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label
-              htmlFor="login-password"
-              className="mb-1 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
-            >
-              Password
-            </label>
-            <div className="relative">
-              <Lock className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                ref={passwordInputRef}
-                id="login-password"
-                type="password"
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  if (errorMsg) setErrorMsg('');
-                }}
-                placeholder="Minimal 6 karakter"
-                autoComplete={authMode === 'register' ? 'new-password' : 'current-password'}
-                className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] py-[13px] pr-[13px] pl-10 text-sm text-slate-900 placeholder-slate-400 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
-              />
-            </div>
           </div>
 
           <div>
@@ -270,25 +192,19 @@ export function LoginView({ onLogin }: LoginViewProps) {
           <button
             type="submit"
             disabled={submitting}
-            className="mt-3.5 flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#6C3BFF] to-[#3B82F6] p-[15px] text-base font-extrabold tracking-wide text-white shadow-sm transition-transform hover:brightness-105 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B5BDB]"
+            className="mt-4 flex min-h-[50px] w-full items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-extrabold tracking-wide text-slate-800 shadow-sm transition-all hover:border-[#3B5BDB] hover:bg-slate-50 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B5BDB] whitespace-nowrap"
           >
             {submitting ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : authMode === 'register' ? (
-              <UserPlus className="h-4 w-4" />
+              <Loader2 className="h-5 w-5 animate-spin text-[#3B5BDB]" />
             ) : (
-              <LogIn className="h-4 w-4" />
+              <GoogleLogoIcon />
             )}
-            {submitting
-              ? 'MEMPROSES...'
-              : authMode === 'register'
-                ? 'DAFTAR & MASUK'
-                : 'LOG IN'}
+            <span>{submitting ? 'MENGHUBUNGKAN GOOGLE...' : 'MASUK DENGAN GOOGLE'}</span>
           </button>
         </form>
 
         <div className="mt-5 border-t border-dashed border-slate-200 pt-3.5 text-xs text-slate-400">
-          1 Email hanya dapat login pada 1 Outlet aktif · Versi 1.0.22
+          Login cepat tanpa daftar · 1 Akun Google per Outlet aktif
         </div>
       </div>
     </div>

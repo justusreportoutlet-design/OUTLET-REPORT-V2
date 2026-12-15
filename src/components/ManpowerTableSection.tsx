@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, Pencil, Plus, X } from 'lucide-react';
+import { getActiveSessionUser } from '../utils/analytics';
 import { syncLocalObjectStoreToCloud } from '../utils/cloudSync';
 
 export interface ManpowerDepartment {
@@ -12,6 +13,9 @@ export interface ManpowerDepartment {
 
 export interface ManpowerDataPayload {
   departments: ManpowerDepartment[];
+  updatedByName?: string;
+  updatedByRole?: string;
+  updatedAt?: number;
 }
 
 declare global {
@@ -210,18 +214,26 @@ export function getManpowerTotalStaff(outlet?: string): number {
   );
 }
 
-function persistManpowerData(data: ManpowerDataPayload, outlet?: string): void {
+function persistManpowerData(data: ManpowerDataPayload, outlet?: string): ManpowerDataPayload {
+  const activeUser = getActiveSessionUser();
+  const stamped: ManpowerDataPayload = {
+    ...data,
+    ...(activeUser.name ? { updatedByName: activeUser.name } : {}),
+    ...(activeUser.role ? { updatedByRole: activeUser.role } : {}),
+    updatedAt: Date.now(),
+  };
   if (typeof window !== 'undefined') {
-    window._manpower = data;
+    window._manpower = stamped;
   }
   try {
     const key = getStorageKey(outlet);
-    localStorage.setItem(key, JSON.stringify(data));
+    localStorage.setItem(key, JSON.stringify(stamped));
     window.dispatchEvent(new Event('manpower-updated'));
     void syncLocalObjectStoreToCloud('manpower', key, outlet);
   } catch {
     // Ignore storage write errors
   }
+  return stamped;
 }
 
 interface ManpowerTableSectionProps {
@@ -490,9 +502,17 @@ export function ManpowerTableSection({
       className="rounded-[18px] border border-slate-200/80 bg-white p-3.5 shadow-xs sm:p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <h3 className="text-sm font-extrabold tracking-wide text-[#1E2A8A] uppercase sm:text-base">
-          MANPOWER - {resolvedOutlet.toUpperCase()}
-        </h3>
+        <div>
+          <h3 className="text-sm font-extrabold tracking-wide text-[#1E2A8A] uppercase sm:text-base">
+            MANPOWER - {resolvedOutlet.toUpperCase()}
+          </h3>
+          {data.updatedByName && (
+            <p className="mt-0.5 text-[11px] font-semibold text-slate-500">
+              Diinput oleh: <span className="text-[#1E2A8A]">{data.updatedByName}</span>
+              {data.updatedByRole ? ` (${data.updatedByRole})` : ''}
+            </p>
+          )}
+        </div>
 
         {editable && (
           <div className="flex flex-wrap items-center gap-2">

@@ -172,6 +172,66 @@ export const EYE_REPORT_PERIODS: Array<{ id: EyeReportPeriod; label: string }> =
   { id: 'tahunan', label: 'TAHUNAN' },
 ];
 
+export const MONTH_NAMES_ID = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+] as const;
+
+export function getActiveSessionUser(): { name: string; role: string } {
+  try {
+    const raw = localStorage.getItem('v2_session');
+    if (!raw) return { name: '', role: '' };
+    const parsed = JSON.parse(raw) as { name?: string; role?: string };
+    return {
+      name: (parsed.name ?? '').trim(),
+      role: (parsed.role ?? '').trim(),
+    };
+  } catch {
+    return { name: '', role: '' };
+  }
+}
+
+export function getMonthWeekRanges(now: Date = new Date()): Array<{
+  weekNum: 1 | 2 | 3 | 4;
+  label: string;
+  startDay: number;
+  endDay: number;
+  rangeLabel: string;
+}> {
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const mShort = now.toLocaleString('id-ID', { month: 'short' });
+  return [
+    { weekNum: 1, label: 'Week 1', startDay: 1, endDay: 7, rangeLabel: `1 - 7 ${mShort}` },
+    { weekNum: 2, label: 'Week 2', startDay: 8, endDay: 15, rangeLabel: `8 - 15 ${mShort}` },
+    { weekNum: 3, label: 'Week 3', startDay: 16, endDay: 22, rangeLabel: `16 - 22 ${mShort}` },
+    {
+      weekNum: 4,
+      label: 'Week 4',
+      startDay: 23,
+      endDay: daysInMonth,
+      rangeLabel: `23 - ${daysInMonth} ${mShort}`,
+    },
+  ];
+}
+
+export function getMonthWeekNumber(dateStr: string | undefined): 1 | 2 | 3 | 4 {
+  const day = Number((dateStr ?? '').slice(8, 10));
+  if (!Number.isFinite(day) || day <= 7) return 1;
+  if (day <= 15) return 2;
+  if (day <= 22) return 3;
+  return 4;
+}
+
 export function getTodayDateISO(now: Date = new Date()): string {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
@@ -191,15 +251,16 @@ export function matchesReportPeriod(
 ): boolean {
   if (!dateStr) return false;
   const todayISO = getTodayDateISO(now);
+  const monthStartISO = `${todayISO.slice(0, 8)}01`;
+  const monthPrefix = todayISO.slice(0, 7);
   if (period === 'harian') {
-    return dateStr === todayISO;
+    return dateStr >= monthStartISO && dateStr <= todayISO;
   }
   if (period === 'mingguan') {
-    const startISO = getWeekStartISO(now);
-    return dateStr >= startISO && dateStr <= todayISO;
+    return dateStr.startsWith(monthPrefix);
   }
   if (period === 'bulanan') {
-    return dateStr.startsWith(todayISO.slice(0, 7));
+    return dateStr.startsWith(monthPrefix);
   }
   return dateStr.startsWith(todayISO.slice(0, 4));
 }
@@ -287,14 +348,13 @@ export function getReportPeriodBadgeText(
   period: EyeReportPeriod,
   now: Date = new Date(),
 ): string {
-  const todayISO = getTodayDateISO(now);
-  if (period === 'harian') return `Harian · ${todayISO}`;
-  if (period === 'mingguan') return `Mingguan · ${getWeekStartISO(now)} s/d ${todayISO}`;
-  if (period === 'bulanan') {
-    const mLong = now.toLocaleString('id-ID', { month: 'long' });
-    return `Bulanan · ${mLong} ${now.getFullYear()}`;
-  }
-  return `Tahunan · ${now.getFullYear()}`;
+  const mShort = now.toLocaleString('id-ID', { month: 'short' });
+  const mLong = now.toLocaleString('id-ID', { month: 'long' });
+  const year = now.getFullYear();
+  if (period === 'harian') return `Harian · 1 s/d ${now.getDate()} ${mShort} ${year}`;
+  if (period === 'mingguan') return `Mingguan (Week 1–4) · ${mLong} ${year}`;
+  if (period === 'bulanan') return `Bulanan · ${mLong} ${year}`;
+  return `Tahunan · Jan – Des ${year}`;
 }
 
 export function loadAllSubmissions(): SubmissionRecord[] {

@@ -28,4 +28,6 @@ export interface SubmissionRecord {
     values: number[][];
   };
   ts: number;
+  submittedByName?: string;
+  submittedByRole?: string;
 }

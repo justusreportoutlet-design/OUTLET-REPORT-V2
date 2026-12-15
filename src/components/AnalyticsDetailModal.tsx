@@ -8,6 +8,7 @@ import {
 import type { SubmissionRecord } from '../types/report';
 import {
   EYE_REPORT_PERIODS,
+  MONTH_NAMES_ID,
   computeAnalytics,
   computeGoogleReviewRating,
   computeGsiScore,
@@ -15,6 +16,8 @@ import {
   computeRecapSubjectSummary,
   formatRupiah,
   formatVarianceRupiah,
+  getMonthWeekNumber,
+  getMonthWeekRanges,
   getReportPeriodBadgeText,
   matchesReportPeriod,
   parseNumericInput,
@@ -428,6 +431,63 @@ export function AnalyticsDetailModal({
                 ]}
               />
 
+              {period === 'mingguan' && (
+                <ModalCategoryTable
+                  title="REKAP PATTY CASH PER MINGGU (WEEK 1 – WEEK 4)"
+                  columns={['MINGGU', 'JUMLAH ITEM', 'TOTAL NOMINAL']}
+                  rows={getMonthWeekRanges(now).map((wk) => {
+                    const wkItems = pettyRecords.filter(
+                      (r) => getMonthWeekNumber(r.date) === wk.weekNum,
+                    );
+                    const total = wkItems.reduce(
+                      (s, d) => s + parseNumericInput(d.vals?.[2]),
+                      0,
+                    );
+                    return {
+                      key: `pc-wk-${wk.weekNum}`,
+                      cells: [
+                        { text: `${wk.label} (${wk.rangeLabel})` },
+                        { text: wkItems.length.toLocaleString('id-ID') },
+                        { text: formatRupiah(total), className: 'font-bold' },
+                      ],
+                    };
+                  })}
+                  totalRow={[
+                    { text: 'TOTAL MINGGUAN' },
+                    { text: pettyRecords.length.toLocaleString('id-ID') },
+                    { text: formatRupiah(periodPattyTotal) },
+                  ]}
+                />
+              )}
+
+              {period === 'tahunan' && (
+                <ModalCategoryTable
+                  title={`REKAP PATTY CASH TAHUNAN (JANUARI – DESEMBER ${now.getFullYear()})`}
+                  columns={['BULAN', 'JUMLAH ITEM', 'TOTAL NOMINAL']}
+                  rows={MONTH_NAMES_ID.map((monthName, mIdx) => {
+                    const prefix = `${now.getFullYear()}-${String(mIdx + 1).padStart(2, '0')}`;
+                    const moItems = pettyRecords.filter((r) => r.date?.startsWith(prefix));
+                    const total = moItems.reduce(
+                      (s, d) => s + parseNumericInput(d.vals?.[2]),
+                      0,
+                    );
+                    return {
+                      key: `pc-yr-${monthName}`,
+                      cells: [
+                        { text: monthName },
+                        { text: moItems.length.toLocaleString('id-ID') },
+                        { text: formatRupiah(total), className: 'font-bold' },
+                      ],
+                    };
+                  })}
+                  totalRow={[
+                    { text: `TOTAL ${now.getFullYear()}` },
+                    { text: pettyRecords.length.toLocaleString('id-ID') },
+                    { text: formatRupiah(periodPattyTotal) },
+                  ]}
+                />
+              )}
+
               {pettyRecords.length > 0 && (
                 <div className="space-y-1.5">
                   <h3 className="text-xs font-extrabold tracking-wide text-[#1E2A8A] uppercase">
@@ -439,6 +499,9 @@ export function AnalyticsDetailModal({
                         <tr className="bg-[#F4F5F9] font-bold text-slate-700 uppercase">
                           <th className="border-b border-slate-200 px-3 py-2 text-left whitespace-nowrap">
                             Tanggal / Outlet
+                          </th>
+                          <th className="border-b border-slate-200 px-3 py-2 text-left whitespace-nowrap">
+                            Diinput Oleh
                           </th>
                           <th className="border-b border-slate-200 px-3 py-2 text-left whitespace-nowrap">
                             Kategori
@@ -464,6 +527,9 @@ export function AnalyticsDetailModal({
                               <span className="font-mono text-[11px] text-slate-500">
                                 {item.date}
                               </span>
+                            </td>
+                            <td className="px-3 py-2 text-left font-sans font-semibold text-slate-700 whitespace-nowrap">
+                              {item.submittedByName?.trim() || '-'}
                             </td>
                             <td className="px-3 py-2 text-left font-sans font-semibold">
                               {item.vals?.[0] || '-'}
@@ -600,7 +666,7 @@ export function AnalyticsDetailModal({
                       <div className="mb-2 flex items-center justify-between text-xs font-bold text-[#1E2A8A]">
                         <span>{item.outlet}</span>
                         <span className="font-mono tabular-nums text-slate-500">
-                          {item.date}
+                          {item.date} · Oleh: {item.submittedByName?.trim() || '-'}
                         </span>
                       </div>
                       {item.matrix && (
@@ -759,7 +825,7 @@ export function AnalyticsDetailModal({
                         <div className="mb-2 flex items-center justify-between text-xs font-bold text-[#1E2A8A]">
                           <span>{item.outlet}</span>
                           <span className="font-mono tabular-nums text-slate-500">
-                            {item.date}
+                            {item.date} · Oleh: {item.submittedByName?.trim() || '-'}
                           </span>
                         </div>
                         {item.matrix && (
@@ -1027,6 +1093,85 @@ export function AnalyticsDetailModal({
                 ]}
               />
 
+              {period === 'mingguan' && (
+                <ModalCategoryTable
+                  title="REKAP REVENUE PER MINGGU (WEEK 1 – WEEK 4)"
+                  columns={['MINGGU', 'HARI', 'REVENUE', 'PAX', 'TARGET']}
+                  rows={getMonthWeekRanges(now).map((wk) => {
+                    const wkRecs = dailyRecords.filter(
+                      (r) => getMonthWeekNumber(r.date) === wk.weekNum,
+                    );
+                    let rev = 0;
+                    let pax = 0;
+                    let tgt = 0;
+                    for (const item of wkRecs) {
+                      const vals = item.vals ?? [];
+                      tgt += parseNumericInput(vals[0]);
+                      const cRev = parseNumericInput(vals[11]);
+                      const cPax = parseNumericInput(vals[12]);
+                      rev += cRev > 0 ? cRev : parseNumericInput(vals[1]) + parseNumericInput(vals[4]);
+                      pax += cPax > 0 ? cPax : parseNumericInput(vals[2]) + parseNumericInput(vals[5]);
+                    }
+                    return {
+                      key: `dr-modal-wk-${wk.weekNum}`,
+                      cells: [
+                        { text: `${wk.label} (${wk.rangeLabel})` },
+                        { text: wkRecs.length.toLocaleString('id-ID') },
+                        { text: formatRupiah(rev), className: 'font-bold' },
+                        { text: pax.toLocaleString('id-ID') },
+                        { text: formatRupiah(tgt) },
+                      ],
+                    };
+                  })}
+                  totalRow={[
+                    { text: 'TOTAL MINGGUAN' },
+                    { text: dailyRecords.length.toLocaleString('id-ID') },
+                    { text: formatRupiah(dailyTotals.rev) },
+                    { text: dailyTotals.pax.toLocaleString('id-ID') },
+                    { text: formatRupiah(dailyTotals.target) },
+                  ]}
+                />
+              )}
+
+              {period === 'tahunan' && (
+                <ModalCategoryTable
+                  title={`REKAP REVENUE TAHUNAN (JANUARI – DESEMBER ${now.getFullYear()})`}
+                  columns={['BULAN', 'HARI', 'REVENUE', 'PAX', 'TARGET']}
+                  rows={MONTH_NAMES_ID.map((monthName, mIdx) => {
+                    const prefix = `${now.getFullYear()}-${String(mIdx + 1).padStart(2, '0')}`;
+                    const moRecs = dailyRecords.filter((r) => r.date?.startsWith(prefix));
+                    let rev = 0;
+                    let pax = 0;
+                    let tgt = 0;
+                    for (const item of moRecs) {
+                      const vals = item.vals ?? [];
+                      tgt += parseNumericInput(vals[0]);
+                      const cRev = parseNumericInput(vals[11]);
+                      const cPax = parseNumericInput(vals[12]);
+                      rev += cRev > 0 ? cRev : parseNumericInput(vals[1]) + parseNumericInput(vals[4]);
+                      pax += cPax > 0 ? cPax : parseNumericInput(vals[2]) + parseNumericInput(vals[5]);
+                    }
+                    return {
+                      key: `dr-modal-yr-${monthName}`,
+                      cells: [
+                        { text: monthName },
+                        { text: moRecs.length.toLocaleString('id-ID') },
+                        { text: formatRupiah(rev), className: 'font-bold' },
+                        { text: pax.toLocaleString('id-ID') },
+                        { text: formatRupiah(tgt) },
+                      ],
+                    };
+                  })}
+                  totalRow={[
+                    { text: `TOTAL ${now.getFullYear()}` },
+                    { text: dailyRecords.length.toLocaleString('id-ID') },
+                    { text: formatRupiah(dailyTotals.rev) },
+                    { text: dailyTotals.pax.toLocaleString('id-ID') },
+                    { text: formatRupiah(dailyTotals.target) },
+                  ]}
+                />
+              )}
+
               {dailyRecords.length === 0 ? (
                 <p className="rounded-xl bg-[#F4F5F9] p-5 text-center text-sm text-slate-500">
                   Belum ada data transaksi Daily Revenue pada periode {periodBadge}.
@@ -1042,6 +1187,9 @@ export function AnalyticsDetailModal({
                         <tr className="bg-[#1E2A8A] font-bold text-white uppercase">
                           <th className="px-3 py-2 text-left whitespace-nowrap">
                             Tanggal / Outlet
+                          </th>
+                          <th className="px-3 py-2 text-left whitespace-nowrap">
+                            Diinput Oleh
                           </th>
                           <th className="px-3 py-2 text-right whitespace-nowrap">
                             Target
@@ -1086,6 +1234,9 @@ export function AnalyticsDetailModal({
                                   {item.date}
                                 </span>
                               </td>
+                              <td className="px-3 py-2 text-left font-sans font-semibold text-slate-700 whitespace-nowrap">
+                                {item.submittedByName?.trim() || '-'}
+                              </td>
                               <td className="px-3 py-2 text-right">
                                 {formatRupiah(target)}
                               </td>
@@ -1115,6 +1266,7 @@ export function AnalyticsDetailModal({
                           <td className="px-3 py-2.5 text-left font-sans">
                             TOTAL ({pTag})
                           </td>
+                          <td className="px-3 py-2.5" />
                           <td className="px-3 py-2.5 text-right">
                             {formatRupiah(dailyTotals.target)}
                           </td>

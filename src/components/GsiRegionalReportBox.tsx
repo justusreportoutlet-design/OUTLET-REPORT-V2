@@ -2,7 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { OUTLETS } from '../data/menus';
 import type { SubmissionRecord } from '../types/report';
 import {
+  MONTH_NAMES_ID,
   formatDateRangeLabelID,
+  getActiveSessionUser,
+  getMonthWeekNumber,
+  getMonthWeekRanges,
   getReportPeriodBadgeText,
   getTodayDateISO,
   matchesReportDateRange,
@@ -29,6 +33,7 @@ interface DataGsiEntry {
   abstain?: number;
   area?: string;
   outlet?: string;
+  submittedByName?: string;
 }
 
 interface GsiSubjectMeta {
@@ -403,6 +408,7 @@ export function GsiRegionalReportBox({
 
   const handleSaveInlineGsi = (e: React.FormEvent) => {
     e.preventDefault();
+    const activeUser = getActiveSessionUser();
     const entry: DataGsiEntry = {
       date: inDate || getTodayDateISO(now),
       subject: inSubject,
@@ -413,6 +419,7 @@ export function GsiRegionalReportBox({
       abstain: Math.max(0, Number(inAbstain) || 0),
       area: inOutlet ? getOutletArea(inOutlet) : gsiArea,
       ...(inOutlet ? { outlet: inOutlet } : {}),
+      ...(activeUser.name ? { submittedByName: activeUser.name } : {}),
     };
 
     try {
@@ -454,6 +461,90 @@ export function GsiRegionalReportBox({
     );
   }, [rows]);
 
+  const contributingUsers = useMemo(() => {
+    const names = new Set<string>();
+    for (const rec of gsiV2Records) {
+      const recOutlet = (rec.outlet ?? '').trim();
+      if (outletFilter && recOutlet !== outletFilter) continue;
+      if (gsiArea !== 'ALL' && getOutletArea(recOutlet) !== gsiArea) continue;
+      if (rec.submittedByName?.trim()) names.add(rec.submittedByName.trim());
+    }
+    for (const item of dataGsiEntries) {
+      const itemOutlet = (item.outlet ?? '').trim();
+      if (outletFilter && itemOutlet && itemOutlet !== outletFilter) continue;
+      if (gsiArea !== 'ALL') {
+        const resolvedArea = itemOutlet ? getOutletArea(itemOutlet) : normalizeArea(item.area);
+        if (resolvedArea !== gsiArea) continue;
+      }
+      if (item.submittedByName?.trim()) names.add(item.submittedByName.trim());
+    }
+    return Array.from(names);
+  }, [gsiV2Records, dataGsiEntries, outletFilter, gsiArea]);
+
+  const computeCountsSummaryForSubset = (
+    v2Sub: SubmissionRecord[],
+    gsiSub: DataGsiEntry[],
+  ) => {
+    const counts = createEmptyCounts();
+    for (const rec of v2Sub) {
+      const recOutlet = (rec.outlet ?? '').trim();
+      if (outletFilter && recOutlet !== outletFilter) continue;
+      if (gsiArea !== 'ALL' && getOutletArea(recOutlet) !== gsiArea) continue;
+      for (const row of rec.matrix?.values ?? []) {
+        counts.excellent += Number(row?.[0] ?? 0) || 0;
+        counts.good += Number(row?.[1] ?? 0) || 0;
+        counts.average += Number(row?.[2] ?? 0) || 0;
+        counts.poor += Number(row?.[3] ?? 0) || 0;
+        counts.abstain += Number(row?.[4] ?? 0) || 0;
+      }
+    }
+    for (const item of gsiSub) {
+      const itemOutlet = (item.outlet ?? '').trim();
+      if (outletFilter && itemOutlet && itemOutlet !== outletFilter) continue;
+      if (gsiArea !== 'ALL') {
+        const resolvedArea = itemOutlet ? getOutletArea(itemOutlet) : normalizeArea(item.area);
+        if (resolvedArea !== gsiArea) continue;
+      }
+      counts.excellent += Number(item.excellent ?? 0) || 0;
+      counts.good += Number(item.good ?? 0) || 0;
+      counts.average += Number(item.average ?? 0) || 0;
+      counts.poor += Number(item.poor ?? 0) || 0;
+      counts.abstain += Number(item.abstain ?? 0) || 0;
+    }
+    const resp = SCALE_KEYS.reduce((a, k) => a + counts[k], 0);
+    const poin = SCALE_KEYS.reduce((a, k) => a + counts[k] * SCALE_WEIGHTS[k], 0);
+    const skor = resp > 0 ? (poin / (resp * 4)) * 100 : 0;
+    return { counts, resp, poin, skor, pred: getPredicate(skor, resp) };
+  };
+
+  const weeklyBreakdown = useMemo(() => {
+    if (dateRange || dateFilter || period !== 'mingguan') return [];
+    return getMonthWeekRanges(now).map((wk) => {
+      const v2Sub = gsiV2Records.filter((r) => getMonthWeekNumber(r.date) === wk.weekNum);
+      const gsiSub = dataGsiEntries.filter((x) => getMonthWeekNumber(x.date) === wk.weekNum);
+      return {
+        ...wk,
+        ...computeCountsSummaryForSubset(v2Sub, gsiSub),
+      };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateRange, dateFilter, period, now, gsiV2Records, dataGsiEntries, outletFilter, gsiArea]);
+
+  const yearlyBreakdown = useMemo(() => {
+    if (dateRange || dateFilter || period !== 'tahunan') return [];
+    const yr = String(now.getFullYear());
+    return MONTH_NAMES_ID.map((monthName, mIdx) => {
+      const prefix = `${yr}-${String(mIdx + 1).padStart(2, '0')}`;
+      const v2Sub = gsiV2Records.filter((r) => r.date?.startsWith(prefix));
+      const gsiSub = dataGsiEntries.filter((x) => x.date?.startsWith(prefix));
+      return {
+        monthName,
+        ...computeCountsSummaryForSubset(v2Sub, gsiSub),
+      };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateRange, dateFilter, period, now, gsiV2Records, dataGsiEntries, outletFilter, gsiArea]);
+
   return (
     <div
       id="gsiReportBox"
@@ -469,6 +560,11 @@ export function GsiRegionalReportBox({
           <p className="mt-1 text-[11px] text-slate-400">
             Total akumulasi respon kuesioner berdasarkan skala penilaian Excellent, Good, Average, Poor, dan Abstain
           </p>
+          {contributingUsers.length > 0 && (
+            <p className="mt-1 text-[11px] font-semibold text-emerald-300">
+              Diinput oleh: {contributingUsers.join(', ')}
+            </p>
+          )}
         </div>
 
         <button
@@ -1017,6 +1113,115 @@ export function GsiRegionalReportBox({
                         style={{ backgroundColor: badge.bg, color: badge.color }}
                       >
                         {row.pred}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Weekly (Week 1–4) Breakdown */}
+      {weeklyBreakdown.length > 0 && (
+        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-800 bg-[#020617]/60 p-3.5">
+          <div className="mb-2.5 text-xs font-extrabold text-[#fbbf24] uppercase">
+            📅 REKAPAN GSI PER MINGGU — WEEK 1 s/d WEEK 4 ({periodLabel})
+          </div>
+          <table className="w-full min-w-[680px] border-collapse text-center text-xs">
+            <thead>
+              <tr className="bg-[#020617] text-[10px] font-bold text-slate-300">
+                <th className="border-b border-slate-800 px-3 py-2 text-left">MINGGU</th>
+                <th className="border-b border-slate-800 px-2 py-2 text-[#10b981]">EXCELLENT</th>
+                <th className="border-b border-slate-800 px-2 py-2 text-[#3b82f6]">GOOD</th>
+                <th className="border-b border-slate-800 px-2 py-2 text-[#f59e0b]">AVERAGE</th>
+                <th className="border-b border-slate-800 px-2 py-2 text-[#ef4444]">POOR</th>
+                <th className="border-b border-slate-800 px-2 py-2 text-[#8b5cf6]">ABSTAIN</th>
+                <th className="border-b border-slate-800 px-2 py-2">TOTAL RESPON</th>
+                <th className="border-b border-slate-800 px-2 py-2">SKOR GSI (%)</th>
+                <th className="border-b border-slate-800 px-2 py-2">PREDIKAT</th>
+              </tr>
+            </thead>
+            <tbody className="font-mono tabular-nums">
+              {weeklyBreakdown.map((wk) => {
+                const badge = getPredicateBadgeStyle(wk.pred);
+                return (
+                  <tr key={wk.label} className="border-b border-slate-800/80 last:border-b-0">
+                    <td className="px-3 py-2 text-left font-sans font-bold text-white whitespace-nowrap">
+                      {wk.label}{' '}
+                      <span className="font-normal text-[11px] text-slate-400">
+                        ({wk.rangeLabel})
+                      </span>
+                    </td>
+                    <td className="px-2 py-2">{fmtNum(wk.counts.excellent)}</td>
+                    <td className="px-2 py-2">{fmtNum(wk.counts.good)}</td>
+                    <td className="px-2 py-2">{fmtNum(wk.counts.average)}</td>
+                    <td className="px-2 py-2">{fmtNum(wk.counts.poor)}</td>
+                    <td className="px-2 py-2">{fmtNum(wk.counts.abstain)}</td>
+                    <td className="px-2 py-2 font-bold text-white">{fmtNum(wk.resp)}</td>
+                    <td className="px-2 py-2 font-extrabold text-[#fbbf24]">
+                      {wk.resp > 0 ? `${wk.skor.toFixed(1)}%` : '-'}
+                    </td>
+                    <td className="px-2 py-2 font-sans">
+                      <span
+                        className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold"
+                        style={{ backgroundColor: badge.bg, color: badge.color }}
+                      >
+                        {wk.pred}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* Yearly (Januari–Desember) Breakdown */}
+      {yearlyBreakdown.length > 0 && (
+        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-800 bg-[#020617]/60 p-3.5">
+          <div className="mb-2.5 text-xs font-extrabold text-[#fbbf24] uppercase">
+            📆 REKAPAN GSI TAHUNAN — JANUARI s/d DESEMBER {now.getFullYear()}
+          </div>
+          <table className="w-full min-w-[680px] border-collapse text-center text-xs">
+            <thead>
+              <tr className="bg-[#020617] text-[10px] font-bold text-slate-300">
+                <th className="border-b border-slate-800 px-3 py-2 text-left">BULAN</th>
+                <th className="border-b border-slate-800 px-2 py-2 text-[#10b981]">EXCELLENT</th>
+                <th className="border-b border-slate-800 px-2 py-2 text-[#3b82f6]">GOOD</th>
+                <th className="border-b border-slate-800 px-2 py-2 text-[#f59e0b]">AVERAGE</th>
+                <th className="border-b border-slate-800 px-2 py-2 text-[#ef4444]">POOR</th>
+                <th className="border-b border-slate-800 px-2 py-2 text-[#8b5cf6]">ABSTAIN</th>
+                <th className="border-b border-slate-800 px-2 py-2">TOTAL RESPON</th>
+                <th className="border-b border-slate-800 px-2 py-2">SKOR GSI (%)</th>
+                <th className="border-b border-slate-800 px-2 py-2">PREDIKAT</th>
+              </tr>
+            </thead>
+            <tbody className="font-mono tabular-nums">
+              {yearlyBreakdown.map((mo) => {
+                const badge = getPredicateBadgeStyle(mo.pred);
+                return (
+                  <tr key={mo.monthName} className="border-b border-slate-800/80 last:border-b-0">
+                    <td className="px-3 py-2 text-left font-sans font-bold text-white whitespace-nowrap">
+                      {mo.monthName}
+                    </td>
+                    <td className="px-2 py-2">{fmtNum(mo.counts.excellent)}</td>
+                    <td className="px-2 py-2">{fmtNum(mo.counts.good)}</td>
+                    <td className="px-2 py-2">{fmtNum(mo.counts.average)}</td>
+                    <td className="px-2 py-2">{fmtNum(mo.counts.poor)}</td>
+                    <td className="px-2 py-2">{fmtNum(mo.counts.abstain)}</td>
+                    <td className="px-2 py-2 font-bold text-white">{fmtNum(mo.resp)}</td>
+                    <td className="px-2 py-2 font-extrabold text-[#fbbf24]">
+                      {mo.resp > 0 ? `${mo.skor.toFixed(1)}%` : '-'}
+                    </td>
+                    <td className="px-2 py-2 font-sans">
+                      <span
+                        className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold"
+                        style={{ backgroundColor: badge.bg, color: badge.color }}
+                      >
+                        {mo.pred}
                       </span>
                     </td>
                   </tr>

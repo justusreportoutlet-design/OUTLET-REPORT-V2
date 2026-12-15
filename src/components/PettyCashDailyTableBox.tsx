@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { SubmissionRecord } from '../types/report';
 import {
+  getActiveSessionUser,
+  getMonthWeekNumber,
+  getMonthWeekRanges,
   matchesReportDateRange,
   parseNumericInput,
+  type EyeReportPeriod,
   type ReportDateRange,
 } from '../utils/analytics';
 import {
@@ -31,6 +35,7 @@ interface DataPettyCashRecord {
   casual?: number;
   pettyLain?: number;
   thirdParty?: number;
+  updatedByName?: string;
 }
 
 const PETTY_COLS: ReadonlyArray<{ key: PettyCashColKey; head: string }> = [
@@ -73,6 +78,7 @@ function fmtCurrencyDash(n: number): string {
 interface PettyCashDailyTableBoxProps {
   allRecords: SubmissionRecord[];
   outletFilter: string;
+  period?: EyeReportPeriod;
   dateFilter: string;
   dateRange: ReportDateRange | null;
   now: Date;
@@ -81,6 +87,7 @@ interface PettyCashDailyTableBoxProps {
 export function PettyCashDailyTableBox({
   allRecords,
   outletFilter,
+  period = 'bulanan',
   dateFilter,
   dateRange,
   now,
@@ -124,8 +131,9 @@ export function PettyCashDailyTableBox({
   }, [dataVersion]);
 
   const tableData = useMemo(() => {
-    // Map v2_data pettyCash & thirdParty records by date -> category
+    // Map v2_data pettyCash & thirdParty records by date -> category & submitters
     const formMap = new Map<string, Record<PettyCashColKey, number>>();
+    const formUsersMap = new Map<string, Set<string>>();
     const ensureDateBucket = (dt: string) => {
       let bucket = formMap.get(dt);
       if (!bucket) {
@@ -153,10 +161,20 @@ export function PettyCashDailyTableBox({
         if (nominal > 0) {
           ensureDateBucket(r.date)[col] += nominal;
         }
+        if (r.submittedByName?.trim()) {
+          const set = formUsersMap.get(r.date) ?? new Set<string>();
+          set.add(r.submittedByName.trim());
+          formUsersMap.set(r.date, set);
+        }
       } else if (r.menu === 'thirdParty') {
         const nominal = parseNumericInput(r.vals?.[2]);
         if (nominal > 0) {
           ensureDateBucket(r.date).thirdParty += nominal;
+        }
+        if (r.submittedByName?.trim()) {
+          const set = formUsersMap.get(r.date) ?? new Set<string>();
+          set.add(r.submittedByName.trim());
+          formUsersMap.set(r.date, set);
         }
       }
     }
@@ -181,7 +199,13 @@ export function PettyCashDailyTableBox({
     } else if (dateFilter) {
       dateList.push(dateFilter);
     } else {
-      for (let d = 1; d <= daysInMonth; d++) {
+      const maxDay =
+        period === 'harian' &&
+        year === now.getFullYear() &&
+        monthIdx === now.getMonth()
+          ? Math.max(1, todayDay)
+          : daysInMonth;
+      for (let d = 1; d <= maxDay; d++) {
         dateList.push(
           `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
         );
@@ -232,28 +256,55 @@ export function PettyCashDailyTableBox({
         rowTotal += combined;
       }
 
+      const users = new Set<string>(formUsersMap.get(dateStr) ?? []);
+      for (const mItem of matchingManual) {
+        if (mItem.updatedByName?.trim()) {
+          users.add(mItem.updatedByName.trim());
+        }
+      }
+
       grand += rowTotal;
       return {
         date: dateStr,
         hari,
+        weekNum: getMonthWeekNumber(dateStr),
         isToday: dateStr === todayISO,
         vals,
         manualVals,
         formVals,
         rowTotal,
+        userLabel: users.size > 0 ? Array.from(users).join(', ') : '-',
       };
     });
 
-    return { rows, tots, grand };
+    const weekBuckets = getMonthWeekRanges(refDate).map((wk) => {
+      const wkRows = rows.filter((r) => r.weekNum === wk.weekNum);
+      const wkCols = {} as Record<PettyCashColKey, number>;
+      for (const col of PETTY_COLS) {
+        wkCols[col.key] = wkRows.reduce((s, r) => s + r.vals[col.key], 0);
+      }
+      const wkTotal = wkRows.reduce((s, r) => s + r.rowTotal, 0);
+      return {
+        ...wk,
+        cols: wkCols,
+        total: wkTotal,
+      };
+    });
+
+    return { rows, tots, grand, weekBuckets };
   }, [
     allRecords,
     outletFilter,
+    period,
     dateRange,
     dateFilter,
     daysInMonth,
     year,
     monthIdx,
     todayISO,
+    todayDay,
+    now,
+    refDate,
     manualEntries,
   ]);
 
@@ -284,6 +335,7 @@ export function PettyCashDailyTableBox({
           x.date === editingCell.date &&
           (x.outlet ?? '') === (outletFilter || ''),
       );
+      const activeUser = getActiveSessionUser();
       const rec: DataPettyCashRecord =
         idx >= 0
           ? { ...all[idx] }
@@ -292,6 +344,9 @@ export function PettyCashDailyTableBox({
               ...(outletFilter ? { outlet: outletFilter } : {}),
             };
       rec[editingCell.cat] = numericVal;
+      if (activeUser.name) {
+        rec.updatedByName = activeUser.name;
+      }
       if (idx >= 0) {
         all[idx] = rec;
       } else {
@@ -361,8 +416,51 @@ export function PettyCashDailyTableBox({
         </form>
       )}
 
+      {!dateRange && !dateFilter && period === 'mingguan' && (
+        <div className="border-b border-slate-800 bg-[#0b1222] p-3">
+          <div className="mb-2 text-[11px] font-extrabold tracking-wide text-[#fbbf24] uppercase">
+            REKAP PATTY CASH MINGGUAN (WEEK 1 – WEEK 4)
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[900px] border-collapse text-center text-[11px] text-[#cbd5e1]">
+              <thead>
+                <tr className="bg-[#1e293b] font-bold text-white">
+                  <th className="px-2.5 py-2 text-left whitespace-nowrap">MINGGU</th>
+                  {PETTY_COLS.map((c) => (
+                    <th key={`wk-h-${c.key}`} className="px-2 py-2 whitespace-nowrap">
+                      {c.head}
+                    </th>
+                  ))}
+                  <th className="px-2.5 py-2 whitespace-nowrap">TOTAL</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono tabular-nums">
+                {tableData.weekBuckets.map((wk) => (
+                  <tr key={wk.label} className="border-t border-slate-800">
+                    <td className="px-2.5 py-2 text-left font-sans whitespace-nowrap">
+                      <span className="font-extrabold text-white">{wk.label}</span>
+                      <span className="ml-1.5 text-[10px] text-slate-400">
+                        ({wk.rangeLabel})
+                      </span>
+                    </td>
+                    {PETTY_COLS.map((c) => (
+                      <td key={`${wk.label}-${c.key}`} className="px-2 py-2 whitespace-nowrap">
+                        {fmtCurrencyDash(wk.cols[c.key])}
+                      </td>
+                    ))}
+                    <td className="px-2.5 py-2 font-extrabold text-[#fbbf24] whitespace-nowrap">
+                      {fmtCurrencyDash(wk.total)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       <div className="max-h-[600px] overflow-auto">
-        <table className="w-full min-w-[960px] border-collapse text-center text-[11px] text-[#cbd5e1]">
+        <table className="w-full min-w-[1040px] border-collapse text-center text-[11px] text-[#cbd5e1]">
           <thead className="sticky top-0 z-10">
             <tr className="bg-[#dc2626] font-extrabold text-white">
               <th className="px-2.5 py-2.5 text-left whitespace-nowrap">
@@ -375,6 +473,7 @@ export function PettyCashDailyTableBox({
                 </th>
               ))}
               <th className="px-2.5 py-2.5 whitespace-nowrap">TOTAL</th>
+              <th className="px-2.5 py-2.5 text-left whitespace-nowrap">DIINPUT OLEH</th>
             </tr>
           </thead>
 
@@ -390,6 +489,11 @@ export function PettyCashDailyTableBox({
               >
                 <td className="px-2.5 py-2 text-left whitespace-nowrap">
                   <span>{row.date}</span>
+                  {period === 'mingguan' && (
+                    <span className="ml-1.5 font-sans text-[10px] font-bold text-[#fbbf24]">
+                      W{row.weekNum}
+                    </span>
+                  )}
                   {row.isToday && (
                     <span className="ml-1.5 inline-block rounded-md bg-[#6366f1] px-1.5 py-0.5 font-sans text-[9px] font-bold text-white">
                       Today
@@ -420,6 +524,9 @@ export function PettyCashDailyTableBox({
                 <td className="px-2.5 py-2 font-extrabold text-[#fbbf24] whitespace-nowrap">
                   {fmtCurrencyDash(row.rowTotal)}
                 </td>
+                <td className="px-2.5 py-2 text-left font-sans text-slate-300 whitespace-nowrap">
+                  {row.userLabel}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -441,6 +548,7 @@ export function PettyCashDailyTableBox({
               <td className="px-2.5 py-2.5 whitespace-nowrap">
                 {fmtCurrencyDash(tableData.grand)}
               </td>
+              <td className="px-2.5 py-2.5" />
             </tr>
           </tfoot>
         </table>

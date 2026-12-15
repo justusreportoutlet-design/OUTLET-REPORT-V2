@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from 'react';
-import { loadAllSubmissions } from '../utils/analytics';
+import { getActiveSessionUser, loadAllSubmissions } from '../utils/analytics';
 
 export interface GoogleReviewDailyEntry {
   date: string;
@@ -9,6 +9,7 @@ export interface GoogleReviewDailyEntry {
   s3: number;
   s2: number;
   s1: number;
+  submittedByName?: string;
 }
 
 interface GoogleReviewInputBoxProps {
@@ -266,10 +267,12 @@ export function GoogleReviewInputBox({
     const parsed = Math.max(0, Math.floor(Number(raw) || 0));
     const next = { ...counts, [key]: parsed };
     onUpdateCounts(next);
+    const activeUser = getActiveSessionUser();
     saveGoogleReviewEntry({
       date,
       outlet: outlet.trim() || undefined,
       ...next,
+      ...(activeUser.name ? { submittedByName: activeUser.name } : {}),
     });
   };
 
