@@ -1000,9 +1000,11 @@ export function AnalyticsDetailModal({
               {(() => {
                 const customDiscountNames: string[] = [];
                 const seenLower = new Set<string>();
+                const normalizeKey = (val: string) =>
+                  val.trim().replace(/\s+/g, ' ').toLowerCase();
                 for (const card of outletPeriodData.cards) {
                   for (const item of card.backupBreakdown) {
-                    const key = item.name.toLowerCase();
+                    const key = normalizeKey(item.name);
                     if (!seenLower.has(key)) {
                       seenLower.add(key);
                       customDiscountNames.push(item.name);
@@ -1012,10 +1014,12 @@ export function AnalyticsDetailModal({
                 const findCustomAmount = (
                   list: Array<{ name: string; amount: number }>,
                   targetName: string,
-                ) =>
-                  list
-                    .filter((b) => b.name.toLowerCase() === targetName.toLowerCase())
+                ) => {
+                  const targetKey = normalizeKey(targetName);
+                  return list
+                    .filter((b) => normalizeKey(b.name) === targetKey)
                     .reduce((s, b) => s + b.amount, 0);
+                };
 
                 return (
                   <>

@@ -18,6 +18,8 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
+  BACKUP_DISCOUNT_OPTIONS,
+  BACKUP_DISCOUNT_OTHER_OPTION,
   BACKUP_DISCOUNT_VAL_INDEX,
   buildWaClosingText,
   buildWaLunchText,
@@ -28,6 +30,7 @@ import {
   getTodayDateISO,
   getTodayInvestorTx,
   loadAllSubmissions,
+  normalizeBackupDiscountName,
   parseBackupDiscounts,
   parseNumericInput,
   type BackupDiscountEntry,
@@ -691,6 +694,7 @@ export function DailyRevenueFormFields({
     const nextEntry: BackupDiscountEntry = {
       id: `bd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: '',
+      category: '',
       lunch: '',
       closing: '',
     };
@@ -703,6 +707,45 @@ export function DailyRevenueFormFields({
   ) => {
     saveBackupEntries(
       backupEntries.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+    );
+  };
+
+  const handleSelectBackupDiscountType = (id: string, selectedOption: string) => {
+    saveBackupEntries(
+      backupEntries.map((item) => {
+        if (item.id !== id) return item;
+        if (selectedOption === BACKUP_DISCOUNT_OTHER_OPTION) {
+          const normalizedCurrent = item.name.trim()
+            ? normalizeBackupDiscountName(item.name, item.category)
+            : '';
+          const isCurrentlyPreset = (
+            BACKUP_DISCOUNT_OPTIONS as readonly string[]
+          ).includes(normalizedCurrent);
+          return {
+            ...item,
+            category: BACKUP_DISCOUNT_OTHER_OPTION,
+            name:
+              isCurrentlyPreset ||
+              normalizedCurrent === BACKUP_DISCOUNT_OTHER_OPTION
+                ? ''
+                : item.name,
+          };
+        }
+        if (
+          (BACKUP_DISCOUNT_OPTIONS as readonly string[]).includes(selectedOption)
+        ) {
+          return {
+            ...item,
+            category: selectedOption,
+            name: selectedOption,
+          };
+        }
+        return {
+          ...item,
+          category: '',
+          name: '',
+        };
+      }),
     );
   };
 
@@ -2474,7 +2517,7 @@ export function DailyRevenueFormFields({
             );
           })}
 
-          {/* DISCOUNT CADANGAN (MANUAL LUNC & CLOSING - MASUK REPORT, TIDAK MASUK COPY WA) */}
+          {/* DISCOUNT CADANGAN (PILIHAN STANDAR & OTHER - MASUK REPORT, TIDAK MASUK COPY WA) */}
           <div className="mt-4 border-t border-slate-200/80 pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -2483,7 +2526,7 @@ export function DailyRevenueFormFields({
                   <span>DISCOUNT CADANGAN</span>
                 </h4>
                 <p className="mt-0.5 text-[11px] font-medium text-slate-500">
-                  Nama bebas diganti manual · Masuk ke Report, tidak masuk template Copy WA
+                  Pilih jenis discount standar agar total report terjumlah akurat · Tidak masuk template Copy WA
                 </p>
               </div>
               <button
@@ -2501,13 +2544,31 @@ export function DailyRevenueFormFields({
               <div className="mt-3 rounded-[14px] border border-dashed border-slate-300 bg-[#F4F5F9]/70 px-3.5 py-3 text-xs text-slate-500">
                 Belum ada discount cadangan. Klik{' '}
                 <span className="font-bold text-[#1E2A8A]">Tambah Discount Cadangan</span>{' '}
-                untuk input discount tambahan di luar daftar promo utama.
+                untuk memilih jenis discount tambahan.
               </div>
             ) : (
               <div className="mt-3 space-y-3">
                 {backupEntries.map((entry, idx) => {
                   const computed = backupTotals.items[idx];
-                  const displayName = entry.name.trim() || `DISCOUNT TAMBAHAN ${idx + 1}`;
+                  const canonicalName = entry.name.trim()
+                    ? normalizeBackupDiscountName(entry.name, entry.category)
+                    : '';
+                  const isPreset = (
+                    BACKUP_DISCOUNT_OPTIONS as readonly string[]
+                  ).includes(canonicalName);
+                  const selectValue = isPreset
+                    ? canonicalName
+                    : entry.category === BACKUP_DISCOUNT_OTHER_OPTION ||
+                        canonicalName !== ''
+                      ? BACKUP_DISCOUNT_OTHER_OPTION
+                      : '';
+                  const isOtherSelected =
+                    selectValue === BACKUP_DISCOUNT_OTHER_OPTION;
+                  const displayName = canonicalName
+                    ? canonicalName
+                    : isOtherSelected
+                      ? BACKUP_DISCOUNT_OTHER_OPTION
+                      : `PILIH DISCOUNT ${idx + 1}`;
                   const rowClosing = computed?.closing ?? 0;
                   const rowDinner = computed?.dinner ?? 0;
 
@@ -2537,17 +2598,48 @@ export function DailyRevenueFormFields({
                         </div>
                       </div>
 
-                      <input
-                        id={`dr_backupName_${idx}`}
-                        type="text"
-                        aria-label={`Nama Discount Cadangan ${idx + 1}`}
-                        value={entry.name}
-                        onChange={(e) =>
-                          handleUpdateBackupDiscount(entry.id, { name: e.target.value })
-                        }
-                        placeholder="Ketik nama discount cadangan..."
-                        className="my-2.5 min-h-[40px] w-full rounded-[10px] border border-slate-200/80 bg-white px-3 py-2 text-sm font-extrabold text-slate-900 outline-none transition-colors placeholder:font-medium placeholder:text-slate-400 focus:border-[#6C3BFF]"
-                      />
+                      <div className="my-2.5 space-y-2">
+                        <select
+                          id={`dr_backupSelect_${idx}`}
+                          aria-label={`Pilih Jenis Discount Cadangan ${idx + 1}`}
+                          value={selectValue}
+                          onChange={(e) =>
+                            handleSelectBackupDiscountType(entry.id, e.target.value)
+                          }
+                          className="min-h-[42px] w-full rounded-[10px] border border-slate-200/80 bg-white px-3 py-2 text-sm font-extrabold text-slate-900 outline-none transition-colors focus:border-[#6C3BFF]"
+                        >
+                          <option value="">-- Pilih Jenis Discount --</option>
+                          {BACKUP_DISCOUNT_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                          <option value={BACKUP_DISCOUNT_OTHER_OPTION}>
+                            {BACKUP_DISCOUNT_OTHER_OPTION}
+                          </option>
+                        </select>
+
+                        {isOtherSelected && (
+                          <input
+                            id={`dr_backupName_${idx}`}
+                            type="text"
+                            aria-label={`Nama Discount Other ${idx + 1}`}
+                            value={
+                              entry.name.trim().toLowerCase() === 'other'
+                                ? ''
+                                : entry.name
+                            }
+                            onChange={(e) =>
+                              handleUpdateBackupDiscount(entry.id, {
+                                name: e.target.value,
+                                category: BACKUP_DISCOUNT_OTHER_OPTION,
+                              })
+                            }
+                            placeholder="Ketik nama discount lainnya (kosongkan jika 'Other')..."
+                            className="min-h-[40px] w-full rounded-[10px] border border-slate-200/80 bg-white px-3 py-2 text-sm font-extrabold text-slate-900 outline-none transition-colors placeholder:font-medium placeholder:text-slate-400 focus:border-[#6C3BFF]"
+                          />
+                        )}
+                      </div>
 
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                         <div className="rounded-xl border border-slate-200/80 bg-white p-2.5">

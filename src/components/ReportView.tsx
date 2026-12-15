@@ -743,8 +743,9 @@ export function ReportView({
       discBackup += backupTotals.closingTotal;
       for (const bItem of backupTotals.items) {
         if (bItem.closing > 0 || bItem.hasLunch || bItem.hasClosing) {
+          const normKey = bItem.name.trim().replace(/\s+/g, ' ').toLowerCase();
           const existingKey = Array.from(backupByName.keys()).find(
-            (k) => k.toLowerCase() === bItem.name.toLowerCase(),
+            (k) => k.trim().replace(/\s+/g, ' ').toLowerCase() === normKey,
           );
           const mapKey = existingKey ?? bItem.name;
           backupByName.set(

@@ -71,9 +71,19 @@ export function formatVarianceRupiah(amount: number): string {
 
 export const BACKUP_DISCOUNT_VAL_INDEX = 78;
 
+export const BACKUP_DISCOUNT_OPTIONS = [
+  'Discount Grand Opening',
+  'Discount Soft Opening',
+  'Discount Management',
+  'Discount Voucher',
+] as const;
+
+export const BACKUP_DISCOUNT_OTHER_OPTION = 'Other';
+
 export interface BackupDiscountEntry {
   id: string;
   name: string;
+  category?: string;
   lunch: string;
   closing: string;
 }
@@ -97,6 +107,28 @@ export interface BackupDiscountTotals {
   hasClosingInput: boolean;
 }
 
+export function normalizeBackupDiscountName(
+  rawName: string,
+  category?: string,
+): string {
+  const cleaned = rawName.trim().replace(/\s+/g, ' ');
+  if (!cleaned) {
+    return BACKUP_DISCOUNT_OTHER_OPTION;
+  }
+  const lower = cleaned.toLowerCase();
+  const matchedPreset = BACKUP_DISCOUNT_OPTIONS.find(
+    (opt) => opt.toLowerCase() === lower,
+  );
+  if (matchedPreset) return matchedPreset;
+  if (lower === BACKUP_DISCOUNT_OTHER_OPTION.toLowerCase()) {
+    return BACKUP_DISCOUNT_OTHER_OPTION;
+  }
+  if (category === BACKUP_DISCOUNT_OTHER_OPTION && !cleaned) {
+    return BACKUP_DISCOUNT_OTHER_OPTION;
+  }
+  return cleaned;
+}
+
 export function parseBackupDiscounts(
   raw: string | undefined,
 ): BackupDiscountEntry[] {
@@ -109,6 +141,7 @@ export function parseBackupDiscounts(
       .map((item, idx) => ({
         id: typeof item.id === 'string' && item.id.trim() ? item.id : `bd-${idx}`,
         name: typeof item.name === 'string' ? item.name : '',
+        category: typeof item.category === 'string' ? item.category : undefined,
         lunch: typeof item.lunch === 'string' ? item.lunch : String(item.lunch ?? ''),
         closing: typeof item.closing === 'string' ? item.closing : String(item.closing ?? ''),
       }));
@@ -144,7 +177,7 @@ export function computeBackupDiscountTotals(
 
     return {
       id: entry.id,
-      name: entry.name.trim() || 'Discount Tambahan',
+      name: normalizeBackupDiscountName(entry.name, entry.category),
       lunch,
       dinner,
       closing,
@@ -858,8 +891,9 @@ export function computeOutletPeriodData(
       acc.discBackup += backupTotals.closingTotal;
       for (const bItem of backupTotals.items) {
         if (bItem.closing > 0 || bItem.hasLunch || bItem.hasClosing) {
+          const normKey = bItem.name.trim().replace(/\s+/g, ' ').toLowerCase();
           const existingKey = Array.from(acc.backupByName.keys()).find(
-            (k) => k.toLowerCase() === bItem.name.toLowerCase(),
+            (k) => k.trim().replace(/\s+/g, ' ').toLowerCase() === normKey,
           );
           const mapKey = existingKey ?? bItem.name;
           acc.backupByName.set(
