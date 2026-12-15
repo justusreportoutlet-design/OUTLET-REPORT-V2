@@ -1,0 +1,119 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    background-color: #f4f5f9;
+    color: #0f172a;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* =========================================================
+   COLOR SPLIT: INPUT (HIJAU) | LAPORAN (NAVY) | DASHBOARD (UNGU)
+   ========================================================= */
+
+/* INPUT = HIJAU (#16a34a / #f0fdf4) */
+#inputDataPage,
+[data-page="input"] {
+  background-color: #f0fdf4;
+  border-radius: 1.25rem;
+  padding: 0.75rem;
+}
+
+#inputDataPage form.input-card-main,
+[data-page="input"] form.input-card-main {
+  border-left: 4px solid #16a34a;
+}
+
+#inputDataPage input:not([readonly]):not(:disabled),
+#inputDataPage textarea:not([readonly]):not(:disabled),
+#inputDataPage select:not(:disabled),
+[data-page="input"] input:not([readonly]):not(:disabled),
+[data-page="input"] textarea:not([readonly]):not(:disabled),
+[data-page="input"] select:not(:disabled),
+#mpModal input:not([readonly]):not(:disabled) {
+  border: 2px solid #16a34a;
+  background-color: #f0fdf4;
+}
+
+#inputDataPage button[type="submit"],
+[data-page="input"] button[type="submit"] {
+  background: #16a34a;
+  color: #ffffff;
+}
+
+#inputDataPage #googleReviewBox input:not([readonly]):not(:disabled) {
+  border: none;
+  background-color: #0f172a;
+  color: #ffffff;
+}
+
+#inputDataPage #googleReviewBox #gr-date {
+  background-color: transparent;
+}
+
+#inputDataPage #googleReviewBox button[type="submit"] {
+  background: #6366f1;
+  color: #ffffff;
+}
+
+/* LAPORAN = BIRU NAVY (#1e2a8a) */
+[data-page="report"] .report-card-main {
+  border-left: 4px solid #1e2a8a;
+}
+
+[data-page="report"] table th:not(.bg-\[\#FDE047\]),
+#dashboardPage table th:not(.bg-\[\#FDE047\]),
+#reportDailyRevenueBox table th {
+  background-color: #1e2a8a;
+  color: #ffffff;
+}
+
+#gsiReportBox table th {
+  background-color: #020617;
+  color: inherit;
+}
+
+#pettyCashBox table th {
+  background-color: #dc2626;
+  color: #ffffff;
+}
+
+/* DASHBOARD VIEW = UNGU (#7c3aed) */
+#dashboardPage,
+[data-page="dashboard"] {
+  background-color: #f8fafc;
+}
+
+#dashboardPage .like-card,
+#dashboardPage .img-card,
+#dashboardPage > section {
+  border-left: 4px solid #7c3aed;
+}
+
+/* MANPOWER = ABU + KUNING BUDGET + NAVY */
+#manpowerTable th:not(.bg-\[\#FDE047\]),
+#manpowerTable tfoot td:not(.bg-\[\#FDE047\]) {
+  background-color: #1e2a8a;
+  color: #ffffff;
+}
+

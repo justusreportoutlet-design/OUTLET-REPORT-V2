@@ -1,0 +1,377 @@
+export type MenuIconName =
+  | 'receipt'
+  | 'clipboard'
+  | 'wallet'
+  | 'flask'
+  | 'store'
+  | 'truck'
+  | 'handshake'
+  | 'ban'
+  | 'users'
+  | 'clock'
+  | 'star'
+  | 'smile'
+  | 'message'
+  | 'building'
+  | 'gift'
+  | 'zap'
+  | 'alert'
+  | 'target';
+
+export interface FormFieldConfig {
+  label: string;
+  placeholder: string;
+  inputMode?: 'text' | 'numeric' | 'decimal';
+  multiline?: boolean;
+  quickOptions?: string[];
+  selectOptions?: readonly string[];
+}
+
+export interface MatrixConfig {
+  heading: string;
+  rows: string[];
+  cols: string[];
+}
+
+export interface MenuDefinition {
+  id: string;
+  label: string;
+  icon: MenuIconName;
+  accentColor: string;
+  type: 'fields' | 'gsi' | 'google';
+  fields?: FormFieldConfig[];
+  matrix?: MatrixConfig;
+}
+
+export const OUTLETS = [
+  'SH Kemang',
+  'SH The Barn',
+  'SH Lebak Bulus',
+  'SH Cipete',
+  'SH Bintaro',
+  'SH Alam Sutera',
+  'SH SMB',
+  'SH Cibubur',
+] as const;
+
+export const GSI_ROWS = [
+  'QUALITY OF SERVICE',
+  'QUALITY OF FOOD',
+  'QUALITY OF BEVERAGE',
+  'QUALITY OF CLEANLINESS',
+  'ATTENTIVENESS OF STAFF',
+  'VALUE FOR MONEY',
+];
+
+export const GSI_COLS = ['EXCELLENT', 'GOOD', 'AVERAGE', 'POOR', 'ABSTAIN'];
+
+export const GR_ROWS = [
+  'SERVICE',
+  'FOOD',
+  'BEVERAGE',
+  'CLEANLINESS',
+  'VALUE',
+  'OVERALL',
+];
+
+export const GR_COLS = ['5 ★', '4 ★', '3 ★', '2 ★', '1 ★'];
+
+export const PC_CATS = [
+  'Commodity (Bar/Kitchen)',
+  'Non Commodity',
+  'Asset',
+  'Casual Expense',
+  'Maintenance',
+  'ATK',
+] as const;
+
+export const MENUS: MenuDefinition[] = [
+  {
+    id: 'dailyRevenue',
+    label: 'DAILY REVENUE',
+    icon: 'receipt',
+    accentColor: '#22C55E',
+    type: 'fields',
+    fields: [
+      { label: 'Today Target', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Revenue Lunch', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Cover Lunch', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Discount Lunch (Auto)', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Revenue Dinner (Auto)', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Cover Dinner (Auto)', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Discount Dinner (Auto)', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Patty Cash', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Setor Tunai', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Notes', placeholder: 'NOTES', multiline: true },
+      { label: 'MTD Budget Revenue', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Total Revenue (Net)', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Total Pax', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Total Discount (Auto)', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'GrabFood Lunch', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Go-Food Lunch', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Take Away Lunch', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'GrabFood Dinner (Auto)', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Go-Food Dinner (Auto)', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Take Away Dinner (Auto)', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Banking Promo - Nama Bank', placeholder: 'Nama Bank' },
+      { label: 'Banking Promo - Lunch Revenue', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Banking Promo - Lunch Cover', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Banking Promo - Dinner Revenue (Auto)', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Banking Promo - Closing Revenue', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Banking Promo - Closing Cover', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Banking Promo - Dinner Cover (Auto)', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Entitle CEO - Lunch', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Entitle CEO - Dinner (Auto)', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Entitle CEO - Closing', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Investor 1 - Nama', placeholder: 'INVESTOR 1' },
+      { label: 'Investor 1 - Revenue', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Investor 1 - Lunch', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Investor 1 - Dinner (Auto)', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Investor 1 - Closing', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Investor 2 - Nama', placeholder: 'INVESTOR 2' },
+      { label: 'Investor 2 - Revenue', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Investor 2 - Lunch', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Investor 2 - Dinner (Auto)', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Investor 2 - Closing', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Investor 3 - Nama', placeholder: 'INVESTOR 3' },
+      { label: 'Investor 3 - Revenue', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Investor 3 - Lunch', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Investor 3 - Dinner (Auto)', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Investor 3 - Closing', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Member - Lunch Revenue', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Member - Lunch Cover', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Member - Dinner Revenue (Auto)', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Member - Dinner Cover (Auto)', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Member - Closing Revenue', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Member - Closing Cover', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Customer Satisfaction - Revenue', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Justus Member - Cover Lunch', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Justus Member - Cover Dinner (Auto)', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Justus Member - Cover Closing', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Justus Member - Revenue Lunch', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Justus Member - Revenue Dinner (Auto)', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Justus Member - Revenue Closing', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Bank 1 (DBS) - Nama Bank', placeholder: 'DBS' },
+      { label: 'Bank 1 (DBS) - Cover Lunch', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Bank 1 (DBS) - Cover Dinner (Auto)', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Bank 1 (DBS) - Cover Closing', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Bank 1 (DBS) - Revenue Lunch', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Bank 1 (DBS) - Revenue Dinner (Auto)', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Bank 1 (DBS) - Revenue Closing', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Bank 1 (DBS) - Custom / Tambahan', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Bank 2 (Mega) - Nama Bank', placeholder: 'Bank Mega' },
+      { label: 'Bank 2 (Mega) - Cover Lunch', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Bank 2 (Mega) - Cover Dinner (Auto)', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Bank 2 (Mega) - Cover Closing', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Bank 2 (Mega) - Revenue Lunch', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Bank 2 (Mega) - Revenue Dinner (Auto)', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Bank 2 (Mega) - Revenue Closing', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Bank 2 (Mega) - Custom / Tambahan', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'GrabFood Closing', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Go-Food Closing', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Take Away Closing', placeholder: 'Rp 0', inputMode: 'numeric' },
+    ],
+  },
+  {
+    id: 'mtdBudgetMenu',
+    label: 'MTD BUDGET & TARGET',
+    icon: 'target',
+    accentColor: '#3B5BDB',
+    type: 'fields',
+    fields: [
+      { label: 'MTD Budget Revenue', placeholder: 'Rp 0', inputMode: 'numeric' },
+      { label: 'Target Revenue Harian', placeholder: 'Rp 0', inputMode: 'numeric' },
+    ],
+  },
+  {
+    id: 'pettyCash',
+    label: 'PATTY CASH EXPENSE',
+    icon: 'wallet',
+    accentColor: '#F97316',
+    type: 'fields',
+    fields: [
+      {
+        label: 'Kategori Belanja',
+        placeholder: '-- Pilih Kategori --',
+        selectOptions: PC_CATS,
+      },
+      { label: 'Keterangan / Item', placeholder: 'Contoh: Susu, Kopi, Gas' },
+      { label: 'Nominal', placeholder: 'Rp 0', inputMode: 'numeric' },
+    ],
+  },
+  {
+    id: 'thirdParty',
+    label: 'THIRD PARTY',
+    icon: 'handshake',
+    accentColor: '#F59E0B',
+    type: 'fields',
+    fields: [
+      { label: 'Vendor', placeholder: 'Vendor' },
+      { label: 'Keterangan', placeholder: 'Keterangan', multiline: true },
+      { label: 'Nominal', placeholder: 'Nominal', inputMode: 'numeric' },
+    ],
+  },
+  {
+    id: 'voidBill',
+    label: 'VOID BILL',
+    icon: 'ban',
+    accentColor: '#EF4444',
+    type: 'fields',
+    fields: [
+      { label: 'No Bill', placeholder: 'No Bill' },
+      { label: 'Alasan', placeholder: 'Alasan', multiline: true },
+      { label: 'Nominal', placeholder: 'Nominal', inputMode: 'numeric' },
+    ],
+  },
+  {
+    id: 'manPower',
+    label: 'MAN POWER OUTLET',
+    icon: 'users',
+    accentColor: '#06B6D4',
+    type: 'fields',
+    fields: [
+      { label: 'Nama Staff', placeholder: 'Nama Staff' },
+      { label: 'Posisi', placeholder: 'Posisi' },
+      {
+        label: 'Shift / Status',
+        placeholder: 'Shift / Status',
+        quickOptions: ['Shift Pagi', 'Middle', 'Closing', 'Off', 'Izin', 'Sakit'],
+      },
+    ],
+  },
+  {
+    id: 'overtime',
+    label: 'WEEKLY OVERTIME',
+    icon: 'clock',
+    accentColor: '#EAB308',
+    type: 'fields',
+    fields: [
+      { label: 'Nama Staff', placeholder: 'Nama Staff' },
+      { label: 'Jam Lembur', placeholder: 'Jam Lembur', inputMode: 'decimal' },
+      { label: 'Rate', placeholder: 'Rate', inputMode: 'numeric' },
+    ],
+  },
+  {
+    id: 'googleReview',
+    label: 'GOOGLE REVIEW',
+    icon: 'star',
+    accentColor: '#22C55E',
+    type: 'google',
+    matrix: {
+      heading: 'GOOGLE REVIEW - TABEL MATRIK HARIAN',
+      rows: GR_ROWS,
+      cols: GR_COLS,
+    },
+  },
+  {
+    id: 'gsi',
+    label: 'GSI',
+    icon: 'smile',
+    accentColor: '#22C55E',
+    type: 'gsi',
+    matrix: {
+      heading: 'GSI - TABEL MATRIK HARIAN',
+      rows: GSI_ROWS,
+      cols: GSI_COLS,
+    },
+  },
+  {
+    id: 'customerSatisfaction',
+    label: 'CUSTOMER SATISFACTION',
+    icon: 'message',
+    accentColor: '#8B5CF6',
+    type: 'fields',
+    fields: [
+      { label: 'Nama Staff', placeholder: 'Nama Staff' },
+      { label: 'Item Menu', placeholder: 'Item Menu' },
+      { label: 'Harga', placeholder: 'Rp 0', inputMode: 'numeric' },
+      {
+        label: 'Temuan Masalah',
+        placeholder: 'Temuan Masalah / Detail Masalah',
+        multiline: true,
+      },
+      { label: 'PIC', placeholder: 'PIC' },
+    ],
+  },
+  {
+    id: 'cityLedger',
+    label: 'CITY LEDGER',
+    icon: 'building',
+    accentColor: '#0EA5E9',
+    type: 'fields',
+    fields: [
+      { label: 'Nama Staff', placeholder: 'Nama Staff' },
+      { label: 'Item Menu', placeholder: 'Item Menu' },
+      { label: 'Harga', placeholder: 'Rp 0', inputMode: 'numeric' },
+      {
+        label: 'Temuan Masalah',
+        placeholder: 'Temuan Masalah / Detail Masalah',
+        multiline: true,
+      },
+      { label: 'PIC', placeholder: 'PIC' },
+    ],
+  },
+  {
+    id: 'complimentary',
+    label: 'COMPLIMENTARY',
+    icon: 'gift',
+    accentColor: '#EC4899',
+    type: 'fields',
+    fields: [
+      { label: 'Nama Staff', placeholder: 'Nama Staff' },
+      { label: 'Item Menu', placeholder: 'Item Menu' },
+      { label: 'Harga', placeholder: 'Rp 0', inputMode: 'numeric' },
+      {
+        label: 'Temuan Masalah',
+        placeholder: 'Temuan Masalah / Detail Masalah',
+        multiline: true,
+      },
+      { label: 'PIC', placeholder: 'PIC' },
+    ],
+  },
+  {
+    id: 'energyCost',
+    label: 'ENERGY COST',
+    icon: 'zap',
+    accentColor: '#F59E0B',
+    type: 'fields',
+    fields: [
+      {
+        label: 'Jenis: Air / Gas / Listrik',
+        placeholder: 'Air / Gas / Listrik',
+        quickOptions: ['Air', 'Gas', 'Listrik'],
+      },
+      { label: 'Meter Awal', placeholder: 'Meter Awal', inputMode: 'decimal' },
+      { label: 'Meter Akhir', placeholder: 'Meter Akhir', inputMode: 'decimal' },
+      { label: 'Biaya', placeholder: 'Biaya', inputMode: 'numeric' },
+    ],
+  },
+  {
+    id: 'operationalIssue',
+    label: 'OPERATIONAL ISSUE',
+    icon: 'alert',
+    accentColor: '#EF4444',
+    type: 'fields',
+    fields: [
+      { label: 'Kategori', placeholder: 'Kategori' },
+      { label: 'Deskripsi', placeholder: 'Deskripsi', multiline: true },
+      {
+        label: 'Status Open / Closed',
+        placeholder: 'Open / Closed',
+        quickOptions: ['Open', 'Closed'],
+      },
+    ],
+  },
+  {
+    id: 'menuStrategi',
+    label: 'MENU STRATEGI',
+    icon: 'target',
+    accentColor: '#F97316',
+    type: 'fields',
+    fields: [
+      { label: 'Target', placeholder: 'Target', inputMode: 'numeric' },
+      { label: 'Actual', placeholder: 'Actual', inputMode: 'numeric' },
+      { label: 'Keterangan', placeholder: 'Keterangan', multiline: true },
+    ],
+  },
+];

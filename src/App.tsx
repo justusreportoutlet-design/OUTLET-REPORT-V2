@@ -1,0 +1,477 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronRight,
+  FilePlus2,
+  FileText,
+  LogOut,
+  Menu,
+  Search,
+  Sprout,
+  User,
+  X,
+} from 'lucide-react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from './firebase';
+import { MENUS } from './data/menus';
+import { AnalyticsDashboard } from './components/AnalyticsDashboard';
+import { FormDetailView } from './components/FormDetailView';
+import { LoginView } from './components/LoginView';
+import { ReportView } from './components/ReportView';
+import { MenuIcon } from './components/MenuIcon';
+import { loadAllSubmissions } from './utils/analytics';
+import {
+  CLOUD_DATA_UPDATED_EVENT,
+  loadOutletData,
+  logoutOutlet,
+} from './utils/cloudSync';
+import type { SubmissionRecord, UserSession } from './types/report';
+
+type DetailMode = 'input' | 'laporan';
+
+const SESSION_STORAGE_KEY = 'v2_session';
+
+function loadSession(): UserSession | null {
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<UserSession>;
+    if (!parsed.name || !parsed.outlet) return null;
+    return {
+      name: parsed.name,
+      role: parsed.role || 'Staff',
+      outlet: parsed.outlet,
+      loggedInAt: parsed.loggedInAt || Date.now(),
+      email: parsed.email,
+      uid: parsed.uid,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function getDraftIds(): Set<string> {
+  const ids = new Set<string>();
+  for (const menu of MENUS) {
+    try {
+      const raw = localStorage.getItem(`v2_draft_${menu.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          outlet?: string;
+          vals?: string[];
+          matrixVals?: string[][];
+        };
+        const hasFieldValue = Boolean(parsed.vals?.some((v) => v && v.trim().length > 0));
+        const hasMatrixValue = Boolean(
+          parsed.matrixVals?.some((row) => row.some((cell) => cell && cell.trim().length > 0)),
+        );
+        const hasValue = Boolean(parsed.outlet?.trim()) || hasFieldValue || hasMatrixValue;
+        if (hasValue) {
+          ids.add(menu.id);
+        }
+      }
+    } catch {
+      // Ignore malformed draft entries
+    }
+  }
+  return ids;
+}
+
+export default function App() {
+  const [session, setSession] = useState<UserSession | null>(() => loadSession());
+  const [selectedMenuId, setSelectedMenuId] = useState<string | null>(null);
+  const [detailMode, setDetailMode] = useState<DetailMode>('input');
+  const [expandedMenuId, setExpandedMenuId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [draftIds, setDraftIds] = useState<Set<string>>(() => getDraftIds());
+  const [records, setRecords] = useState<SubmissionRecord[]>(() =>
+    loadAllSubmissions(),
+  );
+
+  // Touch swipe tracking for slide-over drawer
+  const touchStartX = useRef<number | null>(null);
+  const touchStartY = useRef<number | null>(null);
+
+  const refreshDrafts = useCallback(() => {
+    setDraftIds(getDraftIds());
+  }, []);
+
+  const refreshRecords = useCallback(() => {
+    setRecords(loadAllSubmissions());
+  }, []);
+
+  useEffect(() => {
+    document.title = session ? 'REPORT OUTLET' : 'REPORT OUTLET - Log In';
+    if (session?.outlet) {
+      localStorage.setItem('inputOutlet', session.outlet);
+      localStorage.setItem('selectedOutlet', session.outlet);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    const onCloudUpdated = () => refreshRecords();
+    window.addEventListener(CLOUD_DATA_UPDATED_EVENT, onCloudUpdated);
+    const unsub = onAuthStateChanged(auth, (user) => {
+      if (user && session?.outlet) {
+        void loadOutletData(session.outlet);
+      }
+    });
+    return () => {
+      window.removeEventListener(CLOUD_DATA_UPDATED_EVENT, onCloudUpdated);
+      unsub();
+    };
+  }, [session?.outlet, refreshRecords]);
+
+  const handleLogin = (newSession: UserSession) => {
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(newSession));
+    localStorage.setItem('inputOutlet', newSession.outlet);
+    localStorage.setItem('selectedOutlet', newSession.outlet);
+    setSession(newSession);
+    refreshRecords();
+    setSelectedMenuId(null);
+    setDrawerOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleLogout = async () => {
+    await logoutOutlet(session?.outlet);
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+    localStorage.removeItem('inputOutlet');
+    localStorage.removeItem('selectedOutlet');
+    setSession(null);
+    setSelectedMenuId(null);
+    setDrawerOpen(false);
+    setExpandedMenuId(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleEdgeTouchStart = (e: React.TouchEvent) => {
+    const touch = e.touches[0];
+    if (!touch) return;
+    touchStartX.current = touch.clientX;
+    touchStartY.current = touch.clientY;
+  };
+
+  const handleDrawerTouchEnd = (e: React.TouchEvent) => {
+    if (touchStartX.current === null || touchStartY.current === null) return;
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    const deltaX = touch.clientX - touchStartX.current;
+    const deltaY = Math.abs(touch.clientY - touchStartY.current);
+    if (Math.abs(deltaX) > 55 && deltaY < 80) {
+      setDrawerOpen(false);
+    }
+    touchStartX.current = null;
+    touchStartY.current = null;
+  };
+
+  const handleMainTouchEnd = (e: React.TouchEvent) => {
+    if (drawerOpen || touchStartX.current === null || touchStartY.current === null) return;
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    const deltaX = touch.clientX - touchStartX.current;
+    const deltaY = Math.abs(touch.clientY - touchStartY.current);
+    if (touchStartX.current <= 48 && deltaX > 55 && deltaY < 80) {
+      setDrawerOpen(true);
+    }
+    touchStartX.current = null;
+    touchStartY.current = null;
+  };
+
+  const activeMenu = useMemo(
+    () => MENUS.find((m) => m.id === selectedMenuId) ?? null,
+    [selectedMenuId],
+  );
+
+  const filteredMenus = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return MENUS;
+    return MENUS.filter(
+      (m) =>
+        m.label.toLowerCase().includes(q) ||
+        m.fields?.some((f) => f.label.toLowerCase().includes(q)) ||
+        m.matrix?.rows.some((r) => r.toLowerCase().includes(q)),
+    );
+  }, [searchQuery]);
+
+  const openMenu = (id: string, mode: DetailMode = 'input') => {
+    setSelectedMenuId(id);
+    setDetailMode(mode);
+    setDrawerOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const goHome = () => {
+    setSelectedMenuId(null);
+    setDrawerOpen(false);
+    refreshRecords();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const toggleAccordion = (id: string) => {
+    setExpandedMenuId((prev) => (prev === id ? null : id));
+  };
+
+  if (!session) {
+    return <LoginView onLogin={handleLogin} />;
+  }
+
+  return (
+    <div
+      className="min-h-screen bg-[#F4F5F9] text-slate-900"
+      onTouchStart={handleEdgeTouchStart}
+      onTouchEnd={handleMainTouchEnd}
+    >
+      {/* Top Bar (3-zone contract) */}
+      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-8 px-4 sm:px-6">
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Buka navigasi menu"
+              className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#F0F0FF] text-[#1E2A8A] transition-colors hover:bg-[#E2E4FF] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B5BDB]"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={goHome}
+              className="text-lg font-black tracking-tight text-[#1E2A8A] whitespace-nowrap shrink-0"
+            >
+              REPORT <span className="text-[#3B5BDB]">OUTLET</span>
+            </button>
+          </div>
+
+          <nav className="hidden items-center gap-6 text-sm font-medium text-slate-600 md:flex">
+            <button
+              type="button"
+              onClick={goHome}
+              className={`transition-colors whitespace-nowrap shrink-0 ${
+                selectedMenuId === null
+                  ? 'font-semibold text-[#1E2A8A] underline underline-offset-8'
+                  : 'hover:text-slate-900'
+              }`}
+            >
+              Dashboard Analitik
+            </button>
+            <button
+              type="button"
+              onClick={() => openMenu('dailyRevenue', 'input')}
+              className={`transition-colors whitespace-nowrap shrink-0 ${
+                selectedMenuId === 'dailyRevenue' && detailMode === 'input'
+                  ? 'font-semibold text-[#1E2A8A] underline underline-offset-8'
+                  : 'hover:text-slate-900'
+              }`}
+            >
+              Daily Revenue
+            </button>
+          </nav>
+        </div>
+      </header>
+
+      {/* Backdrop Overlay */}
+      <div
+        aria-hidden={!drawerOpen}
+        onClick={() => setDrawerOpen(false)}
+        className={`fixed inset-0 z-40 bg-slate-900/35 backdrop-blur-xs transition-opacity duration-200 ${
+          drawerOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+      />
+
+      {/* Swipeable Slide-Over Drawer */}
+      <aside
+        aria-label="Navigasi menu outlet"
+        onTouchStart={handleEdgeTouchStart}
+        onTouchEnd={handleDrawerTouchEnd}
+        className={`fixed top-0 left-0 z-50 flex h-full w-[310px] max-w-[86vw] flex-col bg-white shadow-2xl transition-transform duration-300 ease-out ${
+          drawerOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="border-b border-slate-100 px-4 pt-4 pb-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-[#1E2A8A]">
+              <Sprout className="h-5 w-5 text-emerald-600" />
+              <span className="text-lg font-black tracking-tight">REPORT OUTLET</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(false)}
+              aria-label="Tutup drawer menu"
+              className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+          <p className="mt-0.5 text-xs font-medium text-slate-400 tabular-nums">
+            Versi 1.0.22
+          </p>
+
+          {/* Signed-in staff strip */}
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-[#F4F5F9] px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#1E2A8A] text-white">
+                <User className="h-4 w-4" />
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold text-slate-900">
+                  {session.name}
+                </p>
+                <p className="truncate text-[11px] font-medium text-slate-500">
+                  {session.role} · {session.outlet}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              aria-label="Keluar dari akun"
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-red-600 shadow-xs hover:bg-red-50 whitespace-nowrap shrink-0"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              Keluar
+            </button>
+          </div>
+
+          <div className="relative mt-3">
+            <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari menu..."
+              aria-label="Cari menu di drawer"
+              className="min-h-[42px] w-full rounded-xl bg-[#F4F5F9] py-2 pr-9 pl-10 text-sm text-slate-900 placeholder-slate-400 focus:bg-white focus:ring-2 focus:ring-[#6C3BFF] focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Bersihkan pencarian"
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-slate-400 hover:text-slate-700"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Accordion Menu List (18 menus with Input & Laporan sub-buttons) */}
+        <div className="flex-1 overflow-y-auto px-3 py-3">
+          {filteredMenus.length > 0 ? (
+            <div className="space-y-2">
+              {filteredMenus.map((menu) => {
+                const isExpanded = expandedMenuId === menu.id;
+                const hasDraft = draftIds.has(menu.id);
+
+                return (
+                  <div key={menu.id}>
+                    <button
+                      type="button"
+                      onClick={() => toggleAccordion(menu.id)}
+                      aria-expanded={isExpanded}
+                      className={`flex min-h-[58px] w-full items-center gap-3 rounded-2xl border bg-white px-3 py-2.5 text-left shadow-xs transition-colors ${
+                        isExpanded
+                          ? 'border-[#6C3BFF]/40 bg-[#FAF9FF]'
+                          : 'border-slate-200/70 hover:border-slate-300'
+                      }`}
+                    >
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#7C5CFF] text-white">
+                        <MenuIcon name={menu.icon} className="h-5 w-5" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-bold text-slate-900">
+                          {menu.label}
+                        </span>
+                        {hasDraft && (
+                          <span className="block text-[11px] font-semibold text-[#D97706]">
+                            Draft tersimpan
+                          </span>
+                        )}
+                      </span>
+                      <ChevronRight
+                        className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-200 ${
+                          isExpanded ? 'rotate-90 text-[#6C3BFF]' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {isExpanded && (
+                      <div className="mt-1.5 ml-12 space-y-1.5 pb-1">
+                        <button
+                          type="button"
+                          onClick={() => openMenu(menu.id, 'input')}
+                          className="flex min-h-[42px] w-full items-center justify-between rounded-xl bg-[#F4F5F9] px-3.5 py-2 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-200/70"
+                        >
+                          <span className="flex items-center gap-2">
+                            <FilePlus2 className="h-3.5 w-3.5 text-[#6C3BFF]" />
+                            Input Data
+                          </span>
+                          <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openMenu(menu.id, 'laporan')}
+                          className="flex min-h-[42px] w-full items-center justify-between rounded-xl bg-[#EEF2FF] px-3.5 py-2 text-xs font-bold text-[#1E2A8A] transition-colors hover:bg-[#E0E7FF]"
+                        >
+                          <span className="flex items-center gap-2">
+                            <FileText className="h-3.5 w-3.5 text-[#3B5BDB]" />
+                            Laporan
+                          </span>
+                          <ChevronRight className="h-3.5 w-3.5 text-[#3B5BDB]/60" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="p-6 text-center">
+              <p className="text-xs font-semibold text-slate-600">
+                Menu &ldquo;{searchQuery}&rdquo; tidak ditemukan
+              </p>
+            </div>
+          )}
+        </div>
+
+        <div className="border-t border-slate-100 px-4 py-3 text-center text-[11px] font-medium text-slate-400">
+          Geser untuk menutup · Tap ☰ untuk membuka
+        </div>
+      </aside>
+
+      <main
+        className={`mx-auto px-4 py-6 sm:px-6 sm:py-8 ${
+          activeMenu?.id === 'dailyRevenue' ? 'max-w-7xl' : 'max-w-4xl'
+        }`}
+      >
+        {!activeMenu ? (
+          <AnalyticsDashboard
+            records={records}
+            inputOutlet={session.outlet}
+            onOpenDrawer={() => setDrawerOpen(true)}
+            onOpenMenuReport={(menuId) => openMenu(menuId, 'laporan')}
+          />
+        ) : detailMode === 'input' ? (
+          <FormDetailView
+            menu={activeMenu}
+            defaultOutlet={session.outlet}
+            onBack={goHome}
+            onOpenReport={() => setDetailMode('laporan')}
+            onDraftChange={refreshDrafts}
+            onDataChange={refreshRecords}
+          />
+        ) : (
+          <ReportView
+            menu={activeMenu}
+            defaultOutlet={session.outlet}
+            onBack={goHome}
+            onOpenInput={() => setDetailMode('input')}
+            onDataChange={refreshRecords}
+          />
+        )}
+      </main>
+    </div>
+  );
+}

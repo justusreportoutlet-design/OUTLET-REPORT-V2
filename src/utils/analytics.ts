@@ -1,0 +1,1292 @@
+import {
+  GR_COLS,
+  GR_ROWS,
+  GSI_COLS,
+  GSI_ROWS,
+  OUTLETS,
+} from '../data/menus';
+import type { SubmissionRecord } from '../types/report';
+import { getOutletBudgetSummary } from './mtdBudgetPeriod';
+
+export interface AnalyticsSummary {
+  outlets: string[];
+  todayRevenue: number;
+  todayCover: number;
+  todayAvgCheck: number;
+  todayDiscount: number;
+  todayTarget: number;
+  todayVariance: number;
+  todayPerformance: number;
+  mtdRevenue: number;
+  mtdCover: number;
+  mtdAvgCheck: number;
+  mtdBudget: number;
+  mtdVariance: number;
+  mtdPerformance: number;
+  mtdForecastRevenue: number;
+  mtdForecastPerformance: number;
+  mtdPattyCash: number;
+  mtdPattyExpenses: number;
+  todayPattyExpenses: number;
+  budgetPattyCash: number;
+  remainingPattyBudget: number;
+  gsiTodayScore: number | null;
+  gsiTodayResponses: number;
+  gsiMtdScore: number | null;
+  gsiMtdResponses: number;
+  grTodayRating: number | null;
+  grTodayCount: number;
+  grMtdRating: number | null;
+  grMtdCount: number;
+  dailySeries: Array<{
+    date: string;
+    label: string;
+    revenue: number;
+    target: number;
+  }>;
+}
+
+const BUDGET_PATTY_CASH = 1_500_000;
+
+export function parseNumericInput(raw: string | undefined): number {
+  if (!raw) return 0;
+  const cleaned = raw.replace(/[^\d.-]/g, '');
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function formatRupiah(amount: number): string {
+  const rounded = Math.round(amount);
+  const absFormatted = new Intl.NumberFormat('id-ID').format(Math.abs(rounded));
+  if (rounded < 0) return `- Rp ${absFormatted}`;
+  return `Rp ${absFormatted}`;
+}
+
+export function formatVarianceRupiah(amount: number): string {
+  const rounded = Math.round(amount);
+  if (rounded === 0) return 'Rp 0';
+  const absFormatted = new Intl.NumberFormat('id-ID').format(Math.abs(rounded));
+  return rounded > 0 ? `+ Rp ${absFormatted}` : `- Rp ${absFormatted}`;
+}
+
+export type EyeReportPeriod = 'harian' | 'mingguan' | 'bulanan' | 'tahunan';
+
+export const EYE_REPORT_PERIODS: Array<{ id: EyeReportPeriod; label: string }> = [
+  { id: 'harian', label: 'HARIAN' },
+  { id: 'mingguan', label: 'MINGGUAN' },
+  { id: 'bulanan', label: 'BULANAN' },
+  { id: 'tahunan', label: 'TAHUNAN' },
+];
+
+export function getTodayDateISO(now: Date = new Date()): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function getWeekStartISO(now: Date = new Date()): string {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+  return getTodayDateISO(start);
+}
+
+export function matchesReportPeriod(
+  dateStr: string | undefined,
+  period: EyeReportPeriod,
+  now: Date = new Date(),
+): boolean {
+  if (!dateStr) return false;
+  const todayISO = getTodayDateISO(now);
+  if (period === 'harian') {
+    return dateStr === todayISO;
+  }
+  if (period === 'mingguan') {
+    const startISO = getWeekStartISO(now);
+    return dateStr >= startISO && dateStr <= todayISO;
+  }
+  if (period === 'bulanan') {
+    return dateStr.startsWith(todayISO.slice(0, 7));
+  }
+  return dateStr.startsWith(todayISO.slice(0, 4));
+}
+
+export interface ReportDateRange {
+  start: string;
+  end: string;
+}
+
+export const REPORT_FILTER_EVENT = 'report-date-filter-changed';
+
+export function matchesReportDateRange(
+  dateStr: string | undefined,
+  range: ReportDateRange | null | undefined,
+): boolean {
+  if (!range || !range.start || !range.end) return true;
+  const d = (dateStr || '').slice(0, 10);
+  if (!d) return false;
+  return d >= range.start && d <= range.end;
+}
+
+export function formatDateRangeLabelID(
+  range: ReportDateRange | null | undefined,
+): string {
+  if (!range?.start || !range?.end) return '';
+  const fmt = (d: string) => {
+    const dt = new Date(`${d}T00:00:00`);
+    return Number.isNaN(dt.getTime())
+      ? d
+      : dt.toLocaleDateString('id-ID', {
+          day: 'numeric',
+          month: 'long',
+          year: 'numeric',
+        });
+  };
+  return `${fmt(range.start)} to ${fmt(range.end)}`;
+}
+
+export function getReportDateFilter(): ReportDateRange | null {
+  try {
+    const w =
+      typeof window !== 'undefined'
+        ? (window as unknown as { _reportFilter?: ReportDateRange | null })
+        : null;
+    if (w?._reportFilter?.start && w._reportFilter.end) {
+      return w._reportFilter;
+    }
+    const raw = sessionStorage.getItem('v2_report_date_filter');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ReportDateRange>;
+    if (parsed.start && parsed.end) {
+      const range = { start: parsed.start, end: parsed.end };
+      if (w) w._reportFilter = range;
+      return range;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
+}
+
+export function setReportDateFilter(range: ReportDateRange | null): void {
+  try {
+    const w =
+      typeof window !== 'undefined'
+        ? (window as unknown as { _reportFilter?: ReportDateRange | null })
+        : null;
+    if (w) {
+      w._reportFilter = range;
+    }
+    if (range?.start && range?.end) {
+      sessionStorage.setItem('v2_report_date_filter', JSON.stringify(range));
+    } else {
+      sessionStorage.removeItem('v2_report_date_filter');
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(REPORT_FILTER_EVENT));
+    }
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+export function getReportPeriodBadgeText(
+  period: EyeReportPeriod,
+  now: Date = new Date(),
+): string {
+  const todayISO = getTodayDateISO(now);
+  if (period === 'harian') return `Harian · ${todayISO}`;
+  if (period === 'mingguan') return `Mingguan · ${getWeekStartISO(now)} s/d ${todayISO}`;
+  if (period === 'bulanan') {
+    const mLong = now.toLocaleString('id-ID', { month: 'long' });
+    return `Bulanan · ${mLong} ${now.getFullYear()}`;
+  }
+  return `Tahunan · ${now.getFullYear()}`;
+}
+
+export function loadAllSubmissions(): SubmissionRecord[] {
+  try {
+    const raw = localStorage.getItem('v2_data');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as SubmissionRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function computeGsiScore(records: SubmissionRecord[]): { score: number | null; responses: number } {
+  // Columns: EXCELLENT (5), GOOD (4), AVERAGE (3), POOR (2), ABSTAIN (ignored)
+  const weights = [100, 75, 50, 25];
+  let weightedSum = 0;
+  let totalResponses = 0;
+
+  for (const rec of records) {
+    if (!rec.matrix?.values) continue;
+    for (const row of rec.matrix.values) {
+      for (let ci = 0; ci < 4; ci++) {
+        const count = Number(row[ci] ?? 0);
+        if (count > 0) {
+          weightedSum += count * weights[ci];
+          totalResponses += count;
+        }
+      }
+    }
+  }
+
+  if (totalResponses === 0) {
+    return { score: null, responses: 0 };
+  }
+  return {
+    score: weightedSum / totalResponses,
+    responses: totalResponses,
+  };
+}
+
+export function computeGoogleReviewRating(records: SubmissionRecord[]): {
+  rating: number | null;
+  count: number;
+} {
+  // Columns: 5★, 4★, 3★, 2★, 1★
+  const stars = [5, 4, 3, 2, 1];
+  let starSum = 0;
+  let totalCount = 0;
+
+  for (const rec of records) {
+    if (!rec.matrix?.values) continue;
+    for (const row of rec.matrix.values) {
+      for (let ci = 0; ci < 5; ci++) {
+        const count = Number(row[ci] ?? 0);
+        if (count > 0) {
+          starSum += count * stars[ci];
+          totalCount += count;
+        }
+      }
+    }
+  }
+
+  if (totalCount === 0) {
+    return { rating: null, count: 0 };
+  }
+  return {
+    rating: starSum / totalCount,
+    count: totalCount,
+  };
+}
+
+export function computeAnalytics(
+  allRecords: SubmissionRecord[],
+  selectedOutlet: string = 'ALL',
+  now: Date = new Date(),
+  dateRange?: ReportDateRange | null,
+): AnalyticsSummary {
+  const todayISO = getTodayDateISO(now);
+  const currentMonthPrefix = todayISO.slice(0, 7); // YYYY-MM
+
+  const outletSet = new Set<string>();
+  for (const rec of allRecords) {
+    const trimmed = rec.outlet?.trim();
+    if (trimmed) outletSet.add(trimmed);
+  }
+  const outlets = Array.from(outletSet).sort((a, b) => a.localeCompare(b));
+
+  const scoped =
+    selectedOutlet === 'ALL'
+      ? allRecords
+      : allRecords.filter((r) => r.outlet?.trim() === selectedOutlet);
+
+  const mtdRecords = dateRange
+    ? scoped.filter((r) => matchesReportDateRange(r.date, dateRange))
+    : scoped.filter((r) => r.date?.startsWith(currentMonthPrefix));
+  const todayRecords = dateRange
+    ? mtdRecords
+    : mtdRecords.filter((r) => r.date === todayISO);
+
+  // Daily Revenue calculations
+  const todayDaily = todayRecords.filter((r) => r.menu === 'dailyRevenue');
+  const mtdDaily = mtdRecords.filter((r) => r.menu === 'dailyRevenue');
+
+  let todayRevenue = 0;
+  let todayCover = 0;
+  let todayDiscount = 0;
+  const submittedTodayTargetByOutlet = new Map<string, number>();
+
+  for (const rec of todayDaily) {
+    const vals = rec.vals ?? [];
+    const target = parseNumericInput(vals[0]);
+    const lunchRev = parseNumericInput(vals[1]);
+    const lunchPax = parseNumericInput(vals[2]);
+    const lunchDisc = parseNumericInput(vals[3]);
+    const dinnerRev = parseNumericInput(vals[4]);
+    const dinnerPax = parseNumericInput(vals[5]);
+    const dinnerDisc = parseNumericInput(vals[6]);
+    const closingRev = parseNumericInput(vals[11]);
+    const closingPax = parseNumericInput(vals[12]);
+    const closingDisc = parseNumericInput(vals[13]);
+
+    const outletKey = rec.outlet?.trim() || 'DEFAULT';
+    submittedTodayTargetByOutlet.set(
+      outletKey,
+      (submittedTodayTargetByOutlet.get(outletKey) ?? 0) + target,
+    );
+    todayRevenue += closingRev > 0 ? closingRev : lunchRev + dinnerRev;
+    todayCover += closingPax > 0 ? closingPax : lunchPax + dinnerPax;
+    todayDiscount += closingDisc > 0 ? closingDisc : lunchDisc + dinnerDisc;
+  }
+
+  let mtdRevenue = 0;
+  let mtdCover = 0;
+  let mtdTargetSum = 0;
+  let mtdPattyCash = 0;
+  const latestOutletMtdBudget = new Map<string, { ts: number; amount: number }>();
+
+  const dailyMap = new Map<string, { revenue: number; target: number }>();
+
+  for (const rec of mtdDaily) {
+    const vals = rec.vals ?? [];
+    const target = parseNumericInput(vals[0]);
+    const lunchRev = parseNumericInput(vals[1]);
+    const lunchPax = parseNumericInput(vals[2]);
+    const dinnerRev = parseNumericInput(vals[4]);
+    const dinnerPax = parseNumericInput(vals[5]);
+    const pattyCash = parseNumericInput(vals[7]);
+    const explicitMtdBudget = parseNumericInput(vals[10]);
+    const closingRev = parseNumericInput(vals[11]);
+    const closingPax = parseNumericInput(vals[12]);
+
+    const rev = closingRev > 0 ? closingRev : lunchRev + dinnerRev;
+    const pax = closingPax > 0 ? closingPax : lunchPax + dinnerPax;
+    mtdTargetSum += target;
+    mtdRevenue += rev;
+    mtdCover += pax;
+    mtdPattyCash += pattyCash;
+
+    if (explicitMtdBudget > 0) {
+      const outletKey = rec.outlet?.trim() || 'DEFAULT';
+      const prev = latestOutletMtdBudget.get(outletKey);
+      if (!prev || rec.ts >= prev.ts) {
+        latestOutletMtdBudget.set(outletKey, { ts: rec.ts, amount: explicitMtdBudget });
+      }
+    }
+
+    if (rec.date) {
+      const existing = dailyMap.get(rec.date) ?? { revenue: 0, target: 0 };
+      dailyMap.set(rec.date, {
+        revenue: existing.revenue + rev,
+        target: existing.target + target,
+      });
+    }
+  }
+
+  const scopeOutlets =
+    selectedOutlet === 'ALL'
+      ? Array.from(new Set<string>([...OUTLETS, ...outlets]))
+      : [selectedOutlet];
+
+  let todayTarget = 0;
+  for (const outletName of scopeOutlets) {
+    const configuredTarget = getOutletBudgetSummary(outletName, now).todayTarget;
+    todayTarget +=
+      configuredTarget > 0
+        ? configuredTarget
+        : (submittedTodayTargetByOutlet.get(outletName) ?? 0);
+  }
+  for (const [outletKey, val] of submittedTodayTargetByOutlet.entries()) {
+    if (!scopeOutlets.includes(outletKey)) {
+      todayTarget += val;
+    }
+  }
+
+  let configuredOrSubmittedMtdBudget = 0;
+  for (const outletName of scopeOutlets) {
+    const configuredBudget = getOutletBudgetSummary(outletName, now).mtdBudget;
+    configuredOrSubmittedMtdBudget +=
+      configuredBudget > 0
+        ? configuredBudget
+        : (latestOutletMtdBudget.get(outletName)?.amount ?? 0);
+  }
+  for (const [outletKey, entry] of latestOutletMtdBudget.entries()) {
+    if (!scopeOutlets.includes(outletKey)) {
+      configuredOrSubmittedMtdBudget += entry.amount;
+    }
+  }
+
+  const mtdBudget =
+    configuredOrSubmittedMtdBudget > 0
+      ? configuredOrSubmittedMtdBudget
+      : mtdTargetSum;
+
+  const todayAvgCheck = todayCover > 0 ? Math.round(todayRevenue / todayCover) : 0;
+  const todayVariance = todayRevenue - todayTarget;
+  const todayPerformance = todayTarget > 0 ? (todayRevenue / todayTarget) * 100 : 0;
+
+  const mtdAvgCheck = mtdCover > 0 ? Math.round(mtdRevenue / mtdCover) : 0;
+  const mtdVariance = mtdRevenue - mtdBudget;
+  const mtdPerformance = mtdBudget > 0 ? (mtdRevenue / mtdBudget) * 100 : 0;
+
+  const dayOfMonth = Math.max(1, now.getDate());
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const mtdForecastRevenue =
+    mtdRevenue > 0 ? Math.round((mtdRevenue / dayOfMonth) * daysInMonth) : 0;
+  const mtdForecastPerformance =
+    mtdBudget > 0 ? (mtdForecastRevenue / mtdBudget) * 100 : 0;
+
+  // Patty Cash Expenses
+  const mtdPattyExpenseRecords = mtdRecords.filter((r) => r.menu === 'pettyCash');
+  const todayPattyExpenseRecords = todayRecords.filter((r) => r.menu === 'pettyCash');
+
+  const mtdPattyExpenses = mtdPattyExpenseRecords.reduce(
+    (sum, r) => sum + parseNumericInput(r.vals?.[2]),
+    0,
+  );
+  const todayPattyExpenses = todayPattyExpenseRecords.reduce(
+    (sum, r) => sum + parseNumericInput(r.vals?.[2]),
+    0,
+  );
+
+  // GSI & Google Review
+  const gsiToday = computeGsiScore(todayRecords.filter((r) => r.menu === 'gsi'));
+  const gsiMtd = computeGsiScore(mtdRecords.filter((r) => r.menu === 'gsi'));
+  const grToday = computeGoogleReviewRating(
+    todayRecords.filter((r) => r.menu === 'googleReview'),
+  );
+  const grMtd = computeGoogleReviewRating(
+    mtdRecords.filter((r) => r.menu === 'googleReview'),
+  );
+
+  const dailySeries = Array.from(dailyMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, val]) => ({
+      date,
+      label: date.slice(8, 10) + '/' + date.slice(5, 7),
+      revenue: val.revenue,
+      target: val.target,
+    }));
+
+  return {
+    outlets,
+    todayRevenue,
+    todayCover,
+    todayAvgCheck,
+    todayDiscount,
+    todayTarget,
+    todayVariance,
+    todayPerformance,
+    mtdRevenue,
+    mtdCover,
+    mtdAvgCheck,
+    mtdBudget,
+    mtdVariance,
+    mtdPerformance,
+    mtdForecastRevenue,
+    mtdForecastPerformance,
+    mtdPattyCash,
+    mtdPattyExpenses,
+    todayPattyExpenses,
+    budgetPattyCash: BUDGET_PATTY_CASH,
+    remainingPattyBudget: BUDGET_PATTY_CASH - mtdPattyExpenses,
+    gsiTodayScore: gsiToday.score,
+    gsiTodayResponses: gsiToday.responses,
+    gsiMtdScore: gsiMtd.score,
+    gsiMtdResponses: gsiMtd.responses,
+    grTodayRating: grToday.rating,
+    grTodayCount: grToday.count,
+    grMtdRating: grMtd.rating,
+    grMtdCount: grMtd.count,
+    dailySeries,
+  };
+}
+
+export function getCustomerSatisfactionBillTotals(
+  records: SubmissionRecord[],
+  dateStr?: string,
+  outlet?: string,
+): { todayBill: number; mtdBill: number } {
+  const activeDate = dateStr || getTodayDateISO();
+  const monthPrefix = activeDate.slice(0, 7);
+  const trimmedOutlet = outlet?.trim();
+
+  let todayBill = 0;
+  let mtdBill = 0;
+
+  for (const r of records) {
+    if (r.menu !== 'customerSatisfaction') continue;
+    if (trimmedOutlet && r.outlet?.trim() !== trimmedOutlet) continue;
+    const harga = parseNumericInput(r.vals?.[2]);
+    if (r.date === activeDate) todayBill += harga;
+    if (r.date?.startsWith(monthPrefix)) mtdBill += harga;
+  }
+
+  return { todayBill, mtdBill };
+}
+
+export function computeOutletPeriodData(
+  records: SubmissionRecord[],
+  targetOutlets: string[],
+  period: EyeReportPeriod,
+  now: Date = new Date(),
+  budgetPattyCash: number = BUDGET_PATTY_CASH,
+  dateRange?: ReportDateRange | null,
+) {
+  const todayISO = getTodayDateISO(now);
+  const gsiWeights = [100, 75, 50, 25];
+  const grStars = [5, 4, 3, 2, 1];
+
+  type OutletAcc = {
+    mtdRev: number;
+    lunchCover: number;
+    dinnerCover: number;
+    totalCover: number;
+    discCeo: number;
+    discInvestor: number;
+    discMega: number;
+    discDBS: number;
+    discMember: number;
+    discSatisfaction: number;
+    csBillSum: number;
+    grab: number;
+    gofood: number;
+    takeaway: number;
+    pattyCash: number;
+    pattyTodayExp: number;
+    pattyMtdExp: number;
+    grTodayStarSum: number;
+    grTodayCount: number;
+    grMtdStarSum: number;
+    grMtdCount: number;
+    gsiTodayWeighted: number;
+    gsiTodayResp: number;
+    gsiMtdWeighted: number;
+    gsiMtdResp: number;
+    cityLedgerCount: number;
+    cityLedgerToday: number;
+    cityLedgerMtd: number;
+    complimentaryCount: number;
+    complimentaryToday: number;
+    complimentaryMtd: number;
+  };
+
+  const createEmptyAcc = (): OutletAcc => ({
+    mtdRev: 0,
+    lunchCover: 0,
+    dinnerCover: 0,
+    totalCover: 0,
+    discCeo: 0,
+    discInvestor: 0,
+    discMega: 0,
+    discDBS: 0,
+    discMember: 0,
+    discSatisfaction: 0,
+    csBillSum: 0,
+    grab: 0,
+    gofood: 0,
+    takeaway: 0,
+    pattyCash: 0,
+    pattyTodayExp: 0,
+    pattyMtdExp: 0,
+    grTodayStarSum: 0,
+    grTodayCount: 0,
+    grMtdStarSum: 0,
+    grMtdCount: 0,
+    gsiTodayWeighted: 0,
+    gsiTodayResp: 0,
+    gsiMtdWeighted: 0,
+    gsiMtdResp: 0,
+    cityLedgerCount: 0,
+    cityLedgerToday: 0,
+    cityLedgerMtd: 0,
+    complimentaryCount: 0,
+    complimentaryToday: 0,
+    complimentaryMtd: 0,
+  });
+
+  const accByOutlet = new Map<string, OutletAcc>();
+
+  for (const rec of records) {
+    if (dateRange) {
+      if (!matchesReportDateRange(rec.date, dateRange)) continue;
+    } else if (!matchesReportPeriod(rec.date, period, now)) {
+      continue;
+    }
+    const outletKey = rec.outlet?.trim();
+    if (!outletKey) continue;
+    const isToday = rec.date === todayISO;
+    const acc = accByOutlet.get(outletKey) ?? createEmptyAcc();
+
+    if (rec.menu === 'dailyRevenue') {
+      const vals = rec.vals ?? [];
+
+      const lunchRev = parseNumericInput(vals[1]);
+      const lunchCover = parseNumericInput(vals[2]);
+      const closingRev = parseNumericInput(vals[11]);
+      const closingCover = parseNumericInput(vals[12]);
+
+      const dinnerRev =
+        (vals[4] ?? '').trim() !== ''
+          ? parseNumericInput(vals[4])
+          : closingRev > 0
+            ? Math.max(0, closingRev - lunchRev)
+            : 0;
+      const dinnerCover =
+        (vals[5] ?? '').trim() !== ''
+          ? parseNumericInput(vals[5])
+          : closingCover > 0
+            ? Math.max(0, closingCover - lunchCover)
+            : 0;
+
+      const rev = closingRev > 0 ? closingRev : lunchRev + dinnerRev;
+      const totCover = closingCover > 0 ? closingCover : lunchCover + dinnerCover;
+
+      const ceoClosing = parseNumericInput(vals[29]);
+      const ceoLunch = parseNumericInput(vals[27]);
+      const ceoDinner = parseNumericInput(vals[28]);
+      const discCeo = ceoClosing > 0 ? ceoClosing : ceoLunch + ceoDinner;
+
+      const inv1 =
+        parseNumericInput(vals[34]) > 0
+          ? parseNumericInput(vals[34])
+          : parseNumericInput(vals[32]);
+      const inv2 =
+        parseNumericInput(vals[39]) > 0
+          ? parseNumericInput(vals[39])
+          : parseNumericInput(vals[37]);
+      const inv3 =
+        parseNumericInput(vals[44]) > 0
+          ? parseNumericInput(vals[44])
+          : parseNumericInput(vals[42]);
+      const discInvestor = inv1 + inv2 + inv3;
+
+      const megaClosing = parseNumericInput(vals[72]);
+      const megaLunch = parseNumericInput(vals[70]);
+      const megaCustom = parseNumericInput(vals[73]);
+      const discMega = (megaClosing > 0 ? megaClosing : megaLunch) + megaCustom;
+
+      const dbsClosing = parseNumericInput(vals[64]);
+      const dbsLunch = parseNumericInput(vals[62]);
+      const dbsCustom = parseNumericInput(vals[65]);
+      const discDBS = (dbsClosing > 0 ? dbsClosing : dbsLunch) + dbsCustom;
+
+      const justusClosing = parseNumericInput(vals[57]);
+      const justusLunch = parseNumericInput(vals[55]);
+      const discMember = justusClosing > 0 ? justusClosing : justusLunch;
+
+      const discSatisfaction = parseNumericInput(vals[51]);
+
+      const grab =
+        (vals[74] ?? '').trim() !== ''
+          ? parseNumericInput(vals[74])
+          : parseNumericInput(vals[14]) + parseNumericInput(vals[17]);
+      const gofood =
+        (vals[75] ?? '').trim() !== ''
+          ? parseNumericInput(vals[75])
+          : parseNumericInput(vals[15]) + parseNumericInput(vals[18]);
+      const takeaway =
+        (vals[76] ?? '').trim() !== ''
+          ? parseNumericInput(vals[76])
+          : parseNumericInput(vals[16]) + parseNumericInput(vals[19]);
+
+      acc.mtdRev += rev;
+      acc.lunchCover += lunchCover;
+      acc.dinnerCover += dinnerCover;
+      acc.totalCover += totCover;
+      acc.discCeo += discCeo;
+      acc.discInvestor += discInvestor;
+      acc.discMega += discMega;
+      acc.discDBS += discDBS;
+      acc.discMember += discMember;
+      acc.discSatisfaction += discSatisfaction;
+      acc.grab += grab;
+      acc.gofood += gofood;
+      acc.takeaway += takeaway;
+      acc.pattyCash += parseNumericInput(vals[7]);
+    } else if (rec.menu === 'pettyCash') {
+      const nominal = parseNumericInput(rec.vals?.[2]);
+      acc.pattyMtdExp += nominal;
+      if (isToday) acc.pattyTodayExp += nominal;
+    } else if (rec.menu === 'googleReview' && rec.matrix?.values) {
+      for (const row of rec.matrix.values) {
+        for (let ci = 0; ci < 5; ci++) {
+          const count = Number(row[ci] ?? 0);
+          if (count > 0) {
+            acc.grMtdStarSum += count * grStars[ci];
+            acc.grMtdCount += count;
+            if (isToday) {
+              acc.grTodayStarSum += count * grStars[ci];
+              acc.grTodayCount += count;
+            }
+          }
+        }
+      }
+    } else if (rec.menu === 'gsi' && rec.matrix?.values) {
+      for (const row of rec.matrix.values) {
+        for (let ci = 0; ci < 4; ci++) {
+          const count = Number(row[ci] ?? 0);
+          if (count > 0) {
+            acc.gsiMtdWeighted += count * gsiWeights[ci];
+            acc.gsiMtdResp += count;
+            if (isToday) {
+              acc.gsiTodayWeighted += count * gsiWeights[ci];
+              acc.gsiTodayResp += count;
+            }
+          }
+        }
+      }
+    } else if (rec.menu === 'cityLedger') {
+      const nominal = parseNumericInput(rec.vals?.[2]);
+      acc.cityLedgerCount += 1;
+      acc.cityLedgerMtd += nominal;
+      if (isToday) acc.cityLedgerToday += nominal;
+    } else if (rec.menu === 'complimentary') {
+      const nominal = parseNumericInput(rec.vals?.[2]);
+      acc.complimentaryCount += 1;
+      acc.complimentaryMtd += nominal;
+      if (isToday) acc.complimentaryToday += nominal;
+    } else if (rec.menu === 'customerSatisfaction') {
+      acc.csBillSum += parseNumericInput(rec.vals?.[2]);
+    }
+
+    accByOutlet.set(outletKey, acc);
+  }
+
+  const pattyBudgetCap =
+    period === 'tahunan' ? budgetPattyCash * 12 : budgetPattyCash;
+
+  const cards = targetOutlets.map((name) => {
+    const budgetInfo = getOutletBudgetSummary(name, now);
+    const periodBudget =
+      period === 'harian'
+        ? budgetInfo.todayTarget
+        : period === 'mingguan'
+          ? budgetInfo.todayTarget * 7
+          : period === 'tahunan'
+            ? budgetInfo.mtdBudget * 12
+            : budgetInfo.mtdBudget;
+
+    const acc = accByOutlet.get(name) ?? createEmptyAcc();
+    const perf =
+      periodBudget > 0 ? Math.round((acc.mtdRev / periodBudget) * 100) : 0;
+    const avgCheck =
+      acc.totalCover > 0 ? Math.round(acc.mtdRev / acc.totalCover) : 0;
+    const resolvedSatisfaction =
+      acc.csBillSum > 0 ? acc.csBillSum : acc.discSatisfaction;
+    const discTotal =
+      acc.discCeo +
+      acc.discInvestor +
+      acc.discMega +
+      acc.discDBS +
+      acc.discMember +
+      resolvedSatisfaction;
+    const onlineTotal = acc.grab + acc.gofood + acc.takeaway;
+    const pattyRemaining = pattyBudgetCap - acc.pattyMtdExp;
+
+    const grTodayRating =
+      acc.grTodayCount > 0 ? acc.grTodayStarSum / acc.grTodayCount : null;
+    const grMtdRating =
+      acc.grMtdCount > 0 ? acc.grMtdStarSum / acc.grMtdCount : null;
+    const gsiTodayScore =
+      acc.gsiTodayResp > 0 ? acc.gsiTodayWeighted / acc.gsiTodayResp : null;
+    const gsiMtdScore =
+      acc.gsiMtdResp > 0 ? acc.gsiMtdWeighted / acc.gsiMtdResp : null;
+
+    return {
+      name,
+      mtdBudget: budgetInfo.mtdBudget,
+      periodBudget,
+      todayTarget: budgetInfo.todayTarget,
+      mtdRev: acc.mtdRev,
+      perf,
+      lunchCover: acc.lunchCover,
+      dinnerCover: acc.dinnerCover,
+      totalCover: acc.totalCover,
+      avgCheck,
+      discCeo: acc.discCeo,
+      discInvestor: acc.discInvestor,
+      discMega: acc.discMega,
+      discDBS: acc.discDBS,
+      discMember: acc.discMember,
+      discSatisfaction: resolvedSatisfaction,
+      discTotal,
+      grab: acc.grab,
+      gofood: acc.gofood,
+      takeaway: acc.takeaway,
+      onlineTotal,
+      pattyCash: acc.pattyCash,
+      pattyTodayExp: acc.pattyTodayExp,
+      pattyMtdExp: acc.pattyMtdExp,
+      pattyRemaining,
+      grTodayStarSum: acc.grTodayStarSum,
+      grTodayCount: acc.grTodayCount,
+      grTodayRating,
+      grMtdStarSum: acc.grMtdStarSum,
+      grMtdCount: acc.grMtdCount,
+      grMtdRating,
+      gsiTodayWeighted: acc.gsiTodayWeighted,
+      gsiTodayResp: acc.gsiTodayResp,
+      gsiTodayScore,
+      gsiMtdWeighted: acc.gsiMtdWeighted,
+      gsiMtdResp: acc.gsiMtdResp,
+      gsiMtdScore,
+      cityLedgerCount: acc.cityLedgerCount,
+      cityLedgerToday: acc.cityLedgerToday,
+      cityLedgerMtd: acc.cityLedgerMtd,
+      complimentaryCount: acc.complimentaryCount,
+      complimentaryToday: acc.complimentaryToday,
+      complimentaryMtd: acc.complimentaryMtd,
+    };
+  });
+
+  const totalBudget = cards.reduce((s, r) => s + r.periodBudget, 0);
+  const totalTarget = cards.reduce((s, r) => s + r.todayTarget, 0);
+  const totalRev = cards.reduce((s, r) => s + r.mtdRev, 0);
+  const totalPerf =
+    totalBudget > 0 ? Math.round((totalRev / totalBudget) * 100) : 0;
+
+  const totalLunchCover = cards.reduce((s, r) => s + r.lunchCover, 0);
+  const totalDinnerCover = cards.reduce((s, r) => s + r.dinnerCover, 0);
+  const totalCover = cards.reduce((s, r) => s + r.totalCover, 0);
+  const totalAvgCheck =
+    totalCover > 0 ? Math.round(totalRev / totalCover) : 0;
+
+  const totalDiscCeo = cards.reduce((s, r) => s + r.discCeo, 0);
+  const totalDiscInvestor = cards.reduce((s, r) => s + r.discInvestor, 0);
+  const totalDiscMega = cards.reduce((s, r) => s + r.discMega, 0);
+  const totalDiscDBS = cards.reduce((s, r) => s + r.discDBS, 0);
+  const totalDiscMember = cards.reduce((s, r) => s + r.discMember, 0);
+  const totalDiscSatisfaction = cards.reduce(
+    (s, r) => s + r.discSatisfaction,
+    0,
+  );
+  const totalDiscAll = cards.reduce((s, r) => s + r.discTotal, 0);
+
+  const totalGrab = cards.reduce((s, r) => s + r.grab, 0);
+  const totalGofood = cards.reduce((s, r) => s + r.gofood, 0);
+  const totalTakeaway = cards.reduce((s, r) => s + r.takeaway, 0);
+  const totalOnlineAll = cards.reduce((s, r) => s + r.onlineTotal, 0);
+
+  const totalPattyCash = cards.reduce((s, r) => s + r.pattyCash, 0);
+  const totalPattyTodayExp = cards.reduce((s, r) => s + r.pattyTodayExp, 0);
+  const totalPattyMtdExp = cards.reduce((s, r) => s + r.pattyMtdExp, 0);
+  const totalPattyRemaining =
+    cards.length * pattyBudgetCap - totalPattyMtdExp;
+
+  const totalGrTodayStarSum = cards.reduce((s, r) => s + r.grTodayStarSum, 0);
+  const totalGrTodayCount = cards.reduce((s, r) => s + r.grTodayCount, 0);
+  const totalGrTodayRating =
+    totalGrTodayCount > 0 ? totalGrTodayStarSum / totalGrTodayCount : null;
+  const totalGrMtdStarSum = cards.reduce((s, r) => s + r.grMtdStarSum, 0);
+  const totalGrMtdCount = cards.reduce((s, r) => s + r.grMtdCount, 0);
+  const totalGrMtdRating =
+    totalGrMtdCount > 0 ? totalGrMtdStarSum / totalGrMtdCount : null;
+
+  const totalGsiTodayWeighted = cards.reduce(
+    (s, r) => s + r.gsiTodayWeighted,
+    0,
+  );
+  const totalGsiTodayResp = cards.reduce((s, r) => s + r.gsiTodayResp, 0);
+  const totalGsiTodayScore =
+    totalGsiTodayResp > 0 ? totalGsiTodayWeighted / totalGsiTodayResp : null;
+  const totalGsiMtdWeighted = cards.reduce((s, r) => s + r.gsiMtdWeighted, 0);
+  const totalGsiMtdResp = cards.reduce((s, r) => s + r.gsiMtdResp, 0);
+  const totalGsiMtdScore =
+    totalGsiMtdResp > 0 ? totalGsiMtdWeighted / totalGsiMtdResp : null;
+
+  const totalCityLedgerCount = cards.reduce(
+    (s, r) => s + r.cityLedgerCount,
+    0,
+  );
+  const totalCityLedgerToday = cards.reduce(
+    (s, r) => s + r.cityLedgerToday,
+    0,
+  );
+  const totalCityLedgerMtd = cards.reduce((s, r) => s + r.cityLedgerMtd, 0);
+
+  const totalComplimentaryCount = cards.reduce(
+    (s, r) => s + r.complimentaryCount,
+    0,
+  );
+  const totalComplimentaryToday = cards.reduce(
+    (s, r) => s + r.complimentaryToday,
+    0,
+  );
+  const totalComplimentaryMtd = cards.reduce(
+    (s, r) => s + r.complimentaryMtd,
+    0,
+  );
+
+  return {
+    cards,
+    totals: {
+      totalBudget,
+      totalTarget,
+      totalRev,
+      totalPerf,
+      totalLunchCover,
+      totalDinnerCover,
+      totalCover,
+      totalAvgCheck,
+      totalDiscCeo,
+      totalDiscInvestor,
+      totalDiscMega,
+      totalDiscDBS,
+      totalDiscMember,
+      totalDiscSatisfaction,
+      totalDiscAll,
+      totalGrab,
+      totalGofood,
+      totalTakeaway,
+      totalOnlineAll,
+      totalPattyCash,
+      totalPattyTodayExp,
+      totalPattyMtdExp,
+      totalPattyRemaining,
+      totalGrTodayCount,
+      totalGrTodayRating,
+      totalGrMtdCount,
+      totalGrMtdRating,
+      totalGsiTodayResp,
+      totalGsiTodayScore,
+      totalGsiMtdResp,
+      totalGsiMtdScore,
+      totalCityLedgerCount,
+      totalCityLedgerToday,
+      totalCityLedgerMtd,
+      totalComplimentaryCount,
+      totalComplimentaryToday,
+      totalComplimentaryMtd,
+    },
+  };
+}
+
+export function computeRecapSubjectSummary(
+  records: SubmissionRecord[],
+  selectedOutlet: string,
+  period: EyeReportPeriod,
+  now: Date = new Date(),
+  dateRange?: ReportDateRange | null,
+) {
+  const grCounts = GR_ROWS.map(() => GR_COLS.map(() => 0));
+  const gsiCounts = GSI_ROWS.map(() => GSI_COLS.map(() => 0));
+  const grStars = [5, 4, 3, 2, 1];
+  const gsiWeights = [100, 75, 50, 25];
+
+  for (const rec of records) {
+    if (dateRange) {
+      if (!matchesReportDateRange(rec.date, dateRange)) continue;
+    } else if (!matchesReportPeriod(rec.date, period, now)) {
+      continue;
+    }
+    if (selectedOutlet !== 'ALL' && rec.outlet?.trim() !== selectedOutlet) {
+      continue;
+    }
+    if (rec.menu === 'googleReview' && rec.matrix?.values) {
+      GR_ROWS.forEach((_, ri) => {
+        GR_COLS.forEach((__, ci) => {
+          const val = Number(rec.matrix!.values[ri]?.[ci] ?? 0);
+          if (val > 0) grCounts[ri][ci] += val;
+        });
+      });
+    } else if (rec.menu === 'gsi' && rec.matrix?.values) {
+      GSI_ROWS.forEach((_, ri) => {
+        GSI_COLS.forEach((__, ci) => {
+          const val = Number(rec.matrix!.values[ri]?.[ci] ?? 0);
+          if (val > 0) gsiCounts[ri][ci] += val;
+        });
+      });
+    }
+  }
+
+  const grRows = GR_ROWS.map((subject, ri) => {
+    const cols = grCounts[ri];
+    const total = cols.reduce((s, v) => s + v, 0);
+    const starSum = cols.reduce((s, v, ci) => s + v * grStars[ci], 0);
+    const avg = total > 0 ? starSum / total : null;
+    return { subject, cols, total, avg };
+  });
+
+  const grColTotals = GR_COLS.map((_, ci) =>
+    grRows.reduce((s, r) => s + r.cols[ci], 0),
+  );
+  const grGrandTotal = grColTotals.reduce((s, v) => s + v, 0);
+  const grGrandStarSum = grColTotals.reduce(
+    (s, v, ci) => s + v * grStars[ci],
+    0,
+  );
+  const grGrandAvg = grGrandTotal > 0 ? grGrandStarSum / grGrandTotal : null;
+
+  const gsiRows = GSI_ROWS.map((subject, ri) => {
+    const cols = gsiCounts[ri];
+    const resp = cols.slice(0, 4).reduce((s, v) => s + v, 0);
+    const weighted = cols
+      .slice(0, 4)
+      .reduce((s, v, ci) => s + v * gsiWeights[ci], 0);
+    const score = resp > 0 ? weighted / resp : null;
+    return { subject, cols, resp, score };
+  });
+
+  const gsiColTotals = GSI_COLS.map((_, ci) =>
+    gsiRows.reduce((s, r) => s + r.cols[ci], 0),
+  );
+  const gsiGrandResp = gsiColTotals.slice(0, 4).reduce((s, v) => s + v, 0);
+  const gsiGrandWeighted = gsiColTotals
+    .slice(0, 4)
+    .reduce((s, v, ci) => s + v * gsiWeights[ci], 0);
+  const gsiGrandScore =
+    gsiGrandResp > 0 ? gsiGrandWeighted / gsiGrandResp : null;
+
+  return {
+    grRows,
+    grColTotals,
+    grGrandTotal,
+    grGrandAvg,
+    gsiRows,
+    gsiColTotals,
+    gsiGrandResp,
+    gsiGrandScore,
+  };
+}
+
+export interface InvestorTxRecord {
+  date: string;
+  name: string;
+  disc?: number;
+  harga?: number;
+  outlet?: string;
+}
+
+export function getTodayInvestorTx(
+  outlet?: string,
+  todayISO: string = getTodayDateISO(),
+): { name: string; disc: number; date: string } | null {
+  try {
+    const raw = localStorage.getItem('data_investor');
+    if (!raw) return null;
+    const arr = JSON.parse(raw) as InvestorTxRecord[];
+    if (!Array.isArray(arr)) return null;
+    const todayTx = arr.filter((x) => {
+      if (!x || x.date !== todayISO) return false;
+      const val = Number(x.disc ?? x.harga ?? 0);
+      if (!(val > 0)) return false;
+      if (outlet && x.outlet && x.outlet !== outlet) return false;
+      return true;
+    });
+    if (todayTx.length === 0) return null;
+    const names = Array.from(
+      new Set(todayTx.map((x) => (x.name || '').trim()).filter(Boolean)),
+    );
+    const totalDisc = todayTx.reduce(
+      (sum, x) => sum + Number(x.disc ?? x.harga ?? 0),
+      0,
+    );
+    return {
+      name: names.join(', '),
+      disc: totalDisc,
+      date: todayISO,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveInvestorTx(
+  name: string,
+  disc: number,
+  outlet?: string,
+  dateStr?: string,
+): void {
+  const today = dateStr || getTodayDateISO();
+  const trimmedName = (name || '').trim();
+  const numericDisc = Number(disc) || 0;
+  if (!(numericDisc > 0)) return;
+  try {
+    const raw = localStorage.getItem('data_investor');
+    const arr: InvestorTxRecord[] = raw ? JSON.parse(raw) : [];
+    const safeArr = Array.isArray(arr) ? arr : [];
+    safeArr.push({
+      date: today,
+      name: trimmedName,
+      disc: numericDisc,
+      ...(outlet ? { outlet } : {}),
+    });
+    localStorage.setItem('data_investor', JSON.stringify(safeArr));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+if (typeof window !== 'undefined') {
+  (window as unknown as Record<string, unknown>).saveInvestorTx = saveInvestorTx;
+}
+
+export interface WaLunchData {
+  outlet: string;
+  dateStr: string;
+  revenue: number;
+  cover: number;
+  avg: number;
+  discount: number;
+  mtdRevenue: number;
+  mtdCover: number;
+  mtdAvg: number;
+  mtdAvgPerDay: number;
+  mtdDiscount: number;
+  dineIn: number;
+  takeAway: number;
+  goFood: number;
+  grabFood: number;
+  ceoDisc: number;
+  investorName: string;
+  investorDisc: number;
+  investorDate?: string;
+  memberCover: number;
+  memberDisc: number;
+  dbsCover: number;
+  dbsRevenue: number;
+  megaCover: number;
+  megaRevenue: number;
+  pettyCash: number;
+  setor: number;
+}
+
+export function formatWaLunchDateStr(dateISO?: string): string {
+  const dt =
+    dateISO && /^\d{4}-\d{2}-\d{2}$/.test(dateISO)
+      ? new Date(
+          Number(dateISO.slice(0, 4)),
+          Number(dateISO.slice(5, 7)) - 1,
+          Number(dateISO.slice(8, 10)),
+        )
+      : new Date();
+  return (
+    dt.toLocaleDateString('en-GB', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }) +
+    ' / ' +
+    dt.toLocaleDateString('en-GB', { weekday: 'long' })
+  );
+}
+
+export function buildWaLunchText(d: WaLunchData): string {
+  const fmt = (n: number) => 'Rp. ' + Math.round(n || 0).toLocaleString('id-ID');
+  const today = getTodayDateISO();
+  const hasInvestor =
+    d.investorDisc > 0 && (!d.investorDate || d.investorDate === today);
+  const investorBlock = hasInvestor
+    ? `\n1. INVESTOR\n* Name : ${d.investorName}\n- Disc. 10% / ${fmt(d.investorDisc)}\n`
+    : '';
+
+  return `*LUNCH - REVENUE REPORT*
+
+*OUTLET* : ${d.outlet}
+*DATE/ DAY* :  ${d.dateStr} 
+
+*TODAY'S REVENUE* 
+1. *Revenue* : ${fmt(d.revenue)}
+2. *Cover* :  ${d.cover} Pax
+3. *Average check* : ${fmt(d.avg)}
+4. *Discount* : ${fmt(d.discount)}
+
+*MONTH TO DATE REVENUE*
+1. *Revenue*: ${fmt(d.mtdRevenue)}
+2. *Cover* :  ${d.mtdCover} Pax
+3. *Average Check* : ${fmt(d.mtdAvg)}
+4. *Average Revenue Per Day* : ${fmt(d.mtdAvgPerDay)}
+5. *Total Discount* : ${fmt(d.mtdDiscount)}
+
+*TODAY'S REVENUE BREAKDOWN*
+1. Dine In : ${fmt(d.dineIn)}
+2. Take Away : ${fmt(d.takeAway)}
+3. Go-Food : ${fmt(d.goFood)}
+4. GrabFood : ${fmt(d.grabFood)}
+
+*DISCOUNT ENTITLED*
+1. CEO / Pak Yudi
+* Disc. 10% / ${fmt(d.ceoDisc)}
+${investorBlock}
+*JUSTUS MEMBERSHIP PROGRAM*
+1. *MEMBERSHIP DISC UP TO 10%* exclude Dessert & Beverage - From Monday - Thursday (max. Disc. Rp. 200.000 with min. Purchase Rp. 500.000 ++) 
+* Cover : ${d.memberCover}
+* Discount : ${fmt(d.memberDisc)}
+
+*BANK PROGRAM* - T&C Applied
+1. *Digibank by DBS* - All F&B - JKT/TGR/BKS Disc Rp.150.000 with Min. Purchase Rp.1.250.000
+* *Cover* : ${d.dbsCover}
+* *Revenue* : ${fmt(d.dbsRevenue)}
+
+2. *Bank MEGA* - All F&B Disc. 15% Min. Purchase Rp.650.000 (Max. Disc Rp.150.000)
+* *Cover* : ${d.megaCover}
+* *Revenue* : ${fmt(d.megaRevenue)}
+
+*CASHIER*
+* *Petty Cash* : ${fmt(d.pettyCash)}
+* *Setor Tunai Bank BCA* : ${fmt(d.setor)}
+
+
+*Best Regards & Thank you*`;
+}
+
+export interface WaClosingData extends WaLunchData {
+  investorDate?: string;
+  inputNonFood?: string;
+}
+
+export function buildWaClosingText(d: WaClosingData): string {
+  const fmt = (n: number) => 'Rp. ' + Math.round(n || 0).toLocaleString('id-ID');
+  const today = getTodayDateISO();
+  const hasInvestor =
+    d.investorDisc > 0 && (!d.investorDate || d.investorDate === today);
+  const investorBlock = hasInvestor
+    ? `\n1. *INVESTOR*\n* *Name* : ${d.investorName}\n- Disc. 10% / ${fmt(d.investorDisc)}\n`
+    : '';
+
+  return `*CLOSING - REVENUE REPORT*
+
+*OUTLET* : ${d.outlet}
+*DATE/ DAY*:  ${d.dateStr} 
+
+*TODAY'S REVENUE* 
+1. *Revenue* : ${fmt(d.revenue)}
+2. *Cover* :  ${d.cover} Pax
+3. *Average Check* : ${fmt(d.avg)}
+4. *Discount* : ${fmt(d.discount)}
+
+*MONTH TO DATE REVENUE*
+1. *Revenue*: ${fmt(d.mtdRevenue)}
+2. *Cover* : ${d.mtdCover} Pax
+3. *Average Check* : ${fmt(d.mtdAvg)} 
+4. *Average Revenue per Day* : ${fmt(d.mtdAvgPerDay)} 
+5. *Total Discount* : ${fmt(d.mtdDiscount)} 
+
+*TODAY'S REVENUE BREAKDOWN*
+1. Dine In : ${fmt(d.dineIn)}
+2. Take Away : ${fmt(d.takeAway)}
+3. Go-Food : ${fmt(d.goFood)}
+4. GrabFood : ${fmt(d.grabFood)}
+
+*DISCOUNT ENTITLED*
+1. *CEO* / Pak Yudi
+* Disc. 10% / ${fmt(d.ceoDisc)}
+${investorBlock}
+*JUSTUS MEMBERSHIP PROGRAM*
+1. *MEMBERSHIP DISC UP TO 10%* exclude Dessert & Beverage - From Monday - Thursday (max. Disc. Rp. 200.000 with min. Purchase Rp. 500.000 ++) 
+* Cover : ${d.memberCover}
+* Discount : ${fmt(d.memberDisc)}
+
+*BANK PROGRAM* - T&C Applied
+1. *Digibank by DBS* - All F&B - JKT/TGR/BKS Disc Rp.150.000 with Min. Purchase Rp.1.250.000
+* *Cover* : ${d.dbsCover}
+* *Revenue* : ${fmt(d.dbsRevenue)}
+
+2. *Bank MEGA* - All F&B Disc. 15% Min. Purchase Rp.650.000 (Max. Disc Rp.150.000)
+* *Cover* : ${d.megaCover}
+* *Revenue* : ${fmt(d.megaRevenue)}
+
+*CASHIER*
+* *Petty Cash* : ${fmt(d.pettyCash)}
+* *Setor Tunai Bank BCA* : ${fmt(d.setor)}
+* *Input Non Food* : ${d.inputNonFood?.trim() || '-'}
+
+
+*Best Regards & Thank you*`;
+}
+

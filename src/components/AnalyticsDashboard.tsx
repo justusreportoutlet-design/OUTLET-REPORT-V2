@@ -1,0 +1,619 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  BarChart3,
+  CalendarDays,
+  CreditCard,
+  Eye,
+  Lock,
+  Menu,
+  Smile,
+  Sparkles,
+  Star,
+  Store,
+  Target,
+  TrendingUp,
+} from 'lucide-react';
+import { OUTLETS } from '../data/menus';
+import type { SubmissionRecord } from '../types/report';
+import {
+  REPORT_FILTER_EVENT,
+  computeAnalytics,
+  computeOutletPeriodData,
+  formatRupiah,
+  formatVarianceRupiah,
+  getReportDateFilter,
+  type ReportDateRange,
+} from '../utils/analytics';
+import { getCurrentMtdPeriod } from '../utils/mtdBudgetPeriod';
+import { ReportDateFilterBar } from './ReportDateFilterBar';
+import { SpecialMenuRecapSection } from './SpecialMenuRecapSection';
+
+interface AnalyticsDashboardProps {
+  records: SubmissionRecord[];
+  inputOutlet?: string;
+  onOpenDrawer: () => void;
+  onOpenMenuReport: (menuId: string) => void;
+}
+
+function MetricRow({
+  label,
+  value,
+  tone = 'default',
+}: {
+  label: string;
+  value: string;
+  tone?: 'default' | 'positive' | 'negative';
+}) {
+  const toneClass =
+    tone === 'positive'
+      ? 'text-emerald-600'
+      : tone === 'negative'
+        ? 'text-red-600'
+        : 'text-slate-900';
+
+  return (
+    <div className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200/80 py-2 text-sm last:border-b-0">
+      <span className="text-slate-600">{label}</span>
+      <span className={`font-mono font-bold tabular-nums ${toneClass}`}>{value}</span>
+    </div>
+  );
+}
+
+function SectionBand({
+  title,
+  bgClass,
+  textClass,
+  icon,
+}: {
+  title: string;
+  bgClass: string;
+  textClass: string;
+  icon: React.ReactNode;
+}) {
+  return (
+    <div
+      className={`mt-4 mb-1 flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-extrabold tracking-wider uppercase first:mt-2 ${bgClass} ${textClass}`}
+    >
+      {icon}
+      <span>{title}</span>
+    </div>
+  );
+}
+
+export function AnalyticsDashboard({
+  records,
+  inputOutlet = '',
+  onOpenDrawer,
+  onOpenMenuReport,
+}: AnalyticsDashboardProps) {
+  const [selectedOutlet, setSelectedOutlet] = useState<string>('ALL');
+  const [budgetVersion, setBudgetVersion] = useState(0);
+  const [dateRange, setDateRange] = useState<ReportDateRange | null>(() =>
+    getReportDateFilter(),
+  );
+
+  useEffect(() => {
+    const refreshBudget = () => setBudgetVersion((v) => v + 1);
+    const syncDateRange = () => setDateRange(getReportDateFilter());
+    window.addEventListener('storage', refreshBudget);
+    window.addEventListener('focus', refreshBudget);
+    window.addEventListener(REPORT_FILTER_EVENT, syncDateRange);
+    return () => {
+      window.removeEventListener('storage', refreshBudget);
+      window.removeEventListener('focus', refreshBudget);
+      window.removeEventListener(REPORT_FILTER_EVENT, syncDateRange);
+    };
+  }, []);
+
+  const now = useMemo(() => new Date(), []);
+  const formattedDate = useMemo(
+    () =>
+      now.toLocaleDateString('id-ID', {
+        day: '2-digit',
+        month: 'long',
+        year: 'numeric',
+      }),
+    [now],
+  );
+
+  const summary = useMemo(
+    () => computeAnalytics(records, selectedOutlet, now, dateRange),
+    [records, selectedOutlet, now, budgetVersion, dateRange],
+  );
+
+  const outletOptions = useMemo(() => {
+    const merged = new Set<string>([...OUTLETS, ...summary.outlets]);
+    return Array.from(merged);
+  }, [summary.outlets]);
+
+  const currentPeriod = useMemo(() => getCurrentMtdPeriod(now), [now]);
+
+  const targetOutlets = useMemo(
+    () => (selectedOutlet === 'ALL' ? outletOptions : [selectedOutlet]),
+    [selectedOutlet, outletOptions],
+  );
+
+  const outletBudgetCards = useMemo(
+    () =>
+      computeOutletPeriodData(
+        records,
+        targetOutlets,
+        'bulanan',
+        now,
+        summary.budgetPattyCash,
+        dateRange,
+      ).cards,
+    [records, targetOutlets, now, budgetVersion, summary.budgetPattyCash, dateRange],
+  );
+
+  const activeOutletLabel =
+    selectedOutlet === 'ALL' ? 'Semua Outlet' : selectedOutlet;
+
+  const chartItems = useMemo(
+    () => [
+      {
+        label: 'Today Rev',
+        value: summary.todayRevenue,
+        color: '#22C55E',
+      },
+      {
+        label: 'Today Target',
+        value: summary.todayTarget,
+        color: '#94A3B8',
+      },
+      {
+        label: 'MTD Rev',
+        value: summary.mtdRevenue,
+        color: '#6C3BFF',
+      },
+      {
+        label: 'MTD Budget',
+        value: summary.mtdBudget,
+        color: '#3B82F6',
+      },
+    ],
+    [summary],
+  );
+
+  const maxChartValue = Math.max(1, ...chartItems.map((item) => item.value));
+
+  return (
+    <div id="dashboardPage" data-page="dashboard" className="space-y-4">
+      {/* Header Row */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-xl font-black tracking-tight text-slate-900 sm:text-2xl">
+            Dashboard Analitik
+          </h1>
+          <p className="mt-0.5 text-xs font-medium text-slate-500 tabular-nums">
+            {formattedDate} · {activeOutletLabel}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <select
+            aria-label="Filter outlet"
+            value={selectedOutlet}
+            onChange={(e) => {
+              const next = e.target.value;
+              setSelectedOutlet(next);
+              try {
+                localStorage.setItem(
+                  'viewOutlet',
+                  next === 'ALL' ? 'Semua Outlet' : next,
+                );
+              } catch {
+                // Ignore storage errors
+              }
+            }}
+            className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs focus:border-[#6C3BFF] focus:outline-none"
+          >
+            <option value="ALL">Semua Outlet ({outletOptions.length})</option>
+            {outletOptions.map((outlet) => (
+              <option key={outlet} value={outlet}>
+                {outlet}
+              </option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            onClick={onOpenDrawer}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-full bg-[#6C3BFF] px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#5B2BE8] whitespace-nowrap shrink-0"
+          >
+            <Menu className="h-3.5 w-3.5" />
+            MENU
+          </button>
+        </div>
+      </div>
+
+      {inputOutlet.trim() && (
+        <div
+          id="lockedOutletInfo"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3.5 py-2.5 text-xs text-[#1E2A8A]"
+        >
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <Lock className="h-3.5 w-3.5 shrink-0" />
+            INPUT UNTUK: <b>{inputOutlet.trim()}</b>
+          </span>
+          <span className="text-slate-400">|</span>
+          <span className="inline-flex items-center gap-1.5 font-semibold">
+            <Eye className="h-3.5 w-3.5 shrink-0" />
+            LIHAT DATA: <b id="viewOutletLabel">{activeOutletLabel}</b>
+          </span>
+          <span className="text-[11px] font-medium text-slate-600">
+            - Input outlet lain terkunci, lihat data boleh pindah outlet
+          </span>
+        </div>
+      )}
+
+      <div
+        id="dashNoInputNote"
+        className="flex items-center gap-2 rounded-xl border border-[#FED7AA] bg-[#FFF7ED] px-3.5 py-2.5 text-xs font-medium text-[#9A3412]"
+      >
+        <Eye className="h-4 w-4 shrink-0" />
+        <span>
+          Dashboard hanya untuk melihat data. Untuk input, buka menu <b>INPUT DATA</b>.
+        </span>
+      </div>
+
+      <ReportDateFilterBar value={dateRange} onChange={setDateRange} />
+
+      {/* Budget Revenue Per Outlet (tampil walaupun belum input revenue) */}
+      <section
+        id="outletBudgetDashboard"
+        className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-5"
+      >
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Store className="h-4 w-4 text-[#1E2A8A]" />
+            <h2 className="text-sm font-extrabold tracking-wide text-[#1E2A8A] uppercase sm:text-base">
+              BUDGET REVENUE PER OUTLET - {currentPeriod}
+            </h2>
+          </div>
+          <span className="rounded-lg bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-bold text-[#1E2A8A] tabular-nums">
+            {outletBudgetCards.length} Outlet
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          {outletBudgetCards.map((item) => (
+            <div
+              key={item.name}
+              className="rounded-[14px] border border-slate-200/80 bg-[#F4F5F9] p-3.5"
+            >
+              <b className="block text-[13px] font-extrabold text-[#1E2A8A]">
+                {item.name}
+              </b>
+
+              <span className="mt-2 block text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                MTD BUDGET REVENUE
+              </span>
+              <div className="font-mono text-lg font-extrabold text-[#16A34A] tabular-nums">
+                {formatRupiah(item.mtdBudget)}
+              </div>
+
+              <span className="mt-2 block text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                TODAY TARGET
+              </span>
+              <div className="font-mono text-lg font-extrabold text-slate-900 tabular-nums">
+                {formatRupiah(item.todayTarget)}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Grafik Revenue - Today vs MTD */}
+      <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-5">
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <BarChart3 className="h-4 w-4 text-[#6C3BFF]" />
+            <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
+              Grafik Revenue — Today vs MTD
+            </h2>
+          </div>
+          <span className="font-mono text-xs text-slate-400 tabular-nums">
+            {summary.dailySeries.length} hari terinput
+          </span>
+        </div>
+
+        <div className="rounded-xl bg-[#F4F5F9]/70 p-4">
+          <div className="grid h-44 grid-cols-4 items-end gap-4 sm:gap-8">
+            {chartItems.map((bar) => {
+              const heightPct =
+                bar.value > 0
+                  ? Math.max(8, Math.round((bar.value / maxChartValue) * 100))
+                  : 2;
+              return (
+                <div
+                  key={bar.label}
+                  className="flex h-full flex-col items-center justify-end gap-2"
+                >
+                  <span className="text-center font-mono text-[11px] font-bold text-slate-700 tabular-nums">
+                    {formatRupiah(bar.value)}
+                  </span>
+                  <div className="flex w-full max-w-[64px] flex-1 items-end">
+                    <div
+                      className="w-full rounded-t-lg transition-all duration-300"
+                      style={{
+                        height: `${heightPct}%`,
+                        backgroundColor: bar.value > 0 ? bar.color : '#CBD5E1',
+                      }}
+                    />
+                  </div>
+                  <span className="text-center text-[11px] font-semibold text-slate-600">
+                    {bar.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* 1 MATA, 1 AREA: Laporan Analitik Revenue (TODAY, MTD REVENUE, MTD BUDGET, MTD FORECAST REVENUE) */}
+      <section className="relative rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-6">
+        <button
+          type="button"
+          onClick={() => onOpenMenuReport('dailyRevenue')}
+          aria-label="Lihat Laporan Analitik Revenue"
+          className="absolute top-3 right-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-[#1E2A8A] shadow-xs transition-colors hover:bg-[#EEF2FF]"
+        >
+          <Eye className="h-4 w-4" />
+        </button>
+
+        <div className="mb-3 flex items-center gap-2 border-b border-slate-100 pb-3 pr-11">
+          <BarChart3 className="h-4 w-4 text-[#1E2A8A]" />
+          <h2 className="text-base font-extrabold text-slate-900">
+            Laporan Analitik Revenue
+          </h2>
+        </div>
+
+        {/* TODAY */}
+        <SectionBand
+          title="TODAY"
+          bgClass="bg-[#F0FDF4]"
+          textClass="text-emerald-800"
+          icon={<TrendingUp className="h-3.5 w-3.5 text-emerald-600" />}
+        />
+        <div className="px-1">
+          <MetricRow label="Today Revenue" value={formatRupiah(summary.todayRevenue)} />
+          <MetricRow label="Cover" value={`${summary.todayCover} Pax`} />
+          <MetricRow label="Average Check" value={formatRupiah(summary.todayAvgCheck)} />
+          <MetricRow label="Total Discount" value={formatRupiah(summary.todayDiscount)} />
+          <MetricRow label="Today Target" value={formatRupiah(summary.todayTarget)} />
+          <MetricRow
+            label="Variance"
+            value={formatVarianceRupiah(summary.todayVariance)}
+            tone={
+              summary.todayVariance > 0
+                ? 'positive'
+                : summary.todayVariance < 0
+                  ? 'negative'
+                  : 'default'
+            }
+          />
+          <MetricRow
+            label="Performance"
+            value={`${summary.todayPerformance.toFixed(1)}%`}
+            tone={
+              summary.todayTarget > 0
+                ? summary.todayPerformance >= 100
+                  ? 'positive'
+                  : 'negative'
+                : 'default'
+            }
+          />
+        </div>
+
+        {/* MTD REVENUE */}
+        <SectionBand
+          title="MTD REVENUE"
+          bgClass="bg-[#EFF6FF]"
+          textClass="text-blue-900"
+          icon={<CalendarDays className="h-3.5 w-3.5 text-[#3B5BDB]" />}
+        />
+        <div className="px-1">
+          <MetricRow label="MTD Revenue" value={formatRupiah(summary.mtdRevenue)} />
+          <MetricRow label="Cover" value={`${summary.mtdCover} Pax`} />
+          <MetricRow label="Average Check" value={formatRupiah(summary.mtdAvgCheck)} />
+        </div>
+
+        {/* MTD BUDGET */}
+        <SectionBand
+          title="MTD BUDGET"
+          bgClass="bg-[#FEFCE8]"
+          textClass="text-amber-900"
+          icon={<Target className="h-3.5 w-3.5 text-amber-600" />}
+        />
+        <div className="px-1">
+          <MetricRow label="MTD Budget" value={formatRupiah(summary.mtdBudget)} />
+          <MetricRow
+            label="Variance"
+            value={formatVarianceRupiah(summary.mtdVariance)}
+            tone={
+              summary.mtdVariance > 0
+                ? 'positive'
+                : summary.mtdVariance < 0
+                  ? 'negative'
+                  : 'default'
+            }
+          />
+          <MetricRow
+            label="Performance"
+            value={`${summary.mtdPerformance.toFixed(1)}%`}
+            tone={
+              summary.mtdBudget > 0
+                ? summary.mtdPerformance >= 100
+                  ? 'positive'
+                  : 'negative'
+                : 'default'
+            }
+          />
+        </div>
+
+        {/* MTD FORECAST REVENUE */}
+        <SectionBand
+          title="MTD FORECAST REVENUE"
+          bgClass="bg-[#FEF3C7]"
+          textClass="text-amber-950"
+          icon={<Sparkles className="h-3.5 w-3.5 text-amber-700" />}
+        />
+        <div className="px-1">
+          <MetricRow
+            label="MTD Forecast Revenue"
+            value={formatRupiah(summary.mtdForecastRevenue)}
+          />
+          <MetricRow
+            label="Performance"
+            value={`${summary.mtdForecastPerformance.toFixed(1)}%`}
+          />
+        </div>
+
+      </section>
+
+      {/* MTD PATTY CASH */}
+      <section className="relative rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-5">
+        <button
+          type="button"
+          onClick={() => onOpenMenuReport('pettyCash')}
+          aria-label="Lihat MTD Patty Cash"
+          className="absolute top-3 right-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-[#1E2A8A] shadow-xs transition-colors hover:bg-[#EEF2FF]"
+        >
+          <Eye className="h-4 w-4" />
+        </button>
+        <div className="mb-2 flex items-center gap-2 pr-11">
+          <CreditCard className="h-4 w-4 text-[#EA580C]" />
+          <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
+            MTD Patty Cash
+          </h2>
+        </div>
+        <MetricRow label="MTD Patty Cash" value={formatRupiah(summary.mtdPattyCash)} />
+        <MetricRow label="Expenses" value={formatRupiah(summary.mtdPattyExpenses)} />
+        <MetricRow
+          label="Today Expenses"
+          value={formatRupiah(summary.todayPattyExpenses)}
+        />
+        <MetricRow
+          label="Budget Patty Cash"
+          value={formatRupiah(summary.budgetPattyCash)}
+        />
+        <MetricRow
+          label="Remaining Budget"
+          value={formatRupiah(summary.remainingPattyBudget)}
+          tone={summary.remainingPattyBudget < 0 ? 'negative' : 'positive'}
+        />
+      </section>
+
+      {/* GSI REVIEW & GOOGLE REVIEW */}
+      <div className="space-y-3.5">
+        <section className="like-card relative rounded-[20px] border border-slate-200/70 bg-white p-[18px] shadow-[0_2px_12px_rgba(0,0,0,0.04)]">
+          <button
+            type="button"
+            onClick={() => onOpenMenuReport('gsi')}
+            aria-label="Lihat GSI Review"
+            className="like-eye absolute top-3 right-3.5 z-10 flex h-11 w-11 items-center justify-center rounded-full border border-slate-200 bg-white text-[#1E2A8A] shadow-[0_2px_8px_rgba(0,0,0,0.05)] transition-colors hover:bg-[#EEF2FF]"
+          >
+            <Eye className="h-[19px] w-[19px] shrink-0" />
+          </button>
+          <h3 className="flex items-center gap-2.5 pr-12 text-[18px] font-extrabold text-slate-900 sm:text-[19px]">
+            <Smile className="h-5 w-5 shrink-0 text-emerald-600" />
+            <span>GSI Review</span>
+          </h3>
+          <div className="mt-1">
+            <div className="flex items-center justify-between gap-4 py-3.5 text-[15px] text-slate-600 sm:text-[16px]">
+              <span>Today GSI Review</span>
+              <span className="font-mono font-bold text-slate-900 tabular-nums">
+                {summary.gsiTodayScore !== null
+                  ? `${summary.gsiTodayScore.toFixed(1)}% (${summary.gsiTodayResponses})`
+                  : '-'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-4 border-t border-dashed border-slate-200 py-3.5 pb-1 text-[15px] text-slate-600 sm:text-[16px]">
+              <span>MTD GSI Review</span>
+              <span className="font-mono font-bold text-slate-900 tabular-nums">
+                {summary.gsiMtdScore !== null
+                  ? `${summary.gsiMtdScore.toFixed(1)}% (${summary.gsiMtdResponses})`
+                  : '-'}
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <section className="like-card relative rounded-[20px] border border-slate-200/70 bg-white p-[18px] shadow-[0_2px_12px_rgba(0,0,0,0.04)]">
+          <button
+            type="button"
+            onClick={() => onOpenMenuReport('googleReview')}
+            aria-label="Lihat Google Review"
+            className="like-eye absolute top-3 right-3.5 z-10 flex h-11 w-11 items-center justify-center rounded-full border border-slate-200 bg-white text-[#1E2A8A] shadow-[0_2px_8px_rgba(0,0,0,0.05)] transition-colors hover:bg-[#EEF2FF]"
+          >
+            <Eye className="h-[19px] w-[19px] shrink-0" />
+          </button>
+          <h3 className="flex items-center gap-2.5 pr-12 text-[18px] font-extrabold text-slate-900 sm:text-[19px]">
+            <Star className="h-5 w-5 shrink-0 text-amber-500" />
+            <span>Google Review</span>
+          </h3>
+          <div className="mt-1">
+            <div className="flex items-center justify-between gap-4 py-3.5 text-[15px] text-slate-600 sm:text-[16px]">
+              <span>Today Google Review</span>
+              <span className="font-mono font-bold text-slate-900 tabular-nums">
+                {summary.grTodayRating !== null
+                  ? `★ ${summary.grTodayRating.toFixed(1)} (${summary.grTodayCount})`
+                  : '★ -'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-4 border-t border-dashed border-slate-200 py-3.5 pb-1 text-[15px] text-slate-600 sm:text-[16px]">
+              <span>MTD Google Review</span>
+              <span className="font-mono font-bold text-slate-900 tabular-nums">
+                {summary.grMtdRating !== null
+                  ? `★ ${summary.grMtdRating.toFixed(1)} (${summary.grMtdCount})`
+                  : '★ -'}
+              </span>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* TABEL REKAP HARIAN DI TANDA MATA (Klik Mata masuk ke halamannya) */}
+      <SpecialMenuRecapSection
+        records={records}
+        selectedOutlet={selectedOutlet}
+        dateRange={dateRange}
+        onOpenMenuReport={(menuId) => onOpenMenuReport(menuId)}
+      />
+
+      {/* TODAY TARGET */}
+      <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-5">
+        <div className="mb-2 flex items-center gap-2">
+          <Target className="h-4 w-4 text-[#3B5BDB]" />
+          <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
+            Today Target
+          </h2>
+        </div>
+        <MetricRow label="Today Target" value={formatRupiah(summary.todayTarget)} />
+        <MetricRow label="Today Revenue" value={formatRupiah(summary.todayRevenue)} />
+        <MetricRow
+          label="Kurang / Lebih"
+          value={formatVarianceRupiah(summary.todayVariance)}
+          tone={
+            summary.todayVariance > 0
+              ? 'positive'
+              : summary.todayVariance < 0
+                ? 'negative'
+                : 'default'
+          }
+        />
+      </section>
+
+      <button
+        type="button"
+        onClick={onOpenDrawer}
+        className="flex min-h-[52px] w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#6C3BFF] to-[#3B82F6] px-6 py-3.5 text-sm font-extrabold tracking-wide text-white shadow-sm transition-transform hover:brightness-105 active:scale-[0.99]"
+      >
+        <Menu className="h-4 w-4" />
+        BUKA MENU (GESER) - INPUT / LAPORAN
+      </button>
+    </div>
+  );
+}

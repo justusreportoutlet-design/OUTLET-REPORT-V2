@@ -1,0 +1,911 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Eye,
+  FileText,
+  Lock,
+  Pencil,
+  RefreshCw,
+  RotateCcw,
+} from 'lucide-react';
+import { OUTLETS, type MenuDefinition } from '../data/menus';
+import type { DraftPayload, SubmissionRecord } from '../types/report';
+import {
+  createInitialDailyRevenueValues,
+  DailyRevenueFormFields,
+  loadMonthlyInvestorNames,
+  recomputeDailyRevenueValues,
+} from './DailyRevenueFormFields';
+import { MenuIcon } from './MenuIcon';
+import {
+  extractStarCountsFromMatrix,
+  GoogleReviewInputBox,
+  saveGoogleReviewEntry,
+} from './GoogleReviewInputBox';
+import { ManpowerTableSection } from './ManpowerTableSection';
+import { MtdBudgetMenuFields } from './MtdBudgetMenuFields';
+import { WeeklyOvertimeSection } from './WeeklyOvertimeSection';
+import {
+  applyAllDailyTargets,
+  autoDistributeMtdBudget,
+  clearAllDailyTargets,
+  getDailyTargetForDate,
+  loadMtdBudgetForDailyRevenue,
+  loadMtdBudgetPeriod,
+  resetMtdBudgetPeriod,
+  saveDailyTarget,
+  saveMtdBudgetAmount,
+  type MtdBudgetPeriodData,
+} from '../utils/mtdBudgetPeriod';
+import { parseNumericInput, saveInvestorTx } from '../utils/analytics';
+import { syncLocalArrayStoreToCloud } from '../utils/cloudSync';
+
+interface FormDetailViewProps {
+  menu: MenuDefinition;
+  defaultOutlet?: string;
+  onBack: () => void;
+  onOpenReport: () => void;
+  onDraftChange: () => void;
+  onDataChange?: () => void;
+}
+
+function getTodayDateString(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function createEmptyMatrix(menu: MenuDefinition): string[][] {
+  if (!menu.matrix) return [];
+  return menu.matrix.rows.map(() => menu.matrix!.cols.map(() => ''));
+}
+
+export function FormDetailView({
+  menu,
+  defaultOutlet = '',
+  onBack,
+  onOpenReport,
+  onDraftChange,
+  onDataChange,
+}: FormDetailViewProps) {
+  const outletSelectRef = useRef<HTMLSelectElement>(null);
+  const lockedOutlet = defaultOutlet.trim();
+  const isOutletLocked = lockedOutlet.length > 0;
+  const viewOutletLabel = (() => {
+    try {
+      return localStorage.getItem('viewOutlet') || lockedOutlet || 'Semua Outlet';
+    } catch {
+      return lockedOutlet || 'Semua Outlet';
+    }
+  })();
+
+  const [outlet, setOutlet] = useState(lockedOutlet || defaultOutlet);
+  const [date, setDate] = useState(getTodayDateString);
+  const [values, setValues] = useState<string[]>(() =>
+    menu.id === 'dailyRevenue'
+      ? createInitialDailyRevenueValues(
+          (menu.fields ?? []).length,
+          undefined,
+          lockedOutlet || defaultOutlet,
+        )
+      : (menu.fields ?? []).map(() => ''),
+  );
+  const [matrixValues, setMatrixValues] = useState<string[][]>(() =>
+    createEmptyMatrix(menu),
+  );
+  const [outletError, setOutletError] = useState('');
+  const [lastSavedText, setLastSavedText] = useState<string | null>(null);
+  const [mtdBudgetPeriod, setMtdBudgetPeriod] = useState<MtdBudgetPeriodData>(() =>
+    loadMtdBudgetPeriod(new Date(), lockedOutlet || defaultOutlet),
+  );
+  const [submittedBanner, setSubmittedBanner] = useState<{
+    label: string;
+    outlet: string;
+    date: string;
+    time: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (menu.id === 'mtdBudgetMenu') {
+      setOutlet(defaultOutlet);
+      setMtdBudgetPeriod(loadMtdBudgetPeriod(new Date(), defaultOutlet));
+      setLastSavedText(null);
+      setOutletError('');
+      return;
+    }
+
+    const draftKey = `v2_draft_${menu.id}`;
+    try {
+      const raw = localStorage.getItem(draftKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<DraftPayload>;
+        const resolvedDate = parsed.date || getTodayDateString();
+        const resolvedOutlet = isOutletLocked
+          ? lockedOutlet
+          : (parsed.outlet ?? defaultOutlet);
+        setOutlet(resolvedOutlet);
+        setDate(resolvedDate);
+        const investorDefaults =
+          menu.id === 'dailyRevenue' ? loadMonthlyInvestorNames() : null;
+        const loadedValues = (menu.fields ?? []).map((_, idx) => {
+          const savedVal = parsed.vals?.[idx];
+          if (savedVal && savedVal.trim() !== '') return savedVal;
+          if (menu.id === 'dailyRevenue') {
+            if (idx === 7 && savedVal === undefined) return '1500000';
+            if (idx === 30) return investorDefaults!.inv1;
+            if (idx === 35) return investorDefaults!.inv2;
+            if (idx === 40) return investorDefaults!.inv3;
+            if (idx === 58) return investorDefaults!.bank2;
+            if (idx === 66) return investorDefaults!.bank1;
+          }
+          return savedVal ?? '';
+        });
+        if (menu.id === 'dailyRevenue') {
+          if (
+            (loadedValues[28] ?? '').trim() === '' &&
+            (loadedValues[29] ?? '').trim() !== ''
+          ) {
+            const legacyLunch = Number(loadedValues[27]) || 0;
+            const legacyClosing = Number(loadedValues[29]) || 0;
+            loadedValues[28] = String(Math.max(0, legacyClosing - legacyLunch));
+          }
+          if (
+            (loadedValues[74] ?? '').trim() === '' &&
+            (loadedValues[17] ?? '').trim() !== ''
+          ) {
+            loadedValues[74] = String(
+              (Number(loadedValues[14]) || 0) + (Number(loadedValues[17]) || 0),
+            );
+          }
+          if (
+            (loadedValues[75] ?? '').trim() === '' &&
+            (loadedValues[18] ?? '').trim() !== ''
+          ) {
+            loadedValues[75] = String(
+              (Number(loadedValues[15]) || 0) + (Number(loadedValues[18]) || 0),
+            );
+          }
+          if (
+            (loadedValues[76] ?? '').trim() === '' &&
+            (loadedValues[19] ?? '').trim() !== ''
+          ) {
+            loadedValues[76] = String(
+              (Number(loadedValues[16]) || 0) + (Number(loadedValues[19]) || 0),
+            );
+          }
+        }
+        setValues(
+          menu.id === 'dailyRevenue'
+            ? recomputeDailyRevenueValues(loadedValues, resolvedDate, resolvedOutlet)
+            : loadedValues,
+        );
+        if (menu.matrix) {
+          setMatrixValues(
+            menu.matrix.rows.map((_, ri) =>
+              menu.matrix!.cols.map((__, ci) => parsed.matrixVals?.[ri]?.[ci] ?? ''),
+            ),
+          );
+        } else {
+          setMatrixValues([]);
+        }
+        setLastSavedText('Draft dimuat dari perangkat');
+      } else {
+        setOutlet(defaultOutlet);
+        const todayStr = getTodayDateString();
+        setDate(todayStr);
+        setValues(
+          menu.id === 'dailyRevenue'
+            ? createInitialDailyRevenueValues((menu.fields ?? []).length, todayStr, defaultOutlet)
+            : (menu.fields ?? []).map(() => ''),
+        );
+        setMatrixValues(createEmptyMatrix(menu));
+        setLastSavedText(null);
+      }
+    } catch {
+      setOutlet(defaultOutlet);
+      const todayStr = getTodayDateString();
+      setDate(todayStr);
+      setValues(
+        menu.id === 'dailyRevenue'
+          ? createInitialDailyRevenueValues((menu.fields ?? []).length, todayStr, defaultOutlet)
+          : (menu.fields ?? []).map(() => ''),
+      );
+      setMatrixValues(createEmptyMatrix(menu));
+      setLastSavedText(null);
+    }
+    setOutletError('');
+  }, [menu, defaultOutlet]);
+
+  const persistDraft = (
+    nextOutlet: string,
+    nextDate: string,
+    nextVals: string[],
+    nextMatrixVals: string[][],
+  ) => {
+    const hasFieldContent = nextVals.some((val) => val.trim().length > 0);
+    const hasMatrixContent = nextMatrixVals.some((row) =>
+      row.some((cell) => cell.trim().length > 0),
+    );
+    const hasContent =
+      nextOutlet.trim().length > 0 || hasFieldContent || hasMatrixContent;
+    const draftKey = `v2_draft_${menu.id}`;
+
+    if (!hasContent) {
+      localStorage.removeItem(draftKey);
+      setLastSavedText(null);
+      onDraftChange();
+      return;
+    }
+
+    const payload: DraftPayload = {
+      outlet: nextOutlet,
+      date: nextDate,
+      vals: menu.matrix ? undefined : nextVals,
+      matrixVals: menu.matrix ? nextMatrixVals : undefined,
+      updatedAt: Date.now(),
+    };
+    localStorage.setItem(draftKey, JSON.stringify(payload));
+    const timeStr = new Date().toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    setLastSavedText(`Tersimpan di perangkat · ${timeStr}`);
+    onDraftChange();
+  };
+
+  const handleOutletChange = (val: string) => {
+    if (isOutletLocked) {
+      setOutlet(lockedOutlet);
+      return;
+    }
+    setOutlet(val);
+    if (outletError && val.trim()) {
+      setOutletError('');
+    }
+    if (menu.id === 'mtdBudgetMenu') {
+      setMtdBudgetPeriod(loadMtdBudgetPeriod(new Date(), val));
+      setLastSavedText(null);
+      return;
+    }
+    if (menu.id === 'dailyRevenue') {
+      const next = recomputeDailyRevenueValues(values, date, val);
+      setValues(next);
+      persistDraft(val, date, next, matrixValues);
+      return;
+    }
+    persistDraft(val, date, values, matrixValues);
+  };
+
+  const handleDateChange = (val: string) => {
+    setDate(val);
+    if (menu.id === 'dailyRevenue') {
+      const next = recomputeDailyRevenueValues(values, val, outlet);
+      setValues(next);
+      persistDraft(outlet, val, next, matrixValues);
+      return;
+    }
+    persistDraft(outlet, val, values, matrixValues);
+  };
+
+  const handleFieldChange = (idx: number, val: string) => {
+    const draftNext = [...values];
+    draftNext[idx] = val;
+    const next =
+      menu.id === 'dailyRevenue'
+        ? recomputeDailyRevenueValues(draftNext, date, outlet)
+        : draftNext;
+    setValues(next);
+    persistDraft(outlet, date, next, matrixValues);
+  };
+
+  const handleMatrixChange = (ri: number, ci: number, val: string) => {
+    const next = matrixValues.map((row, rIdx) =>
+      rIdx === ri ? row.map((cell, cIdx) => (cIdx === ci ? val : cell)) : row,
+    );
+    setMatrixValues(next);
+    persistDraft(outlet, date, values, next);
+  };
+
+  const markMtdSaved = (next: MtdBudgetPeriodData) => {
+    setMtdBudgetPeriod(next);
+    const timeStr = new Date().toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    const scopeLabel = outlet.trim() || next.period;
+    setLastSavedText(`Tersimpan (${scopeLabel}) · ${timeStr}`);
+  };
+
+  const handleMtdBudgetAmountChange = (val: string) => {
+    markMtdSaved(saveMtdBudgetAmount(val, outlet));
+  };
+
+  const handleDailyTargetChange = (day: number, val: string) => {
+    markMtdSaved(saveDailyTarget(day, val, outlet));
+  };
+
+  const handleApplyAllDaily = (val: string) => {
+    markMtdSaved(applyAllDailyTargets(val, outlet));
+  };
+
+  const handleAutoDistributeDaily = () => {
+    markMtdSaved(autoDistributeMtdBudget(outlet));
+  };
+
+  const handleClearAllDaily = () => {
+    markMtdSaved(clearAllDailyTargets(outlet));
+  };
+
+  const handleResetDraft = () => {
+    if (menu.id === 'mtdBudgetMenu') {
+      setMtdBudgetPeriod(resetMtdBudgetPeriod(outlet));
+      setLastSavedText(null);
+      return;
+    }
+    localStorage.removeItem(`v2_draft_${menu.id}`);
+    setOutlet(defaultOutlet);
+    const todayStr = getTodayDateString();
+    setDate(todayStr);
+    setValues(
+      menu.id === 'dailyRevenue'
+        ? createInitialDailyRevenueValues((menu.fields ?? []).length, todayStr, defaultOutlet)
+        : (menu.fields ?? []).map(() => ''),
+    );
+    setMatrixValues(createEmptyMatrix(menu));
+    setOutletError('');
+    setLastSavedText(null);
+    onDraftChange();
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (menu.id === 'mtdBudgetMenu') {
+      const latest = loadMtdBudgetPeriod(new Date(), outlet);
+      setMtdBudgetPeriod(latest);
+      setSubmittedBanner({
+        label: menu.label,
+        outlet: outlet.trim() || `Periode ${latest.period}`,
+        date: getTodayDateString(),
+        time: new Date().toLocaleTimeString('id-ID', {
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+      });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    const trimmedOutlet = isOutletLocked ? lockedOutlet : outlet.trim();
+    if (!trimmedOutlet) {
+      setOutletError('Pilih Nama Outlet terlebih dahulu sebelum mengirim form.');
+      outletSelectRef.current?.focus();
+      return;
+    }
+
+    const record: SubmissionRecord = {
+      menu: menu.id,
+      label: menu.label,
+      outlet: trimmedOutlet,
+      date,
+      ts: Date.now(),
+    };
+
+    if (menu.matrix) {
+      const numericMatrix = matrixValues.map((row) =>
+        row.map((cell) => {
+          const parsed = Number(cell);
+          return Number.isFinite(parsed) && cell.trim() !== '' ? parsed : 0;
+        }),
+      );
+      record.matrix = {
+        rows: menu.matrix.rows,
+        cols: menu.matrix.cols,
+        values: numericMatrix,
+      };
+      if (menu.id === 'googleReview') {
+        const starCounts = extractStarCountsFromMatrix(matrixValues);
+        saveGoogleReviewEntry({
+          date,
+          outlet: trimmedOutlet,
+          ...starCounts,
+        });
+      }
+    } else {
+      if (menu.id === 'dailyRevenue') {
+        const synced = [...values];
+        const mtdPeriod = loadMtdBudgetForDailyRevenue(trimmedOutlet);
+        if (synced.length > 0) synced[0] = getDailyTargetForDate(mtdPeriod, date);
+        if (synced.length > 10) synced[10] = mtdPeriod.mtdBudget;
+        record.vals = synced;
+
+        const todayISO = getTodayDateString();
+        if (date === todayISO) {
+          const invSlots: Array<[number, number, number]> = [
+            [30, 32, 34],
+            [35, 37, 39],
+            [40, 42, 44],
+          ];
+          for (const [nameIdx, lunchIdx, closingIdx] of invSlots) {
+            const closingVal = parseNumericInput(synced[closingIdx]);
+            const lunchVal = parseNumericInput(synced[lunchIdx]);
+            const discVal = closingVal > 0 ? closingVal : lunchVal;
+            const invName = (synced[nameIdx] ?? '').trim();
+            if (discVal > 0 && invName) {
+              saveInvestorTx(invName, discVal, trimmedOutlet, todayISO);
+            }
+          }
+        }
+      } else {
+        record.vals = values;
+      }
+    }
+
+    try {
+      const existingRaw = localStorage.getItem('v2_data');
+      const existing: SubmissionRecord[] = existingRaw ? JSON.parse(existingRaw) : [];
+      existing.push(record);
+      localStorage.setItem('v2_data', JSON.stringify(existing));
+    } catch {
+      localStorage.setItem('v2_data', JSON.stringify([record]));
+    }
+
+    void syncLocalArrayStoreToCloud('v2_data', trimmedOutlet);
+    if (menu.id === 'googleReview') {
+      void syncLocalArrayStoreToCloud('data_googleReview', trimmedOutlet);
+    }
+    if (menu.id === 'dailyRevenue') {
+      void syncLocalArrayStoreToCloud('data_investor', trimmedOutlet);
+    }
+
+    localStorage.removeItem(`v2_draft_${menu.id}`);
+    const todayStr = getTodayDateString();
+    setValues(
+      menu.id === 'dailyRevenue'
+        ? createInitialDailyRevenueValues((menu.fields ?? []).length, todayStr, defaultOutlet)
+        : (menu.fields ?? []).map(() => ''),
+    );
+    setMatrixValues(createEmptyMatrix(menu));
+    setOutlet(defaultOutlet);
+    setDate(todayStr);
+    setLastSavedText(null);
+    onDraftChange();
+    onDataChange?.();
+
+    setSubmittedBanner({
+      label: menu.label,
+      outlet: trimmedOutlet,
+      date,
+      time: new Date().toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  return (
+    <section
+      id="inputDataPage"
+      data-page="input"
+      className={menu.id === 'dailyRevenue' ? 'mx-auto w-full max-w-7xl' : 'mx-auto max-w-4xl'}
+    >
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-xs transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B5BDB] whitespace-nowrap shrink-0"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Kembali
+        </button>
+
+        <div className="flex items-center gap-3">
+          {lastSavedText && (
+            <span className="hidden text-xs font-medium text-slate-500 sm:inline tabular-nums">
+              {lastSavedText}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={onOpenReport}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#3B5BDB]/20 bg-[#EEF2FF] px-4 py-2 text-xs font-bold text-[#1E2A8A] transition-colors hover:bg-[#E0E7FF] whitespace-nowrap shrink-0"
+          >
+            <FileText className="h-4 w-4" />
+            Lihat Laporan
+          </button>
+        </div>
+      </div>
+
+      {submittedBanner && (
+        <div
+          role="status"
+          className="mb-5 flex flex-col gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-3">
+            <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+            <div>
+              <p className="text-sm font-bold text-emerald-900">
+                Sync &amp; Submit Berhasil
+              </p>
+              <p className="mt-0.5 text-xs text-emerald-700 tabular-nums">
+                {submittedBanner.label} · Outlet: {submittedBanner.outlet} · Tanggal:{' '}
+                {submittedBanner.date} · {submittedBanner.time} · Terkirim 1x
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 self-start sm:self-center">
+            <button
+              type="button"
+              onClick={onOpenReport}
+              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 whitespace-nowrap shrink-0"
+            >
+              Buka Laporan
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubmittedBanner(null)}
+              className="rounded-lg px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap shrink-0"
+            >
+              Tutup
+            </button>
+          </div>
+        </div>
+      )}
+
+      <form
+        onSubmit={handleSubmit}
+        noValidate
+        className="input-card-main rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs sm:p-8"
+      >
+        <div
+          id="inputPageNote"
+          className="mb-4 flex items-center gap-2 rounded-xl bg-[#EEF2FF] px-3.5 py-2.5 text-xs font-bold text-[#1E2A8A]"
+        >
+          <Pencil className="h-3.5 w-3.5 shrink-0" />
+          <span>
+            INPUT DATA -{' '}
+            {menu.id === 'cityLedger' ||
+            menu.id === 'customerSatisfaction' ||
+            menu.id === 'complimentary'
+              ? 'City Ledger / Customer Satisfaction / Complimentary'
+              : menu.label}
+          </span>
+        </div>
+
+        <div className="mb-6 flex flex-col gap-4 border-b border-slate-100 pb-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#7C5CFF] text-white">
+              <MenuIcon name={menu.icon} className="h-5 w-5" />
+            </div>
+            <div>
+              <h1 className="text-lg font-extrabold tracking-tight text-slate-900 sm:text-xl">
+                {menu.label} — Input
+              </h1>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Form Input Only · Draft tersimpan otomatis di perangkat
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleResetDraft}
+            className="inline-flex min-h-[40px] items-center gap-2 self-start rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-200/70 hover:text-slate-900 sm:self-center whitespace-nowrap shrink-0"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Bersihkan Form
+          </button>
+        </div>
+
+        {/* Info Outlet Terkunci untuk Input vs Outlet Lihat Data */}
+        {isOutletLocked && (
+          <div
+            id="lockedOutletInfo"
+            className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3.5 py-2.5 text-xs text-[#1E2A8A]"
+          >
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              <Lock className="h-3.5 w-3.5 shrink-0" />
+              INPUT UNTUK: <b>{lockedOutlet}</b>
+            </span>
+            <span className="text-slate-400">|</span>
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              <Eye className="h-3.5 w-3.5 shrink-0" />
+              LIHAT DATA: <b id="viewOutletLabel">{viewOutletLabel}</b>
+            </span>
+            <span className="text-[11px] font-medium text-slate-600">
+              - Input outlet lain terkunci, lihat data boleh pindah outlet
+            </span>
+          </div>
+        )}
+
+        {/* Core Required Metadata: Outlet Dropdown & Tanggal */}
+        <div
+          className={`mb-6 grid grid-cols-1 gap-4 border-b border-slate-100 pb-6 ${
+            menu.id === 'mtdBudgetMenu' ||
+            menu.id === 'manPower' ||
+            menu.id === 'overtime'
+              ? ''
+              : 'sm:grid-cols-2'
+          }`}
+        >
+          <div>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label
+                htmlFor="outlet-input"
+                className="block text-xs font-semibold tracking-wide text-slate-600"
+              >
+                Nama Outlet {menu.id !== 'mtdBudgetMenu' && <span className="text-[#FF4D2E]">*</span>}
+              </label>
+              {isOutletLocked && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-[#EEF2FF] px-2 py-0.5 text-[10px] font-bold text-[#1E2A8A]">
+                  <Lock className="h-3 w-3" />
+                  Terkunci 1 outlet
+                </span>
+              )}
+            </div>
+            <select
+              ref={outletSelectRef}
+              id="outlet-input"
+              value={isOutletLocked ? lockedOutlet : outlet}
+              disabled={isOutletLocked}
+              onChange={(e) => handleOutletChange(e.target.value)}
+              aria-invalid={Boolean(outletError)}
+              className={`min-h-[46px] w-full rounded-xl border px-4 py-3 text-sm transition-colors focus:outline-none ${
+                isOutletLocked
+                  ? 'cursor-not-allowed border-[#C7D2FE] bg-[#EEF2FF] font-bold text-[#1E2A8A]'
+                  : outletError
+                    ? 'border-red-500 bg-[#F4F5F9] font-medium text-slate-900 focus:border-red-500 focus:bg-white'
+                    : 'border-slate-200 bg-[#F4F5F9] font-medium text-slate-900 focus:border-[#6C3BFF] focus:bg-white'
+              }`}
+            >
+              {isOutletLocked ? (
+                <option value={lockedOutlet}>{lockedOutlet}</option>
+              ) : (
+                <>
+                  <option value="">
+                    {menu.id === 'mtdBudgetMenu'
+                      ? '-- Semua Outlet (Default) --'
+                      : '-- Pilih Outlet --'}
+                  </option>
+                  {OUTLETS.map((item) => (
+                    <option key={item} value={item}>
+                      {item}
+                    </option>
+                  ))}
+                </>
+              )}
+            </select>
+            {outletError && (
+              <p role="alert" className="mt-1.5 text-xs font-medium text-red-600">
+                {outletError}
+              </p>
+            )}
+          </div>
+
+          {menu.id !== 'mtdBudgetMenu' &&
+            menu.id !== 'manPower' &&
+            menu.id !== 'overtime' && (
+            <div>
+              <label
+                htmlFor="date-input"
+                className="mb-1.5 block text-xs font-semibold tracking-wide text-slate-600"
+              >
+                Tanggal
+              </label>
+              <input
+                id="date-input"
+                type="date"
+                value={date}
+                onChange={(e) => handleDateChange(e.target.value)}
+                className="min-h-[46px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-4 py-3 font-mono text-sm text-slate-900 tabular-nums transition-colors focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Google Review MTD Entry OR Matrix Table (GSI) OR Standard Fields */}
+        {menu.id === 'googleReview' ? (
+          <GoogleReviewInputBox
+            date={date}
+            outlet={isOutletLocked ? lockedOutlet : outlet}
+            matrixValues={matrixValues}
+            onDateChange={handleDateChange}
+            onUpdateCounts={({ s5, s4, s3, s2, s1 }) => {
+              const rows = menu.matrix?.rows ?? [];
+              const cols = menu.matrix?.cols ?? [];
+              const next = rows.map((_, ri) =>
+                ri === rows.length - 1
+                  ? [
+                      s5 ? String(s5) : '',
+                      s4 ? String(s4) : '',
+                      s3 ? String(s3) : '',
+                      s2 ? String(s2) : '',
+                      s1 ? String(s1) : '',
+                    ]
+                  : cols.map(() => ''),
+              );
+              setMatrixValues(next);
+              persistDraft(outlet, date, values, next);
+            }}
+          />
+        ) : menu.matrix ? (
+          <div>
+            <p className="mb-3 text-xs font-semibold tracking-wider text-slate-600">
+              {menu.matrix.heading}
+            </p>
+            <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+              <table className="w-full border-collapse text-sm">
+                <thead>
+                  <tr className="bg-[#F4F5F9] text-xs font-bold tracking-wider text-slate-700">
+                    <th className="border-b border-r border-slate-200 px-4 py-3 text-left whitespace-nowrap">
+                      SUBJECT
+                    </th>
+                    {menu.matrix.cols.map((col) => (
+                      <th
+                        key={col}
+                        className="border-b border-r border-slate-200 px-3 py-3 text-center last:border-r-0 whitespace-nowrap"
+                      >
+                        {col}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {menu.matrix.rows.map((rowLabel, ri) => (
+                    <tr
+                      key={rowLabel}
+                      className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50/70"
+                    >
+                      <td className="border-r border-slate-200 px-4 py-2.5 text-left text-xs font-bold tracking-wide text-slate-800 sm:text-sm whitespace-nowrap">
+                        {rowLabel}
+                      </td>
+                      {menu.matrix!.cols.map((colLabel, ci) => (
+                        <td
+                          key={`${rowLabel}-${colLabel}`}
+                          className="border-r border-slate-200 p-1.5 text-center last:border-r-0"
+                        >
+                          <input
+                            id={`matrix-${menu.id}-${ri}-${ci}`}
+                            type="number"
+                            min="0"
+                            inputMode="numeric"
+                            aria-label={`${rowLabel} ${colLabel}`}
+                            placeholder="0"
+                            value={matrixValues[ri]?.[ci] ?? ''}
+                            onChange={(e) => handleMatrixChange(ri, ci, e.target.value)}
+                            className="min-h-[42px] w-full min-w-[64px] rounded-lg border border-slate-200 bg-[#F4F5F9] px-2 py-2 text-center font-mono text-sm text-slate-900 tabular-nums placeholder-slate-400 transition-colors focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-3 text-xs text-slate-500">
+              Tabel Matrik Harian - Isi angka per kolom, kosong = 0.
+            </p>
+          </div>
+        ) : menu.id === 'mtdBudgetMenu' ? (
+          <MtdBudgetMenuFields
+            data={mtdBudgetPeriod}
+            onChangeMtdBudget={handleMtdBudgetAmountChange}
+            onChangeDailyTarget={handleDailyTargetChange}
+            onApplyAllDaily={handleApplyAllDaily}
+            onAutoDistribute={handleAutoDistributeDaily}
+            onClearAllDaily={handleClearAllDaily}
+          />
+        ) : menu.id === 'dailyRevenue' ? (
+          <DailyRevenueFormFields
+            values={values}
+            outlet={outlet}
+            date={date}
+            onChange={handleFieldChange}
+          />
+        ) : menu.id === 'manPower' ? (
+          <ManpowerTableSection outlet={outlet || lockedOutlet} editable />
+        ) : menu.id === 'overtime' ? (
+          <WeeklyOvertimeSection outlet={outlet || lockedOutlet} editable />
+        ) : (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {(menu.fields ?? []).map((field, idx) => {
+              const fieldId = `field-${menu.id}-${idx}`;
+              const isFullWidth = field.multiline || Boolean(field.quickOptions);
+
+              return (
+                <div key={fieldId} className={isFullWidth ? 'sm:col-span-2' : ''}>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label
+                      htmlFor={fieldId}
+                      className="block text-xs font-semibold tracking-wide text-slate-600"
+                    >
+                      {field.label}
+                    </label>
+                  </div>
+
+                  {field.selectOptions ? (
+                    <select
+                      id={fieldId}
+                      value={values[idx] ?? ''}
+                      onChange={(e) => handleFieldChange(idx, e.target.value)}
+                      className="min-h-[46px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-4 py-3 text-sm font-medium text-slate-900 transition-colors focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
+                    >
+                      <option value="">{field.placeholder}</option>
+                      {field.selectOptions.map((option) => (
+                        <option key={option} value={option}>
+                          {option}
+                        </option>
+                      ))}
+                    </select>
+                  ) : field.multiline ? (
+                    <textarea
+                      id={fieldId}
+                      rows={3}
+                      value={values[idx] ?? ''}
+                      onChange={(e) => handleFieldChange(idx, e.target.value)}
+                      placeholder={field.placeholder}
+                      className="w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-4 py-3 text-sm text-slate-900 placeholder-slate-400 transition-colors focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
+                    />
+                  ) : (
+                    <input
+                      id={fieldId}
+                      type="text"
+                      inputMode={field.inputMode ?? 'text'}
+                      value={values[idx] ?? ''}
+                      onChange={(e) => handleFieldChange(idx, e.target.value)}
+                      placeholder={field.placeholder}
+                      className={`min-h-[46px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-4 py-3 text-sm text-slate-900 placeholder-slate-400 transition-colors focus:border-[#6C3BFF] focus:bg-white focus:outline-none ${
+                        field.inputMode ? 'font-mono tabular-nums' : ''
+                      }`}
+                    />
+                  )}
+
+                  {field.quickOptions && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {field.quickOptions.map((option) => {
+                        const active = values[idx]?.trim().toLowerCase() === option.toLowerCase();
+                        return (
+                          <button
+                            key={option}
+                            type="button"
+                            onClick={() => handleFieldChange(idx, option)}
+                            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                              active
+                                ? 'border-[#6C3BFF] bg-[#6C3BFF]/10 text-[#6C3BFF]'
+                                : 'border-slate-200 bg-[#F4F5F9] text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                            }`}
+                          >
+                            {option}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Submit Footer */}
+        {menu.id !== 'manPower' &&
+          menu.id !== 'overtime' &&
+          menu.id !== 'googleReview' && (
+          <div className="mt-7 border-t border-slate-100 pt-5">
+            <button
+              type="submit"
+              className="flex min-h-[50px] w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#6C3BFF] to-[#3B82F6] px-6 py-3.5 text-sm font-extrabold tracking-wide text-white shadow-sm transition-transform hover:brightness-105 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6C3BFF]"
+            >
+              <RefreshCw className="h-4 w-4" />
+              {menu.id === 'mtdBudgetMenu' ? 'SIMPAN PERIODE' : 'SYNC & SUBMIT'}
+            </button>
+          </div>
+        )}
+      </form>
+    </section>
+  );
+}

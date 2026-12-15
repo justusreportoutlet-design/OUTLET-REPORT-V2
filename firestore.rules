@@ -1,0 +1,43 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOutletMember(outletId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/outlets/$(outletId)/members/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/outlets/$(outletId)/members/$(request.auth.uid)).data.email == request.auth.token.email;
+    }
+
+    match /outlets/{outletId} {
+      allow read: if isOutletMember(outletId);
+      allow create: if isSignedIn();
+      allow update: if isOutletMember(outletId);
+      allow delete: if false;
+    }
+
+    match /outlets/{outletId}/{collection}/{docId} {
+      allow read, create, update: if isOutletMember(outletId);
+      allow delete: if false;
+    }
+
+    match /outlets/{outletId}/members/{uid} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() &&
+        request.resource.data.email == request.auth.token.email &&
+        request.resource.data.uid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /activeSessions/{docId} {
+      allow read, create: if isSignedIn();
+      allow update, delete: if isSignedIn() && resource.data.uid == request.auth.uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
