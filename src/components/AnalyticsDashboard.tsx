@@ -26,6 +26,7 @@ import {
   type ReportDateRange,
 } from '../utils/analytics';
 import { getCurrentMtdPeriod } from '../utils/mtdBudgetPeriod';
+import { useCurrentDayDate } from '../utils/useCurrentDayDate';
 import { ReportDateFilterBar } from './ReportDateFilterBar';
 import { SpecialMenuRecapSection } from './SpecialMenuRecapSection';
 
@@ -92,7 +93,7 @@ export function AnalyticsDashboard({
   const [dateRange, setDateRange] = useState<ReportDateRange | null>(() =>
     getReportDateFilter(),
   );
-  const now = useMemo(() => new Date(), []);
+  const now = useCurrentDayDate();
 
   useEffect(() => {
     const refreshBudget = () => {

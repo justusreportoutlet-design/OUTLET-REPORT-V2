@@ -497,11 +497,21 @@ export function resolveForecastRefDate(
 ): Date {
   const refSource = dateRange?.end || dateFilter;
   if (refSource && /^\d{4}-\d{2}-\d{2}$/.test(refSource)) {
-    return new Date(
+    const parsed = new Date(
       Number(refSource.slice(0, 4)),
       Number(refSource.slice(5, 7)) - 1,
       Number(refSource.slice(8, 10)),
     );
+    const sameMonth =
+      parsed.getFullYear() === now.getFullYear() &&
+      parsed.getMonth() === now.getMonth();
+    if (sameMonth && parsed.getDate() >= now.getDate()) {
+      return now;
+    }
+    if (parsed.getTime() > now.getTime()) {
+      return now;
+    }
+    return parsed;
   }
   return now;
 }

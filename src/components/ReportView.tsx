@@ -61,6 +61,7 @@ import {
   loadMtdBudgetForDailyRevenue,
   loadMtdBudgetPeriod,
 } from '../utils/mtdBudgetPeriod';
+import { useCurrentDayDate } from '../utils/useCurrentDayDate';
 import { GsiRegionalReportBox } from './GsiRegionalReportBox';
 import { MenuIcon } from './MenuIcon';
 import { ManpowerTableSection } from './ManpowerTableSection';
@@ -219,7 +220,7 @@ export function ReportView({
   const [dateRange, setDateRange] = useState<ReportDateRange | null>(() =>
     getReportDateFilter(),
   );
-  const now = useMemo(() => new Date(), []);
+  const now = useCurrentDayDate();
 
   useEffect(() => {
     const handler = () => setDateRange(getReportDateFilter());
