@@ -11,6 +11,7 @@ import {
   getTodayDateISO,
   matchesReportDateRange,
   matchesReportPeriod,
+  resolveEffectiveTodayDate,
   type EyeReportPeriod,
   type ReportDateRange,
 } from '../utils/analytics';
@@ -187,6 +188,7 @@ function fmtPct(part: number, total: number): string {
 interface GsiRegionalReportBoxProps {
   records: SubmissionRecord[];
   outletFilter: string;
+  lockOutlet?: boolean;
   period: EyeReportPeriod;
   dateFilter: string;
   dateRange: ReportDateRange | null;
@@ -202,6 +204,7 @@ function createEmptyCounts(): CountsByScale {
 export function GsiRegionalReportBox({
   records,
   outletFilter,
+  lockOutlet = false,
   period,
   dateFilter,
   dateRange,
@@ -221,6 +224,21 @@ export function GsiRegionalReportBox({
   const [inAverage, setInAverage] = useState('0');
   const [inPoor, setInPoor] = useState('0');
   const [inAbstain, setInAbstain] = useState('0');
+
+  const isOutletLocked = Boolean(lockOutlet && outletFilter.trim());
+  const effectiveArea: GsiAreaKey = isOutletLocked ? 'ALL' : gsiArea;
+  const effectiveToday = useMemo(
+    () => resolveEffectiveTodayDate(now, dateRange, dateFilter),
+    [now, dateRange, dateFilter],
+  );
+
+  useEffect(() => {
+    if (isOutletLocked) {
+      setInOutlet(outletFilter);
+      setExtraMode('NONE');
+      setGsiArea('ALL');
+    }
+  }, [isOutletLocked, outletFilter]);
 
   const periodLabel = useMemo(() => {
     if (dateRange) {
@@ -252,9 +270,9 @@ export function GsiRegionalReportBox({
       if (!recDate) return false;
       if (dateRange) return matchesReportDateRange(recDate, dateRange);
       if (dateFilter) return recDate === dateFilter;
-      return matchesReportPeriod(recDate, period, now);
+      return matchesReportPeriod(recDate, period, effectiveToday);
     };
-  }, [dateRange, dateFilter, period, now]);
+  }, [dateRange, dateFilter, period, effectiveToday]);
 
   const gsiV2Records = useMemo(
     () =>
@@ -314,7 +332,7 @@ export function GsiRegionalReportBox({
       if (targetOutlet) {
         if (itemOutlet !== targetOutlet) continue;
       } else if (outletFilter) {
-        if (itemOutlet && itemOutlet !== outletFilter) continue;
+        if (itemOutlet !== outletFilter) continue;
       }
 
       if (targetArea !== 'ALL') {
@@ -359,9 +377,9 @@ export function GsiRegionalReportBox({
   };
 
   const { rows, totResp, totPoin, avgSkor } = useMemo(
-    () => computeSubjectRows(gsiArea),
+    () => computeSubjectRows(effectiveArea),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [gsiArea, outletFilter, gsiV2Records, dataGsiEntries],
+    [effectiveArea, outletFilter, gsiV2Records, dataGsiEntries],
   );
 
   const areaComparison = useMemo(() => {
@@ -466,20 +484,20 @@ export function GsiRegionalReportBox({
     for (const rec of gsiV2Records) {
       const recOutlet = (rec.outlet ?? '').trim();
       if (outletFilter && recOutlet !== outletFilter) continue;
-      if (gsiArea !== 'ALL' && getOutletArea(recOutlet) !== gsiArea) continue;
+      if (effectiveArea !== 'ALL' && getOutletArea(recOutlet) !== effectiveArea) continue;
       if (rec.submittedByName?.trim()) names.add(rec.submittedByName.trim());
     }
     for (const item of dataGsiEntries) {
       const itemOutlet = (item.outlet ?? '').trim();
-      if (outletFilter && itemOutlet && itemOutlet !== outletFilter) continue;
-      if (gsiArea !== 'ALL') {
+      if (outletFilter && itemOutlet !== outletFilter) continue;
+      if (effectiveArea !== 'ALL') {
         const resolvedArea = itemOutlet ? getOutletArea(itemOutlet) : normalizeArea(item.area);
-        if (resolvedArea !== gsiArea) continue;
+        if (resolvedArea !== effectiveArea) continue;
       }
       if (item.submittedByName?.trim()) names.add(item.submittedByName.trim());
     }
     return Array.from(names);
-  }, [gsiV2Records, dataGsiEntries, outletFilter, gsiArea]);
+  }, [gsiV2Records, dataGsiEntries, outletFilter, effectiveArea]);
 
   const computeCountsSummaryForSubset = (
     v2Sub: SubmissionRecord[],
@@ -489,7 +507,7 @@ export function GsiRegionalReportBox({
     for (const rec of v2Sub) {
       const recOutlet = (rec.outlet ?? '').trim();
       if (outletFilter && recOutlet !== outletFilter) continue;
-      if (gsiArea !== 'ALL' && getOutletArea(recOutlet) !== gsiArea) continue;
+      if (effectiveArea !== 'ALL' && getOutletArea(recOutlet) !== effectiveArea) continue;
       for (const row of rec.matrix?.values ?? []) {
         counts.excellent += Number(row?.[0] ?? 0) || 0;
         counts.good += Number(row?.[1] ?? 0) || 0;
@@ -500,10 +518,10 @@ export function GsiRegionalReportBox({
     }
     for (const item of gsiSub) {
       const itemOutlet = (item.outlet ?? '').trim();
-      if (outletFilter && itemOutlet && itemOutlet !== outletFilter) continue;
-      if (gsiArea !== 'ALL') {
+      if (outletFilter && itemOutlet !== outletFilter) continue;
+      if (effectiveArea !== 'ALL') {
         const resolvedArea = itemOutlet ? getOutletArea(itemOutlet) : normalizeArea(item.area);
-        if (resolvedArea !== gsiArea) continue;
+        if (resolvedArea !== effectiveArea) continue;
       }
       counts.excellent += Number(item.excellent ?? 0) || 0;
       counts.good += Number(item.good ?? 0) || 0;
@@ -517,9 +535,32 @@ export function GsiRegionalReportBox({
     return { counts, resp, poin, skor, pred: getPredicate(skor, resp) };
   };
 
+  const dailyBreakdown = useMemo(() => {
+    if (dateRange || dateFilter || (period !== 'harian' && period !== 'bulanan')) return [];
+    const yr = effectiveToday.getFullYear();
+    const mo = effectiveToday.getMonth();
+    const monthPrefix = `${yr}-${String(mo + 1).padStart(2, '0')}`;
+    const daysInMonth = new Date(yr, mo + 1, 0).getDate();
+    const maxDay = period === 'harian' ? Math.max(1, effectiveToday.getDate()) : daysInMonth;
+    const mShort = effectiveToday.toLocaleString('id-ID', { month: 'short' });
+    const rowsList = [];
+    for (let d = 1; d <= maxDay; d++) {
+      const dateISO = `${monthPrefix}-${String(d).padStart(2, '0')}`;
+      const v2Sub = gsiV2Records.filter((r) => r.date === dateISO);
+      const gsiSub = dataGsiEntries.filter((x) => x.date === dateISO);
+      rowsList.push({
+        dateISO,
+        dayLabel: `${d} ${mShort}`,
+        ...computeCountsSummaryForSubset(v2Sub, gsiSub),
+      });
+    }
+    return rowsList;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateRange, dateFilter, period, effectiveToday, gsiV2Records, dataGsiEntries, outletFilter, effectiveArea]);
+
   const weeklyBreakdown = useMemo(() => {
     if (dateRange || dateFilter || period !== 'mingguan') return [];
-    return getMonthWeekRanges(now).map((wk) => {
+    return getMonthWeekRanges(effectiveToday).map((wk) => {
       const v2Sub = gsiV2Records.filter((r) => getMonthWeekNumber(r.date) === wk.weekNum);
       const gsiSub = dataGsiEntries.filter((x) => getMonthWeekNumber(x.date) === wk.weekNum);
       return {
@@ -528,11 +569,11 @@ export function GsiRegionalReportBox({
       };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dateRange, dateFilter, period, now, gsiV2Records, dataGsiEntries, outletFilter, gsiArea]);
+  }, [dateRange, dateFilter, period, effectiveToday, gsiV2Records, dataGsiEntries, outletFilter, effectiveArea]);
 
   const yearlyBreakdown = useMemo(() => {
     if (dateRange || dateFilter || period !== 'tahunan') return [];
-    const yr = String(now.getFullYear());
+    const yr = String(effectiveToday.getFullYear());
     return MONTH_NAMES_ID.map((monthName, mIdx) => {
       const prefix = `${yr}-${String(mIdx + 1).padStart(2, '0')}`;
       const v2Sub = gsiV2Records.filter((r) => r.date?.startsWith(prefix));
@@ -543,7 +584,7 @@ export function GsiRegionalReportBox({
       };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dateRange, dateFilter, period, now, gsiV2Records, dataGsiEntries, outletFilter, gsiArea]);
+  }, [dateRange, dateFilter, period, effectiveToday, gsiV2Records, dataGsiEntries, outletFilter, effectiveArea]);
 
   return (
     <div
@@ -555,7 +596,7 @@ export function GsiRegionalReportBox({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="text-sm font-extrabold tracking-wide text-[#fbbf24] sm:text-base">
-            📊 REKAPAN TOTAL NILAI GSI REGIONAL ({periodLabel})
+            📊 {isOutletLocked ? `REKAPAN NILAI GSI — ${outletFilter.toUpperCase()}` : 'REKAPAN TOTAL NILAI GSI REGIONAL'} ({periodLabel})
           </h3>
           <p className="mt-1 text-[11px] text-slate-400">
             Total akumulasi respon kuesioner berdasarkan skala penilaian Excellent, Good, Average, Poor, dan Abstain
@@ -617,14 +658,17 @@ export function GsiRegionalReportBox({
             </div>
             <div>
               <label className="mb-1 block text-[11px] font-bold text-slate-300">
-                Outlet (Opsional)
+                Outlet {isOutletLocked ? '(Terkunci)' : '(Opsional)'}
               </label>
               <select
                 value={inOutlet}
+                disabled={isOutletLocked}
                 onChange={(e) => setInOutlet(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-[#0f172a] px-3 py-2 text-xs font-bold text-white focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-lg border border-slate-700 bg-[#0f172a] px-3 py-2 text-xs font-bold text-white focus:border-emerald-500 focus:outline-none disabled:opacity-75"
               >
-                <option value="">-- Sesuai Regional ({gsiArea}) --</option>
+                {!isOutletLocked && (
+                  <option value="">-- Sesuai Regional ({gsiArea}) --</option>
+                )}
                 {OUTLETS.map((o) => (
                   <option key={o} value={o}>
                     {o}
@@ -732,64 +776,72 @@ export function GsiRegionalReportBox({
           </span>
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
-          {[
-            { id: 'ALL' as const, label: '● SELURUH REGIONAL' },
-            { id: 'JAKARTA' as const, label: '📍 JAKARTA' },
-            { id: 'TANGERANG' as const, label: '📍 TANGERANG' },
-            { id: 'BEKASI' as const, label: '📍 BEKASI & CIBUBUR' },
-          ].map((btn) => {
-            const active = gsiArea === btn.id;
-            return (
-              <button
-                key={btn.id}
-                type="button"
-                onClick={() => setGsiArea(btn.id)}
-                className={`rounded-full px-3 py-2 text-[11px] font-extrabold transition-colors ${
-                  active
-                    ? 'bg-[#10b981] text-white'
-                    : 'bg-[#1e293b] text-slate-200 hover:bg-slate-700'
-                }`}
-              >
-                {btn.label}
-              </button>
-            );
-          })}
+        {isOutletLocked ? (
+          <div className="flex flex-wrap gap-1.5">
+            <span className="rounded-full bg-[#10b981] px-3 py-2 text-[11px] font-extrabold text-white">
+              📍 OUTLET TERKUNCI: {outletFilter.toUpperCase()}
+            </span>
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { id: 'ALL' as const, label: '● SELURUH REGIONAL' },
+              { id: 'JAKARTA' as const, label: '📍 JAKARTA' },
+              { id: 'TANGERANG' as const, label: '📍 TANGERANG' },
+              { id: 'BEKASI' as const, label: '📍 BEKASI & CIBUBUR' },
+            ].map((btn) => {
+              const active = gsiArea === btn.id;
+              return (
+                <button
+                  key={btn.id}
+                  type="button"
+                  onClick={() => setGsiArea(btn.id)}
+                  className={`rounded-full px-3 py-2 text-[11px] font-extrabold transition-colors ${
+                    active
+                      ? 'bg-[#10b981] text-white'
+                      : 'bg-[#1e293b] text-slate-200 hover:bg-slate-700'
+                  }`}
+                >
+                  {btn.label}
+                </button>
+              );
+            })}
 
-          <button
-            type="button"
-            onClick={() =>
-              setExtraMode((m) => (m === 'COMPARE' ? 'NONE' : 'COMPARE'))
-            }
-            className={`rounded-full px-3 py-2 text-[11px] font-extrabold transition-colors ${
-              extraMode === 'COMPARE'
-                ? 'bg-[#3b82f6] text-white'
-                : 'bg-[#1e293b] text-slate-200 hover:bg-slate-700'
-            }`}
-          >
-            BANDINGKAN AREA
-          </button>
+            <button
+              type="button"
+              onClick={() =>
+                setExtraMode((m) => (m === 'COMPARE' ? 'NONE' : 'COMPARE'))
+              }
+              className={`rounded-full px-3 py-2 text-[11px] font-extrabold transition-colors ${
+                extraMode === 'COMPARE'
+                  ? 'bg-[#3b82f6] text-white'
+                  : 'bg-[#1e293b] text-slate-200 hover:bg-slate-700'
+              }`}
+            >
+              BANDINGKAN AREA
+            </button>
 
-          <button
-            type="button"
-            onClick={() =>
-              setExtraMode((m) => (m === 'OUTLET' ? 'NONE' : 'OUTLET'))
-            }
-            className={`rounded-full px-3 py-2 text-[11px] font-extrabold transition-colors ${
-              extraMode === 'OUTLET'
-                ? 'bg-[#3b82f6] text-white'
-                : 'bg-[#1e293b] text-slate-200 hover:bg-slate-700'
-            }`}
-          >
-            📊 PER OUTLET
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() =>
+                setExtraMode((m) => (m === 'OUTLET' ? 'NONE' : 'OUTLET'))
+              }
+              className={`rounded-full px-3 py-2 text-[11px] font-extrabold transition-colors ${
+                extraMode === 'OUTLET'
+                  ? 'bg-[#3b82f6] text-white'
+                  : 'bg-[#1e293b] text-slate-200 hover:bg-slate-700'
+              }`}
+            >
+              📊 PER OUTLET
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Main Regional Table Title */}
       <div className="mb-2.5">
         <div className="text-[13px] font-extrabold text-white">
-          📋 TABEL REKAPAN SELURUH GSI REGIONAL ({periodLabel})
+          📋 TABEL REKAPAN {isOutletLocked ? `GSI ${outletFilter.toUpperCase()}` : 'SELURUH GSI REGIONAL'} ({periodLabel})
         </div>
         <div className="mt-1 text-[11px] text-slate-400">
           Daftar 6 Subject GSI mengurut ke bawah. Skala (Nilai): Excellent, Good, Average, Poor, Abstain mengurut ke kanan. Total respon dihitung dari rata-rata respon setiap subjek.
@@ -1120,6 +1172,64 @@ export function GsiRegionalReportBox({
               })}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {/* Daily (Harian / Bulanan) Breakdown */}
+      {dailyBreakdown.length > 0 && (
+        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-800 bg-[#020617]/60 p-3.5">
+          <div className="mb-2.5 text-xs font-extrabold text-[#fbbf24] uppercase">
+            📅 REKAPAN GSI {period === 'harian' ? 'HARIAN' : 'BULANAN'} ({periodLabel})
+          </div>
+          <div className="max-h-[420px] overflow-auto">
+            <table className="w-full min-w-[680px] border-collapse text-center text-xs">
+              <thead className="sticky top-0 z-10">
+                <tr className="bg-[#020617] text-[10px] font-bold text-slate-300">
+                  <th className="border-b border-slate-800 px-3 py-2 text-left">TANGGAL</th>
+                  <th className="border-b border-slate-800 px-2 py-2 text-[#10b981]">EXCELLENT</th>
+                  <th className="border-b border-slate-800 px-2 py-2 text-[#3b82f6]">GOOD</th>
+                  <th className="border-b border-slate-800 px-2 py-2 text-[#f59e0b]">AVERAGE</th>
+                  <th className="border-b border-slate-800 px-2 py-2 text-[#ef4444]">POOR</th>
+                  <th className="border-b border-slate-800 px-2 py-2 text-[#8b5cf6]">ABSTAIN</th>
+                  <th className="border-b border-slate-800 px-2 py-2">TOTAL RESPON</th>
+                  <th className="border-b border-slate-800 px-2 py-2">SKOR GSI (%)</th>
+                  <th className="border-b border-slate-800 px-2 py-2">PREDIKAT</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono tabular-nums">
+                {dailyBreakdown.map((dayRow) => {
+                  const badge = getPredicateBadgeStyle(dayRow.pred);
+                  return (
+                    <tr
+                      key={dayRow.dateISO}
+                      className="border-b border-slate-800/80 last:border-b-0"
+                    >
+                      <td className="px-3 py-2 text-left font-sans font-bold text-white whitespace-nowrap">
+                        {dayRow.dayLabel}
+                      </td>
+                      <td className="px-2 py-2">{fmtNum(dayRow.counts.excellent)}</td>
+                      <td className="px-2 py-2">{fmtNum(dayRow.counts.good)}</td>
+                      <td className="px-2 py-2">{fmtNum(dayRow.counts.average)}</td>
+                      <td className="px-2 py-2">{fmtNum(dayRow.counts.poor)}</td>
+                      <td className="px-2 py-2">{fmtNum(dayRow.counts.abstain)}</td>
+                      <td className="px-2 py-2 font-bold text-white">{fmtNum(dayRow.resp)}</td>
+                      <td className="px-2 py-2 font-extrabold text-[#fbbf24]">
+                        {dayRow.resp > 0 ? `${dayRow.skor.toFixed(1)}%` : '-'}
+                      </td>
+                      <td className="px-2 py-2 font-sans">
+                        <span
+                          className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold"
+                          style={{ backgroundColor: badge.bg, color: badge.color }}
+                        >
+                          {dayRow.pred}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

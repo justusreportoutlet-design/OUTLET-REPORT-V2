@@ -6,6 +6,7 @@ import {
   getMonthWeekRanges,
   matchesReportDateRange,
   parseNumericInput,
+  resolveEffectiveTodayDate,
   type EyeReportPeriod,
   type ReportDateRange,
 } from '../utils/analytics';
@@ -101,23 +102,17 @@ export function PettyCashDailyTableBox({
     formSum: number;
   } | null>(null);
 
-  const refDate = useMemo(() => {
-    const refSource = dateRange?.start || dateFilter;
-    if (refSource && /^\d{4}-\d{2}-\d{2}$/.test(refSource)) {
-      return new Date(
-        Number(refSource.slice(0, 4)),
-        Number(refSource.slice(5, 7)) - 1,
-        Number(refSource.slice(8, 10)),
-      );
-    }
-    return now;
-  }, [dateRange, dateFilter, now]);
+  const effectiveToday = useMemo(
+    () => resolveEffectiveTodayDate(now, dateRange, dateFilter),
+    [now, dateRange, dateFilter],
+  );
+  const refDate = effectiveToday;
 
   const year = refDate.getFullYear();
   const monthIdx = refDate.getMonth();
   const daysInMonth = new Date(year, monthIdx + 1, 0).getDate();
-  const todayISO = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  const todayDay = now.getDate();
+  const todayISO = `${effectiveToday.getFullYear()}-${String(effectiveToday.getMonth() + 1).padStart(2, '0')}-${String(effectiveToday.getDate()).padStart(2, '0')}`;
+  const todayDay = effectiveToday.getDate();
 
   useEffect(() => {
     const onCloudUpdated = () => setDataVersion((v) => v + 1);
@@ -233,7 +228,7 @@ export function PettyCashDailyTableBox({
       const matchingManual = manualEntries.filter(
         (x) =>
           x.date === dateStr &&
-          (!outletFilter || !x.outlet || x.outlet === outletFilter),
+          (!outletFilter || (x.outlet?.trim() || '') === outletFilter),
       );
       const formBucket = formMap.get(dateStr);
 
@@ -458,6 +453,19 @@ export function PettyCashDailyTableBox({
           </div>
         </div>
       )}
+
+      <div className="border-b border-slate-800 bg-[#0b1222] px-3.5 py-2.5">
+        <div className="text-[11px] font-extrabold tracking-wide text-[#fbbf24] uppercase">
+          {period === 'harian'
+            ? `REKAP PATTY CASH HARIAN (TGL 1 s/d ${todayDay} ${refDate.toLocaleString('id-ID', { month: 'short' }).toUpperCase()} ${year})`
+            : period === 'mingguan'
+              ? `REKAP PATTY CASH HARIAN & MINGGUAN (${refDate.toLocaleString('id-ID', { month: 'long', year: 'numeric' }).toUpperCase()})`
+              : period === 'tahunan'
+                ? `DETAIL PATTY CASH BULAN BERJALAN (${refDate.toLocaleString('id-ID', { month: 'long', year: 'numeric' }).toUpperCase()})`
+                : `REKAP PATTY CASH BULANAN (${refDate.toLocaleString('id-ID', { month: 'long', year: 'numeric' }).toUpperCase()})`}
+          {outletFilter ? ` · ${outletFilter}` : ''}
+        </div>
+      </div>
 
       <div className="max-h-[600px] overflow-auto">
         <table className="w-full min-w-[1040px] border-collapse text-center text-[11px] text-[#cbd5e1]">

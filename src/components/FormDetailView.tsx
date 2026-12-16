@@ -41,7 +41,7 @@ import {
   type MtdBudgetPeriodData,
 } from '../utils/mtdBudgetPeriod';
 import {
-  BACKUP_DISCOUNT_VAL_INDEX,
+  BANK_DISCOUNT_VAL_INDEX,
   computeAnalytics,
   getActiveSessionUser,
   loadAllSubmissions,
@@ -103,7 +103,7 @@ export function FormDetailView({
   const [values, setValues] = useState<string[]>(() =>
     menu.id === 'dailyRevenue'
       ? createInitialDailyRevenueValues(
-          Math.max((menu.fields ?? []).length, BACKUP_DISCOUNT_VAL_INDEX + 1),
+          Math.max((menu.fields ?? []).length, BANK_DISCOUNT_VAL_INDEX + 1),
           undefined,
           lockedOutlet || defaultOutlet,
         )
@@ -145,7 +145,7 @@ export function FormDetailView({
           ? Math.max(
               (menu.fields ?? []).length,
               editingRecord.vals?.length ?? 0,
-              BACKUP_DISCOUNT_VAL_INDEX + 1,
+              BANK_DISCOUNT_VAL_INDEX + 1,
             )
           : (menu.fields ?? []).length;
       const loadedVals = Array.from(
@@ -194,7 +194,7 @@ export function FormDetailView({
             ? Math.max(
                 (menu.fields ?? []).length,
                 parsed.vals?.length ?? 0,
-                BACKUP_DISCOUNT_VAL_INDEX + 1,
+                BANK_DISCOUNT_VAL_INDEX + 1,
               )
             : (menu.fields ?? []).length;
         const loadedValues = Array.from({ length: targetFieldLength }, (_, idx) => {
@@ -266,7 +266,7 @@ export function FormDetailView({
         setValues(
           menu.id === 'dailyRevenue'
             ? createInitialDailyRevenueValues(
-                Math.max((menu.fields ?? []).length, BACKUP_DISCOUNT_VAL_INDEX + 1),
+                Math.max((menu.fields ?? []).length, BANK_DISCOUNT_VAL_INDEX + 1),
                 todayStr,
                 defaultOutlet,
               )
@@ -282,7 +282,7 @@ export function FormDetailView({
       setValues(
         menu.id === 'dailyRevenue'
           ? createInitialDailyRevenueValues(
-              Math.max((menu.fields ?? []).length, BACKUP_DISCOUNT_VAL_INDEX + 1),
+              Math.max((menu.fields ?? []).length, BANK_DISCOUNT_VAL_INDEX + 1),
               todayStr,
               defaultOutlet,
             )
@@ -436,7 +436,7 @@ export function FormDetailView({
     setValues(
       menu.id === 'dailyRevenue'
         ? createInitialDailyRevenueValues(
-            Math.max((menu.fields ?? []).length, BACKUP_DISCOUNT_VAL_INDEX + 1),
+            Math.max((menu.fields ?? []).length, BANK_DISCOUNT_VAL_INDEX + 1),
             todayStr,
             defaultOutlet,
           )
@@ -590,7 +590,7 @@ export function FormDetailView({
     setValues(
       menu.id === 'dailyRevenue'
         ? createInitialDailyRevenueValues(
-            Math.max((menu.fields ?? []).length, BACKUP_DISCOUNT_VAL_INDEX + 1),
+            Math.max((menu.fields ?? []).length, BANK_DISCOUNT_VAL_INDEX + 1),
             todayStr,
             defaultOutlet,
           )

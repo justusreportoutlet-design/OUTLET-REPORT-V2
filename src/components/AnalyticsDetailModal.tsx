@@ -1024,11 +1024,20 @@ export function AnalyticsDetailModal({
               />
 
               {(() => {
+                const bankDiscountNames: string[] = [];
+                const seenBankLower = new Set<string>();
                 const customDiscountNames: string[] = [];
                 const seenLower = new Set<string>();
                 const normalizeKey = (val: string) =>
                   val.trim().replace(/\s+/g, ' ').toLowerCase();
                 for (const card of outletPeriodData.cards) {
+                  for (const bItem of card.bankBreakdown) {
+                    const key = normalizeKey(bItem.name);
+                    if (!seenBankLower.has(key)) {
+                      seenBankLower.add(key);
+                      bankDiscountNames.push(bItem.name);
+                    }
+                  }
                   for (const item of card.backupBreakdown) {
                     const key = normalizeKey(item.name);
                     if (!seenLower.has(key)) {
@@ -1059,6 +1068,7 @@ export function AnalyticsDetailModal({
                         'DBS',
                         'MEMBERSHIP',
                         'SATISFACTION',
+                        ...bankDiscountNames.map((n) => n.toUpperCase()),
                         ...customDiscountNames.map((n) => n.toUpperCase()),
                         'TOTAL',
                       ]}
@@ -1072,6 +1082,9 @@ export function AnalyticsDetailModal({
                           { text: formatRupiah(row.discDBS) },
                           { text: formatRupiah(row.discMember) },
                           { text: formatRupiah(row.discSatisfaction) },
+                          ...bankDiscountNames.map((bName) => ({
+                            text: formatRupiah(findCustomAmount(row.bankBreakdown, bName)),
+                          })),
                           ...customDiscountNames.map((dName) => ({
                             text: formatRupiah(findCustomAmount(row.backupBreakdown, dName)),
                           })),
@@ -1089,6 +1102,14 @@ export function AnalyticsDetailModal({
                         { text: formatRupiah(outletPeriodData.totals.totalDiscDBS) },
                         { text: formatRupiah(outletPeriodData.totals.totalDiscMember) },
                         { text: formatRupiah(outletPeriodData.totals.totalDiscSatisfaction) },
+                        ...bankDiscountNames.map((bName) => ({
+                          text: formatRupiah(
+                            outletPeriodData.cards.reduce(
+                              (sum, c) => sum + findCustomAmount(c.bankBreakdown, bName),
+                              0,
+                            ),
+                          ),
+                        })),
                         ...customDiscountNames.map((dName) => ({
                           text: formatRupiah(
                             outletPeriodData.cards.reduce(
@@ -1103,6 +1124,44 @@ export function AnalyticsDetailModal({
                         },
                       ]}
                     />
+
+                    {bankDiscountNames.length > 0 && (
+                      <ModalCategoryTable
+                        title={`RINCIAN DISCOUNT BANK · ${pTag}`}
+                        columns={['OUTLET', 'NAMA BANK', 'COVER (PAX)', 'NOMINAL']}
+                        rows={outletPeriodData.cards.flatMap((row) =>
+                          row.bankBreakdown.map((item, bIdx) => ({
+                            key: `disc-bank-${period}-${row.name}-${bIdx}-${item.name}`,
+                            cells: [
+                              { text: row.name },
+                              { text: item.name },
+                              { text: item.cover.toLocaleString('id-ID') },
+                              {
+                                text: formatRupiah(item.amount),
+                                className: 'font-bold text-[#DC2626]',
+                              },
+                            ],
+                          })),
+                        )}
+                        totalRow={[
+                          { text: 'TOTAL DISCOUNT BANK' },
+                          { text: '-' },
+                          {
+                            text: outletPeriodData.cards
+                              .reduce(
+                                (sum, c) =>
+                                  sum + c.bankBreakdown.reduce((s, b) => s + b.cover, 0),
+                                0,
+                              )
+                              .toLocaleString('id-ID'),
+                          },
+                          {
+                            text: formatRupiah(outletPeriodData.totals.totalDiscBank),
+                            className: 'text-[#DC2626]',
+                          },
+                        ]}
+                      />
+                    )}
 
                     {customDiscountNames.length > 0 && (
                       <ModalCategoryTable

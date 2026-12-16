@@ -125,12 +125,31 @@ export function AnalyticsDashboard({
     [records, selectedOutlet, now, budgetVersion, dateRange],
   );
 
+  const effectiveTodayLabel = useMemo(() => {
+    const iso = summary.effectiveTodayISO;
+    const dt = new Date(
+      Number(iso.slice(0, 4)),
+      Number(iso.slice(5, 7)) - 1,
+      Number(iso.slice(8, 10)),
+    );
+    return Number.isNaN(dt.getTime())
+      ? formattedDate
+      : dt.toLocaleDateString('id-ID', {
+          day: '2-digit',
+          month: 'long',
+          year: 'numeric',
+        });
+  }, [summary.effectiveTodayISO, formattedDate]);
+
   const outletOptions = useMemo(() => {
     const merged = new Set<string>([...OUTLETS, ...summary.outlets]);
     return Array.from(merged);
   }, [summary.outlets]);
 
-  const currentPeriod = useMemo(() => getCurrentMtdPeriod(now), [now]);
+  const currentPeriod = useMemo(
+    () => getCurrentMtdPeriod(new Date(summary.effectiveTodayISO + 'T00:00:00')),
+    [summary.effectiveTodayISO],
+  );
 
   const targetOutlets = useMemo(
     () => (selectedOutlet === 'ALL' ? outletOptions : [selectedOutlet]),
@@ -223,7 +242,7 @@ export function AnalyticsDashboard({
             Dashboard Analitik
           </h1>
           <p className="mt-0.5 text-xs font-medium text-slate-500 tabular-nums">
-            {formattedDate} · {activeOutletLabel}
+            {effectiveTodayLabel} · {activeOutletLabel}
           </p>
         </div>
 
@@ -271,15 +290,15 @@ export function AnalyticsDashboard({
         >
           <span className="inline-flex items-center gap-1.5 font-semibold">
             <Lock className="h-3.5 w-3.5 shrink-0" />
-            INPUT UNTUK: <b>{inputOutlet.trim()}</b>
+            LOGIN OUTLET: <b>{inputOutlet.trim()}</b>
           </span>
           <span className="text-slate-400">|</span>
           <span className="inline-flex items-center gap-1.5 font-semibold">
             <Eye className="h-3.5 w-3.5 shrink-0" />
-            LIHAT DATA: <b id="viewOutletLabel">{activeOutletLabel}</b>
+            DASHBOARD: <b id="viewOutletLabel">{activeOutletLabel}</b>
           </span>
           <span className="text-[11px] font-medium text-slate-600">
-            - Input outlet lain terkunci, lihat data boleh pindah outlet
+            - Dashboard menampilkan seluruh outlet; laporan di menu hanya menampilkan outlet {inputOutlet.trim()}
           </span>
         </div>
       )}
@@ -574,7 +593,7 @@ export function AnalyticsDashboard({
 
         {/* TODAY FB REVENUE */}
         <SectionBand
-          title="TODAY FB REVENUE"
+          title={`TODAY FB REVENUE · ${effectiveTodayLabel}`}
           bgClass="bg-[#F0FDF4]"
           textClass="text-emerald-800"
           icon={<TrendingUp className="h-3.5 w-3.5 text-emerald-600" />}
@@ -700,22 +719,24 @@ export function AnalyticsDashboard({
             MTD Patty Cash
           </h2>
         </div>
-        <MetricRow label="MTD Patty Cash" value={formatRupiah(summary.mtdPattyCash)} />
-        <MetricRow label="Expenses" value={formatRupiah(summary.mtdPattyExpenses)} />
         <MetricRow
-          label="Today Expenses"
+          label="Today Patty Cash Expense"
           value={formatRupiah(summary.todayPattyExpenses)}
+        />
+        <MetricRow
+          label="MTD Patty Cash Expense"
+          value={formatRupiah(summary.mtdPattyExpenses)}
         />
         <MetricRow
           label={
             summary.pattyCashPercent !== null
-              ? `Budget Patty Cash (${summary.pattyCashPercent}% MTD Rev)`
-              : 'Budget Patty Cash'
+              ? `MTD Patty Cash Budget (${summary.pattyCashPercent}% MTD Rev)`
+              : 'MTD Patty Cash Budget'
           }
           value={formatRupiah(summary.budgetPattyCash)}
         />
         <MetricRow
-          label="Remaining Budget"
+          label="Remaining Patty Cash Budget"
           value={formatRupiah(summary.remainingPattyBudget)}
           tone={summary.remainingPattyBudget < 0 ? 'negative' : 'positive'}
         />

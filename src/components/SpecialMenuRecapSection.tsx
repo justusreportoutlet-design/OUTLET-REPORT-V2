@@ -19,9 +19,11 @@ import {
   matchesReportDateRange,
   matchesReportPeriod,
   parseNumericInput,
+  resolveEffectiveTodayDate,
   type EyeReportPeriod,
   type ReportDateRange,
 } from '../utils/analytics';
+import { useCurrentDayDate } from '../utils/useCurrentDayDate';
 
 export type SpecialRecapMenuId =
   | 'cityLedger'
@@ -112,6 +114,8 @@ export function DailySpecialRecapEyeTable({
   const meta =
     SPECIAL_MENUS.find((m) => m.id === menuId) ?? SPECIAL_MENUS[0];
 
+  const liveNow = useCurrentDayDate();
+
   const {
     periodBadge,
     rows,
@@ -124,7 +128,7 @@ export function DailySpecialRecapEyeTable({
     periodTotal,
     footerLabel,
   } = useMemo(() => {
-    const now = new Date();
+    const now = resolveEffectiveTodayDate(liveNow, dateRange);
     const y = now.getFullYear();
     const m = now.getMonth();
     const days = new Date(y, m + 1, 0).getDate();
@@ -145,7 +149,7 @@ export function DailySpecialRecapEyeTable({
       return true;
     });
 
-    // Front summary: always Today & MTD
+    // Front summary: Today (tanggal berjalan / tanggal terpilih) & MTD (atau rentang filter)
     let todaySum = 0;
     let todayEntries = 0;
     let mtdSum = 0;
@@ -157,7 +161,10 @@ export function DailySpecialRecapEyeTable({
         todaySum += nominal;
         todayEntries += 1;
       }
-      if (rec.date?.startsWith(currentMonthPrefix)) {
+      const inMtdScope = dateRange
+        ? matchesReportDateRange(rec.date, dateRange)
+        : rec.date?.startsWith(currentMonthPrefix);
+      if (inMtdScope) {
         mtdSum += nominal;
         mtdEntries += 1;
       }
@@ -368,7 +375,7 @@ export function DailySpecialRecapEyeTable({
       periodTotal: periodSum,
       footerLabel: totalTitle,
     };
-  }, [records, menuId, outletFilter, period, dateRange]);
+  }, [records, menuId, outletFilter, period, dateRange, liveNow]);
 
   const showOutletSubtext = !outletFilter || outletFilter === 'ALL';
 
@@ -504,24 +511,53 @@ export function DailySpecialRecapEyeTable({
         </div>
 
         {weeklySummary.length > 0 && (
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {weeklySummary.map((wk) => (
-              <div
-                key={`sp-wk-${wk.weekNum}`}
-                className="rounded-xl border border-slate-200/80 bg-[#F4F5F9] p-2.5"
-              >
-                <div className="flex items-center justify-between text-[10px] font-extrabold text-[#1E2A8A] uppercase">
-                  <span>{wk.label}</span>
-                  <span className="text-slate-500">{wk.rangeLabel}</span>
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {weeklySummary.map((wk) => (
+                <div
+                  key={`sp-wk-${wk.weekNum}`}
+                  className="rounded-xl border border-slate-200/80 bg-[#F4F5F9] p-2.5"
+                >
+                  <div className="flex items-center justify-between text-[10px] font-extrabold text-[#1E2A8A] uppercase">
+                    <span>{wk.label}</span>
+                    <span className="text-slate-500">{wk.rangeLabel}</span>
+                  </div>
+                  <div className="mt-1 font-mono text-sm font-black text-slate-900 tabular-nums">
+                    {formatRupiah(wk.total)}
+                  </div>
+                  <div className="text-[10px] font-medium text-slate-500 tabular-nums">
+                    {wk.count} data
+                  </div>
                 </div>
-                <div className="mt-1 font-mono text-sm font-black text-slate-900 tabular-nums">
-                  {formatRupiah(wk.total)}
-                </div>
-                <div className="text-[10px] font-medium text-slate-500 tabular-nums">
-                  {wk.count} data
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
+            <div className="overflow-x-auto rounded-xl border border-slate-200/80">
+              <table className="w-full min-w-[420px] border-collapse text-right text-xs">
+                <thead>
+                  <tr className="bg-[#1E2A8A] text-[11px] font-bold tracking-wider text-white uppercase">
+                    <th className="px-3 py-2 text-left whitespace-nowrap">MINGGU (WEEK 1 – 4)</th>
+                    <th className="px-3 py-2 text-right whitespace-nowrap">JUMLAH DATA</th>
+                    <th className="px-3 py-2 text-right whitespace-nowrap">TOTAL NOMINAL</th>
+                  </tr>
+                </thead>
+                <tbody className="font-mono tabular-nums text-slate-800">
+                  {weeklySummary.map((wk) => (
+                    <tr
+                      key={`sp-wk-row-${wk.weekNum}`}
+                      className="border-b border-slate-100 even:bg-[#F4F5F9] last:border-b-0"
+                    >
+                      <td className="px-3 py-2 text-left font-sans font-bold text-[#1E2A8A]">
+                        {wk.label} ({wk.rangeLabel})
+                      </td>
+                      <td className="px-3 py-2">{wk.count.toLocaleString('id-ID')}</td>
+                      <td className="px-3 py-2 font-bold text-[#1E2A8A]">
+                        {formatRupiah(wk.total)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 
@@ -556,6 +592,17 @@ export function DailySpecialRecapEyeTable({
         )}
 
         <div className="overflow-x-auto rounded-xl border border-slate-200/80">
+          <div className="border-b border-slate-200/80 bg-[#EEF2FF] px-3 py-2 text-[11px] font-extrabold tracking-wide text-[#1E2A8A] uppercase">
+            {dateRange
+              ? `TABEL REKAP ${meta.label} (${formatDateRangeLabelID(dateRange)})`
+              : period === 'harian'
+                ? `TABEL REKAP HARIAN ${meta.label}`
+                : period === 'mingguan'
+                  ? `DETAIL TRANSAKSI MINGGUAN ${meta.label}`
+                  : period === 'bulanan'
+                    ? `TABEL REKAP BULANAN ${meta.label}`
+                    : `DETAIL TRANSAKSI TAHUNAN ${meta.label}`}
+          </div>
           <table className="w-full min-w-[780px] border-collapse text-right text-xs">
             <thead>
               <tr className="bg-[#1E2A8A] text-[11px] font-bold tracking-wider text-white uppercase">

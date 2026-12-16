@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   BarChart3,
   Bike,
-  Eye,
   FilePlus2,
   Gem,
   Landmark,
@@ -24,6 +23,7 @@ import {
 import type { SubmissionRecord } from '../types/report';
 import {
   BACKUP_DISCOUNT_VAL_INDEX,
+  BANK_DISCOUNT_VAL_INDEX,
   EYE_REPORT_PERIODS,
   MONTH_NAMES_ID,
   REPORT_FILTER_EVENT,
@@ -31,8 +31,10 @@ import {
   buildWaLunchText,
   computeAnalytics,
   computeBackupDiscountTotals,
+  computeBankDiscountTotals,
   computeOutletPeriodData,
   computeRevenueExtraProjection,
+  extractDailyRevenueDiscountBreakdown,
   formatDateRangeLabelID,
   formatRupiah,
   formatWaLunchDateStr,
@@ -47,6 +49,7 @@ import {
   matchesReportDateRange,
   matchesReportPeriod,
   parseNumericInput,
+  resolveEffectiveTodayDate,
   resolveForecastRefDate,
   setReportDateFilter,
   type EyeReportPeriod,
@@ -64,14 +67,20 @@ import {
 import { useCurrentDayDate } from '../utils/useCurrentDayDate';
 import { GsiRegionalReportBox } from './GsiRegionalReportBox';
 import { MenuIcon } from './MenuIcon';
-import { ManpowerTableSection } from './ManpowerTableSection';
+import {
+  ManpowerTableSection,
+  getManpowerSummary,
+} from './ManpowerTableSection';
 import { PettyCashDailyTableBox } from './PettyCashDailyTableBox';
 import { ReportDateFilterBar } from './ReportDateFilterBar';
 import {
   DailySpecialRecapEyeTable,
   isSpecialRecapMenuId,
 } from './SpecialMenuRecapSection';
-import { WeeklyOvertimeSection } from './WeeklyOvertimeSection';
+import {
+  WeeklyOvertimeSection,
+  loadOvertimeSummary,
+} from './WeeklyOvertimeSection';
 
 interface ReportViewProps {
   menu: MenuDefinition;
@@ -206,10 +215,14 @@ export function ReportView({
   onEditRecord,
   onDataChange,
 }: ReportViewProps) {
+  const lockedOutlet = defaultOutlet.trim();
   const [records, setRecords] = useState<SubmissionRecord[]>(() =>
     loadReportsForMenu(menu.id),
   );
-  const [outletFilter, setOutletFilter] = useState<string>(() => readSavedViewOutlet());
+  const [manualOutletFilter, setManualOutletFilter] = useState<string>(() =>
+    readSavedViewOutlet(),
+  );
+  const outletFilter = lockedOutlet || manualOutletFilter;
   const [dateFilter, setDateFilter] = useState('');
   const [period, setPeriod] = useState<EyeReportPeriod>('bulanan');
   const [copiedWaLunch, setCopiedWaLunch] = useState(false);
@@ -233,35 +246,48 @@ export function ReportView({
     };
   }, [menu.id]);
 
+  const effectiveToday = useMemo(
+    () => resolveEffectiveTodayDate(now, dateRange, dateFilter),
+    [now, dateRange, dateFilter],
+  );
+
   const isSpecialMenu = isSpecialRecapMenuId(menu.id);
   const isPattyCash = menu.id === 'pettyCash';
   const isDailyRevenue = menu.id === 'dailyRevenue';
+  const isMtdBudgetMenu = menu.id === 'mtdBudgetMenu';
   const isGsi = menu.id === 'gsi';
   const isGoogleReview = menu.id === 'googleReview';
   const isManPower = menu.id === 'manPower';
   const isOvertime = menu.id === 'overtime';
 
+  const scopedMenuRecords = useMemo(() => {
+    if (!outletFilter) return records;
+    return records.filter((r) => (r.outlet ?? '').trim() === outletFilter);
+  }, [records, outletFilter]);
+
   const filteredRecords = useMemo(() => {
-    return records
+    return scopedMenuRecords
       .filter((r) => {
-        const matchOutlet = !outletFilter || r.outlet === outletFilter;
         const matchDate = dateRange
           ? matchesReportDateRange(r.date, dateRange)
           : dateFilter
             ? r.date === dateFilter
             : isSpecialMenu
               ? true
-              : matchesReportPeriod(r.date, period, now);
-        return matchOutlet && matchDate;
+              : matchesReportPeriod(r.date, period, effectiveToday);
+        return matchDate;
       })
       .slice()
       .sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.ts - b.ts);
-  }, [records, outletFilter, dateFilter, dateRange, isSpecialMenu, period, now]);
+  }, [scopedMenuRecords, dateFilter, dateRange, isSpecialMenu, period, effectiveToday]);
 
   const allRecordsForPeriod = useMemo(() => {
     void records;
-    return loadAllSubmissions();
-  }, [records]);
+    const all = loadAllSubmissions();
+    return outletFilter
+      ? all.filter((r) => (r.outlet ?? '').trim() === outletFilter)
+      : all;
+  }, [records, outletFilter]);
 
   const effectivePeriodRecords = useMemo(() => {
     if (dateRange) {
@@ -293,11 +319,11 @@ export function ReportView({
         effectivePeriodRecords,
         targetOutlets,
         activePeriodForCalc,
-        now,
+        effectiveToday,
         pattyCashCap,
         dateRange,
       ),
-    [effectivePeriodRecords, targetOutlets, activePeriodForCalc, now, pattyCashCap, dateRange],
+    [effectivePeriodRecords, targetOutlets, activePeriodForCalc, effectiveToday, pattyCashCap, dateRange],
   );
 
   const handleDelete = (ts: number) => {
@@ -350,11 +376,8 @@ export function ReportView({
       const vals = r.vals ?? [];
       const lc = parseNumericInput(vals[2]);
       const lr = parseNumericInput(vals[1]);
-      const ld = parseNumericInput(vals[3]);
-
       const closingC = parseNumericInput(vals[12]);
       const closingR = parseNumericInput(vals[11]);
-      const closingD = parseNumericInput(vals[13]);
 
       const dc =
         (vals[5] ?? '').trim() !== ''
@@ -368,16 +391,13 @@ export function ReportView({
           : closingR > 0
             ? Math.max(0, closingR - lr)
             : 0;
-      const dd =
-        (vals[6] ?? '').trim() !== ''
-          ? parseNumericInput(vals[6])
-          : closingD > 0
-            ? Math.max(0, closingD - ld)
-            : 0;
 
+      const discBreakdown = extractDailyRevenueDiscountBreakdown(r);
+      const ld = discBreakdown.lunchTotal;
+      const dd = discBreakdown.dinnerTotal;
       const tc = closingC > 0 ? closingC : lc + dc;
       const tr = closingR > 0 ? closingR : lr + dr;
-      const td = closingD > 0 ? closingD : ld + dd;
+      const td = discBreakdown.total;
 
       const lac = lc ? Math.round(lr / lc) : 0;
       const dac = dc ? Math.round(dr / dc) : 0;
@@ -423,7 +443,7 @@ export function ReportView({
 
   const weeklySummaryData = useMemo(() => {
     if (dateRange || dateFilter || period !== 'mingguan') return null;
-    const weeks = getMonthWeekRanges(now);
+    const weeks = getMonthWeekRanges(effectiveToday);
     return weeks.map((wk) => {
       const wkRecs = filteredRecords.filter(
         (r) => getMonthWeekNumber(r.date) === wk.weekNum,
@@ -438,10 +458,8 @@ export function ReportView({
           const vals = r.vals ?? [];
           const lRev = parseNumericInput(vals[1]);
           const lCov = parseNumericInput(vals[2]);
-          const lDsc = parseNumericInput(vals[3]);
           const cRev = parseNumericInput(vals[11]);
           const cCov = parseNumericInput(vals[12]);
-          const cDsc = parseNumericInput(vals[13]);
           const dRev =
             (vals[4] ?? '').trim() !== ''
               ? parseNumericInput(vals[4])
@@ -454,17 +472,11 @@ export function ReportView({
               : cCov > 0
                 ? Math.max(0, cCov - lCov)
                 : 0;
-          const dDsc =
-            (vals[6] ?? '').trim() !== ''
-              ? parseNumericInput(vals[6])
-              : cDsc > 0
-                ? Math.max(0, cDsc - lDsc)
-                : 0;
           lr += lRev;
           dr += dRev;
           tc += cCov > 0 ? cCov : lCov + dCov;
           tr += cRev > 0 ? cRev : lRev + dRev;
-          td += cDsc > 0 ? cDsc : lDsc + dDsc;
+          td += extractDailyRevenueDiscountBreakdown(r).total;
         }
         return {
           ...wk,
@@ -530,15 +542,37 @@ export function ReportView({
         grAvg: null as number | null,
       };
     });
-  }, [dateRange, dateFilter, period, now, filteredRecords, isDailyRevenue, isGoogleReview, isPattyCash, menu.fields]);
+  }, [dateRange, dateFilter, period, effectiveToday, filteredRecords, isDailyRevenue, isGoogleReview, isPattyCash, menu.fields]);
 
   const yearlySummaryData = useMemo(() => {
     if (dateRange || dateFilter || period !== 'tahunan') return null;
-    const yr = String(now.getFullYear());
+    const yr = String(effectiveToday.getFullYear());
     const numericFieldIdx = (menu.fields ?? []).findIndex(
       (f) => f.inputMode === 'numeric' && /nominal|biaya|target|actual/i.test(f.label),
     );
     const nomIdx = isPattyCash ? 2 : numericFieldIdx;
+
+    let manualPattyRows: Array<{
+      date?: string;
+      outlet?: string;
+      commodity?: number;
+      nonCommodity?: number;
+      maintenance?: number;
+      atk?: number;
+      asset?: number;
+      casual?: number;
+      pettyLain?: number;
+      thirdParty?: number;
+    }> = [];
+    if (isPattyCash) {
+      try {
+        const raw = localStorage.getItem('data_pettyCash');
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) manualPattyRows = parsed;
+      } catch {
+        manualPattyRows = [];
+      }
+    }
 
     return MONTH_NAMES_ID.map((monthName, mIdx) => {
       const prefix = `${yr}-${String(mIdx + 1).padStart(2, '0')}`;
@@ -553,10 +587,8 @@ export function ReportView({
           const vals = r.vals ?? [];
           const lRev = parseNumericInput(vals[1]);
           const lCov = parseNumericInput(vals[2]);
-          const lDsc = parseNumericInput(vals[3]);
           const cRev = parseNumericInput(vals[11]);
           const cCov = parseNumericInput(vals[12]);
-          const cDsc = parseNumericInput(vals[13]);
           const dRev =
             (vals[4] ?? '').trim() !== ''
               ? parseNumericInput(vals[4])
@@ -569,17 +601,11 @@ export function ReportView({
               : cCov > 0
                 ? Math.max(0, cCov - lCov)
                 : 0;
-          const dDsc =
-            (vals[6] ?? '').trim() !== ''
-              ? parseNumericInput(vals[6])
-              : cDsc > 0
-                ? Math.max(0, cDsc - lDsc)
-                : 0;
           lr += lRev;
           dr += dRev;
           tc += cCov > 0 ? cCov : lCov + dCov;
           tr += cRev > 0 ? cRev : lRev + dRev;
-          td += cDsc > 0 ? cDsc : lDsc + dDsc;
+          td += extractDailyRevenueDiscountBreakdown(r).total;
         }
         return {
           monthName,
@@ -622,13 +648,36 @@ export function ReportView({
           grAvg: grTotal > 0 ? pts / grTotal : null,
         };
       }
-      const nominal =
+      let nominal =
         nomIdx >= 0
           ? moRecs.reduce((s, r) => s + parseNumericInput(r.vals?.[nomIdx]), 0)
           : 0;
+      let count = moRecs.length;
+      if (isPattyCash) {
+        const manualMo = manualPattyRows.filter(
+          (x) =>
+            x.date?.startsWith(prefix) &&
+            (!outletFilter || (x.outlet?.trim() || '') === outletFilter),
+        );
+        for (const mRow of manualMo) {
+          const sumCols =
+            (Number(mRow.commodity ?? 0) || 0) +
+            (Number(mRow.nonCommodity ?? 0) || 0) +
+            (Number(mRow.maintenance ?? 0) || 0) +
+            (Number(mRow.atk ?? 0) || 0) +
+            (Number(mRow.asset ?? 0) || 0) +
+            (Number(mRow.casual ?? 0) || 0) +
+            (Number(mRow.pettyLain ?? 0) || 0) +
+            (Number(mRow.thirdParty ?? 0) || 0);
+          if (sumCols > 0) {
+            nominal += sumCols;
+            count += 1;
+          }
+        }
+      }
       return {
         monthName,
-        count: moRecs.length,
+        count,
         lr: 0,
         dr: 0,
         tc: 0,
@@ -641,19 +690,784 @@ export function ReportView({
         grAvg: null as number | null,
       };
     });
-  }, [dateRange, dateFilter, period, now, filteredRecords, isDailyRevenue, isGoogleReview, isPattyCash, menu.fields]);
+  }, [dateRange, dateFilter, period, effectiveToday, filteredRecords, isDailyRevenue, isGoogleReview, isPattyCash, menu.fields, outletFilter]);
+
+  const dailyDateSummaryData = useMemo(() => {
+    if (dateRange || dateFilter || (period !== 'harian' && period !== 'bulanan')) {
+      return null;
+    }
+    const yr = effectiveToday.getFullYear();
+    const mo = effectiveToday.getMonth();
+    const monthPrefix = `${yr}-${String(mo + 1).padStart(2, '0')}`;
+    const daysInMonth = new Date(yr, mo + 1, 0).getDate();
+    const maxDay = period === 'harian' ? Math.max(1, effectiveToday.getDate()) : daysInMonth;
+    const mShort = effectiveToday.toLocaleString('id-ID', { month: 'short' });
+    const dayNames = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+
+    const rows: Array<{
+      dateISO: string;
+      dayLabel: string;
+      dayName: string;
+      count: number;
+      lr: number;
+      dr: number;
+      tc: number;
+      tr: number;
+      tac: number;
+      td: number;
+      target: number;
+      stars: number[];
+      grTotal: number;
+      grAvg: number | null;
+    }> = [];
+
+    for (let d = 1; d <= maxDay; d++) {
+      const dateISO = `${monthPrefix}-${String(d).padStart(2, '0')}`;
+      const dayName = dayNames[new Date(yr, mo, d).getDay()];
+      const dayLabel = `${String(d).padStart(2, '0')} ${mShort}`;
+      const dayRecs = filteredRecords.filter((r) => r.date === dateISO);
+
+      let lr = 0;
+      let dr = 0;
+      let tc = 0;
+      let tr = 0;
+      let td = 0;
+      let target = 0;
+      const stars = [0, 0, 0, 0, 0];
+
+      if (isDailyRevenue) {
+        for (const r of dayRecs) {
+          const vals = r.vals ?? [];
+          const lRev = parseNumericInput(vals[1]);
+          const lCov = parseNumericInput(vals[2]);
+          const cRev = parseNumericInput(vals[11]);
+          const cCov = parseNumericInput(vals[12]);
+          const dRev =
+            (vals[4] ?? '').trim() !== ''
+              ? parseNumericInput(vals[4])
+              : cRev > 0
+                ? Math.max(0, cRev - lRev)
+                : 0;
+          const dCov =
+            (vals[5] ?? '').trim() !== ''
+              ? parseNumericInput(vals[5])
+              : cCov > 0
+                ? Math.max(0, cCov - lCov)
+                : 0;
+          target += parseNumericInput(vals[0]);
+          lr += lRev;
+          dr += dRev;
+          tc += cCov > 0 ? cCov : lCov + dCov;
+          tr += cRev > 0 ? cRev : lRev + dRev;
+          td += extractDailyRevenueDiscountBreakdown(r).total;
+        }
+        if (target === 0 && outletFilter) {
+          target = parseNumericInput(
+            getDailyTargetForDate(
+              loadMtdBudgetForDailyRevenue(outletFilter, effectiveToday),
+              dateISO,
+              effectiveToday,
+            ),
+          );
+        }
+      } else if (isGoogleReview) {
+        for (const r of dayRecs) {
+          for (const row of r.matrix?.values ?? []) {
+            for (let ci = 0; ci < 5; ci++) {
+              stars[ci] += Number(row?.[ci] ?? 0) || 0;
+            }
+          }
+        }
+      }
+
+      const grTotal = stars.reduce((a, b) => a + b, 0);
+      const pts = stars[0] * 5 + stars[1] * 4 + stars[2] * 3 + stars[3] * 2 + stars[4];
+
+      rows.push({
+        dateISO,
+        dayLabel,
+        dayName,
+        count: dayRecs.length,
+        lr,
+        dr,
+        tc,
+        tr,
+        tac: tc > 0 ? Math.round(tr / tc) : 0,
+        td,
+        target,
+        stars,
+        grTotal,
+        grAvg: grTotal > 0 ? pts / grTotal : null,
+      });
+    }
+
+    return rows;
+  }, [dateRange, dateFilter, period, effectiveToday, filteredRecords, isDailyRevenue, isGoogleReview, outletFilter]);
+
+  const mtdBudgetRecapTable = useMemo(() => {
+    if (!isMtdBudgetMenu) return null;
+    const yr = effectiveToday.getFullYear();
+    const mo = effectiveToday.getMonth();
+    const monthPrefix = `${yr}-${String(mo + 1).padStart(2, '0')}`;
+    const daysInMonth = new Date(yr, mo + 1, 0).getDate();
+    const mShort = effectiveToday.toLocaleString('id-ID', { month: 'short' });
+    const mLong = effectiveToday.toLocaleString('id-ID', { month: 'long' }).toUpperCase();
+    const dailyRevRecs = allRecordsForPeriod.filter((r) => r.menu === 'dailyRevenue');
+
+    const getDayActualRev = (dateISO: string) =>
+      dailyRevRecs
+        .filter((r) => r.date === dateISO)
+        .reduce((s, r) => {
+          const vals = r.vals ?? [];
+          const cr = parseNumericInput(vals[11]);
+          return s + (cr > 0 ? cr : parseNumericInput(vals[1]) + parseNumericInput(vals[4]));
+        }, 0);
+
+    const getDayTargetAmount = (dateISO: string, ref: Date) => {
+      if (outletFilter) {
+        return parseNumericInput(
+          getDailyTargetForDate(loadMtdBudgetPeriod(ref, outletFilter), dateISO, ref),
+        );
+      }
+      return OUTLETS.reduce(
+        (sum, o) =>
+          sum +
+          parseNumericInput(
+            getDailyTargetForDate(loadMtdBudgetPeriod(ref, o), dateISO, ref),
+          ),
+        0,
+      );
+    };
+
+    const currentBudgetData = loadMtdBudgetPeriod(effectiveToday, outletFilter);
+
+    if (!dateRange && !dateFilter && period === 'tahunan') {
+      const rows = MONTH_NAMES_ID.map((monthName, mIdx) => {
+        const ref = new Date(yr, mIdx, 1);
+        const prefix = `${yr}-${String(mIdx + 1).padStart(2, '0')}`;
+        const cfg = loadMtdBudgetPeriod(ref, outletFilter);
+        const mtdBudget = parseNumericInput(cfg.mtdBudget);
+        const targetSum = Object.values(cfg.daily ?? {}).reduce(
+          (s, v) => s + parseNumericInput(v),
+          0,
+        );
+        const actual = dailyRevRecs
+          .filter((r) => r.date?.startsWith(prefix))
+          .reduce((s, r) => {
+            const vals = r.vals ?? [];
+            const cr = parseNumericInput(vals[11]);
+            return s + (cr > 0 ? cr : parseNumericInput(vals[1]) + parseNumericInput(vals[4]));
+          }, 0);
+        const variance = actual - mtdBudget;
+        const ach = mtdBudget > 0 ? `${((actual / mtdBudget) * 100).toFixed(1)}%` : '-';
+        return {
+          key: `mb-yr-${mIdx}`,
+          cells: [
+            monthName,
+            formatRupiah(mtdBudget),
+            formatRupiah(targetSum),
+            formatRupiah(actual),
+            mtdBudget > 0 || actual > 0 ? formatRupiah(variance) : '-',
+            ach,
+          ],
+          mtdBudget,
+          targetSum,
+          actual,
+        };
+      });
+      const totB = rows.reduce((s, r) => s + r.mtdBudget, 0);
+      const totT = rows.reduce((s, r) => s + r.targetSum, 0);
+      const totA = rows.reduce((s, r) => s + r.actual, 0);
+      return {
+        currentBudgetData,
+        title: `REKAP TAHUNAN MTD BUDGET & TARGET (${yr})`,
+        headers: [
+          { label: 'BULAN', align: 'left' as const },
+          { label: 'MTD BUDGET' },
+          { label: 'TOTAL TARGET HARIAN' },
+          { label: 'ACTUAL REVENUE' },
+          { label: 'VARIANCE' },
+          { label: 'ACH', align: 'center' as const },
+        ],
+        rows: rows.map((r) => ({ key: r.key, cells: r.cells })),
+        footer: [
+          `TOTAL ${yr}`,
+          formatRupiah(totB),
+          formatRupiah(totT),
+          formatRupiah(totA),
+          formatRupiah(totA - totB),
+          totB > 0 ? `${((totA / totB) * 100).toFixed(1)}%` : '-',
+        ],
+      };
+    }
+
+    if (!dateRange && !dateFilter && period === 'mingguan') {
+      const weeks = getMonthWeekRanges(effectiveToday);
+      const rows = weeks.map((wk) => {
+        let tgt = 0;
+        let act = 0;
+        for (let d = wk.startDay; d <= Math.min(wk.endDay, daysInMonth); d++) {
+          const iso = `${monthPrefix}-${String(d).padStart(2, '0')}`;
+          tgt += getDayTargetAmount(iso, effectiveToday);
+          act += getDayActualRev(iso);
+        }
+        return {
+          key: `mb-wk-${wk.weekNum}`,
+          cells: [
+            `${wk.label} (${wk.rangeLabel})`,
+            formatRupiah(tgt),
+            formatRupiah(act),
+            tgt > 0 || act > 0 ? formatRupiah(act - tgt) : '-',
+            tgt > 0 ? `${((act / tgt) * 100).toFixed(1)}%` : '-',
+          ],
+          tgt,
+          act,
+        };
+      });
+      const totT = rows.reduce((s, r) => s + r.tgt, 0);
+      const totA = rows.reduce((s, r) => s + r.act, 0);
+      return {
+        currentBudgetData,
+        title: `REKAP MINGGUAN TARGET VS ACTUAL (${mLong} ${yr})`,
+        headers: [
+          { label: 'MINGGU', align: 'left' as const },
+          { label: 'TARGET MINGGUAN' },
+          { label: 'ACTUAL REVENUE' },
+          { label: 'VARIANCE' },
+          { label: 'ACH', align: 'center' as const },
+        ],
+        rows: rows.map((r) => ({ key: r.key, cells: r.cells })),
+        footer: [
+          'TOTAL MINGGUAN',
+          formatRupiah(totT),
+          formatRupiah(totA),
+          formatRupiah(totA - totT),
+          totT > 0 ? `${((totA / totT) * 100).toFixed(1)}%` : '-',
+        ],
+      };
+    }
+
+    const maxDay =
+      !dateRange && !dateFilter && period === 'harian'
+        ? Math.max(1, effectiveToday.getDate())
+        : daysInMonth;
+    const rows: Array<{ key: string; cells: Array<string | number>; tgt: number; act: number }> = [];
+    for (let d = 1; d <= maxDay; d++) {
+      const iso = `${monthPrefix}-${String(d).padStart(2, '0')}`;
+      if (dateRange && !matchesReportDateRange(iso, dateRange)) continue;
+      if (dateFilter && iso !== dateFilter) continue;
+      const tgt = getDayTargetAmount(iso, effectiveToday);
+      const act = getDayActualRev(iso);
+      rows.push({
+        key: `mb-day-${iso}`,
+        cells: [
+          `${String(d).padStart(2, '0')} ${mShort}`,
+          formatRupiah(tgt),
+          formatRupiah(act),
+          tgt > 0 || act > 0 ? formatRupiah(act - tgt) : '-',
+          tgt > 0 ? `${((act / tgt) * 100).toFixed(1)}%` : '-',
+        ],
+        tgt,
+        act,
+      });
+    }
+    const totT = rows.reduce((s, r) => s + r.tgt, 0);
+    const totA = rows.reduce((s, r) => s + r.act, 0);
+    return {
+      currentBudgetData,
+      title:
+        period === 'harian'
+          ? `REKAP HARIAN TARGET VS ACTUAL (1 s/d ${maxDay} ${mShort.toUpperCase()} ${yr})`
+          : `REKAP BULANAN TARGET VS ACTUAL (${mLong} ${yr})`,
+      headers: [
+        { label: 'TANGGAL', align: 'left' as const },
+        { label: 'TARGET HARIAN' },
+        { label: 'ACTUAL REVENUE' },
+        { label: 'VARIANCE' },
+        { label: 'ACH', align: 'center' as const },
+      ],
+      rows: rows.map((r) => ({ key: r.key, cells: r.cells })),
+      footer: [
+        period === 'harian' ? 'TOTAL HARIAN' : 'TOTAL BULANAN',
+        formatRupiah(totT),
+        formatRupiah(totA),
+        formatRupiah(totA - totT),
+        totT > 0 ? `${((totA / totT) * 100).toFixed(1)}%` : '-',
+      ],
+    };
+  }, [isMtdBudgetMenu, effectiveToday, allRecordsForPeriod, outletFilter, dateRange, dateFilter, period]);
+
+  const manpowerRecapTable = useMemo(() => {
+    if (!isManPower) return null;
+    const mpSum = getManpowerSummary(outletFilter);
+    const yr = effectiveToday.getFullYear();
+    const mo = effectiveToday.getMonth();
+    const monthPrefix = `${yr}-${String(mo + 1).padStart(2, '0')}`;
+    const daysInMonth = new Date(yr, mo + 1, 0).getDate();
+    const mShort = effectiveToday.toLocaleString('id-ID', { month: 'short' });
+    const mLong = effectiveToday.toLocaleString('id-ID', { month: 'long' }).toUpperCase();
+
+    const countStatus = (list: SubmissionRecord[]) => {
+      let hadir = 0;
+      let offIzin = 0;
+      for (const r of list) {
+        const status = (r.vals?.[2] ?? '').trim().toLowerCase();
+        if (status.includes('off') || status.includes('izin') || status.includes('sakit')) {
+          offIzin += 1;
+        } else {
+          hadir += 1;
+        }
+      }
+      return { hadir, offIzin, total: list.length };
+    };
+
+    if (!dateRange && !dateFilter && period === 'tahunan') {
+      const rows = MONTH_NAMES_ID.map((monthName, mIdx) => {
+        const prefix = `${yr}-${String(mIdx + 1).padStart(2, '0')}`;
+        const st = countStatus(filteredRecords.filter((r) => r.date?.startsWith(prefix)));
+        return {
+          key: `mp-yr-${mIdx}`,
+          cells: [monthName, mpSum.totalBudget, mpSum.totalActual, st.hadir, st.offIzin, st.total],
+          ...st,
+        };
+      });
+      return {
+        title: `REKAP MAN POWER TAHUNAN (${yr})`,
+        headers: [
+          { label: 'BULAN', align: 'left' as const },
+          { label: 'BUDGET ROSTER', align: 'center' as const },
+          { label: 'ACTUAL ROSTER', align: 'center' as const },
+          { label: 'SHIFT HADIR', align: 'center' as const },
+          { label: 'OFF / IZIN / SAKIT', align: 'center' as const },
+          { label: 'TOTAL INPUT', align: 'center' as const },
+        ],
+        rows: rows.map((r) => ({ key: r.key, cells: r.cells })),
+        footer: [
+          `TOTAL ${yr}`,
+          mpSum.totalBudget,
+          mpSum.totalActual,
+          rows.reduce((s, r) => s + r.hadir, 0),
+          rows.reduce((s, r) => s + r.offIzin, 0),
+          rows.reduce((s, r) => s + r.total, 0),
+        ],
+      };
+    }
+
+    if (!dateRange && !dateFilter && period === 'mingguan') {
+      const rows = getMonthWeekRanges(effectiveToday).map((wk) => {
+        const st = countStatus(
+          filteredRecords.filter((r) => getMonthWeekNumber(r.date) === wk.weekNum),
+        );
+        return {
+          key: `mp-wk-${wk.weekNum}`,
+          cells: [
+            `${wk.label} (${wk.rangeLabel})`,
+            mpSum.totalBudget,
+            mpSum.totalActual,
+            st.hadir,
+            st.offIzin,
+            st.total,
+          ],
+          ...st,
+        };
+      });
+      return {
+        title: `REKAP MAN POWER MINGGUAN (WEEK 1 – WEEK 4 · ${mLong})`,
+        headers: [
+          { label: 'MINGGU', align: 'left' as const },
+          { label: 'BUDGET ROSTER', align: 'center' as const },
+          { label: 'ACTUAL ROSTER', align: 'center' as const },
+          { label: 'SHIFT HADIR', align: 'center' as const },
+          { label: 'OFF / IZIN / SAKIT', align: 'center' as const },
+          { label: 'TOTAL INPUT', align: 'center' as const },
+        ],
+        rows: rows.map((r) => ({ key: r.key, cells: r.cells })),
+        footer: [
+          'TOTAL MINGGUAN',
+          mpSum.totalBudget,
+          mpSum.totalActual,
+          rows.reduce((s, r) => s + r.hadir, 0),
+          rows.reduce((s, r) => s + r.offIzin, 0),
+          rows.reduce((s, r) => s + r.total, 0),
+        ],
+      };
+    }
+
+    const maxDay =
+      !dateRange && !dateFilter && period === 'harian'
+        ? Math.max(1, effectiveToday.getDate())
+        : daysInMonth;
+    const rows = [];
+    for (let d = 1; d <= maxDay; d++) {
+      const iso = `${monthPrefix}-${String(d).padStart(2, '0')}`;
+      if (dateRange && !matchesReportDateRange(iso, dateRange)) continue;
+      if (dateFilter && iso !== dateFilter) continue;
+      const st = countStatus(filteredRecords.filter((r) => r.date === iso));
+      rows.push({
+        key: `mp-day-${iso}`,
+        cells: [
+          `${String(d).padStart(2, '0')} ${mShort}`,
+          mpSum.totalBudget,
+          mpSum.totalActual,
+          st.hadir,
+          st.offIzin,
+          st.total,
+        ],
+        ...st,
+      });
+    }
+    return {
+      title:
+        period === 'harian'
+          ? `REKAP MAN POWER HARIAN (1 s/d ${maxDay} ${mShort.toUpperCase()} ${yr})`
+          : `REKAP MAN POWER BULANAN (${mLong} ${yr})`,
+      headers: [
+        { label: 'TANGGAL', align: 'left' as const },
+        { label: 'BUDGET ROSTER', align: 'center' as const },
+        { label: 'ACTUAL ROSTER', align: 'center' as const },
+        { label: 'SHIFT HADIR', align: 'center' as const },
+        { label: 'OFF / IZIN / SAKIT', align: 'center' as const },
+        { label: 'TOTAL INPUT', align: 'center' as const },
+      ],
+      rows: rows.map((r) => ({ key: r.key, cells: r.cells })),
+      footer: [
+        period === 'harian' ? 'TOTAL HARIAN' : 'TOTAL BULANAN',
+        mpSum.totalBudget,
+        mpSum.totalActual,
+        rows.reduce((s, r) => s + r.hadir, 0),
+        rows.reduce((s, r) => s + r.offIzin, 0),
+        rows.reduce((s, r) => s + r.total, 0),
+      ],
+    };
+  }, [isManPower, outletFilter, effectiveToday, dateRange, dateFilter, period, filteredRecords]);
+
+  const overtimeRecapTable = useMemo(() => {
+    if (!isOvertime) return null;
+    const otData = loadOvertimeSummary(outletFilter, effectiveToday);
+    const yr = effectiveToday.getFullYear();
+    const mo = effectiveToday.getMonth();
+    const monthPrefix = `${yr}-${String(mo + 1).padStart(2, '0')}`;
+    const daysInMonth = new Date(yr, mo + 1, 0).getDate();
+    const mShort = effectiveToday.toLocaleString('id-ID', { month: 'short' });
+    const mLong = effectiveToday.toLocaleString('id-ID', { month: 'long' }).toUpperCase();
+
+    const calcRecMetrics = (list: SubmissionRecord[]) => {
+      let hours = 0;
+      let cost = 0;
+      for (const r of list) {
+        const h = parseNumericInput(r.vals?.[1]);
+        const rate = parseNumericInput(r.vals?.[2]) || otData.rate;
+        hours += h;
+        cost += h * rate;
+      }
+      return { count: list.length, hours, cost };
+    };
+
+    if (!dateRange && !dateFilter && period === 'mingguan') {
+      const rows = otData.weeks.map((w, idx) => {
+        const totH = w.service + w.bar + w.kitchen;
+        const est = totH * (otData.rate || 0);
+        const sisa = (w.budget || 0) - est;
+        return {
+          key: `ot-wk-${idx}`,
+          cells: [
+            `${w.label} (${w.range})`,
+            `${w.service} Jam`,
+            `${w.bar} Jam`,
+            `${w.kitchen} Jam`,
+            `${totH} Jam`,
+            formatRupiah(w.budget),
+            formatRupiah(est),
+            sisa < 0 ? `-${formatRupiah(Math.abs(sisa))}` : formatRupiah(sisa),
+          ],
+          w,
+          totH,
+          est,
+          sisa,
+        };
+      });
+      const totSvc = rows.reduce((s, r) => s + r.w.service, 0);
+      const totBar = rows.reduce((s, r) => s + r.w.bar, 0);
+      const totKit = rows.reduce((s, r) => s + r.w.kitchen, 0);
+      const totH = rows.reduce((s, r) => s + r.totH, 0);
+      const totB = rows.reduce((s, r) => s + (r.w.budget || 0), 0);
+      const totE = rows.reduce((s, r) => s + r.est, 0);
+      const totS = totB - totE;
+      return {
+        title: 'REKAP OVERTIME MINGGUAN (CUT OFF 26 – 25)',
+        headers: [
+          { label: 'MINGGU (CUT OFF)', align: 'left' as const },
+          { label: 'SERVICE', align: 'center' as const },
+          { label: 'BAR', align: 'center' as const },
+          { label: 'KITCHEN', align: 'center' as const },
+          { label: 'TOTAL JAM', align: 'center' as const },
+          { label: 'BUDGET OT' },
+          { label: 'ESTIMASI BIAYA' },
+          { label: 'SISA / VARIAN' },
+        ],
+        rows: rows.map((r) => ({ key: r.key, cells: r.cells })),
+        footer: [
+          'TOTAL MINGGUAN',
+          `${totSvc} Jam`,
+          `${totBar} Jam`,
+          `${totKit} Jam`,
+          `${totH} Jam`,
+          formatRupiah(totB),
+          formatRupiah(totE),
+          totS < 0 ? `-${formatRupiah(Math.abs(totS))}` : formatRupiah(totS),
+        ],
+      };
+    }
+
+    if (!dateRange && !dateFilter && period === 'tahunan') {
+      const rows = MONTH_NAMES_ID.map((monthName, mIdx) => {
+        const prefix = `${yr}-${String(mIdx + 1).padStart(2, '0')}`;
+        const m = calcRecMetrics(filteredRecords.filter((r) => r.date?.startsWith(prefix)));
+        return {
+          key: `ot-yr-${mIdx}`,
+          cells: [monthName, m.count, `${m.hours} Jam`, formatRupiah(m.cost)],
+          ...m,
+        };
+      });
+      return {
+        title: `REKAP OVERTIME TAHUNAN (${yr})`,
+        headers: [
+          { label: 'BULAN', align: 'left' as const },
+          { label: 'JUMLAH DATA', align: 'center' as const },
+          { label: 'TOTAL JAM LEMBUR', align: 'center' as const },
+          { label: 'ESTIMASI BIAYA' },
+        ],
+        rows: rows.map((r) => ({ key: r.key, cells: r.cells })),
+        footer: [
+          `TOTAL ${yr}`,
+          rows.reduce((s, r) => s + r.count, 0),
+          `${rows.reduce((s, r) => s + r.hours, 0)} Jam`,
+          formatRupiah(rows.reduce((s, r) => s + r.cost, 0)),
+        ],
+      };
+    }
+
+    const maxDay =
+      !dateRange && !dateFilter && period === 'harian'
+        ? Math.max(1, effectiveToday.getDate())
+        : daysInMonth;
+    const rows = [];
+    for (let d = 1; d <= maxDay; d++) {
+      const iso = `${monthPrefix}-${String(d).padStart(2, '0')}`;
+      if (dateRange && !matchesReportDateRange(iso, dateRange)) continue;
+      if (dateFilter && iso !== dateFilter) continue;
+      const m = calcRecMetrics(filteredRecords.filter((r) => r.date === iso));
+      rows.push({
+        key: `ot-day-${iso}`,
+        cells: [`${String(d).padStart(2, '0')} ${mShort}`, m.count, `${m.hours} Jam`, formatRupiah(m.cost)],
+        ...m,
+      });
+    }
+    return {
+      title:
+        period === 'harian'
+          ? `REKAP OVERTIME HARIAN (1 s/d ${maxDay} ${mShort.toUpperCase()} ${yr})`
+          : `REKAP OVERTIME BULANAN (${mLong} ${yr})`,
+      headers: [
+        { label: 'TANGGAL', align: 'left' as const },
+        { label: 'JUMLAH DATA', align: 'center' as const },
+        { label: 'TOTAL JAM LEMBUR', align: 'center' as const },
+        { label: 'ESTIMASI BIAYA' },
+      ],
+      rows: rows.map((r) => ({ key: r.key, cells: r.cells })),
+      footer: [
+        period === 'harian' ? 'TOTAL HARIAN' : 'TOTAL BULANAN',
+        rows.reduce((s, r) => s + r.count, 0),
+        `${rows.reduce((s, r) => s + r.hours, 0)} Jam`,
+        formatRupiah(rows.reduce((s, r) => s + r.cost, 0)),
+      ],
+    };
+  }, [isOvertime, outletFilter, effectiveToday, dateRange, dateFilter, period, filteredRecords]);
+
+  const genericPeriodRecap = useMemo(() => {
+    if (
+      isPattyCash ||
+      isSpecialMenu ||
+      isDailyRevenue ||
+      isGsi ||
+      isGoogleReview ||
+      isManPower ||
+      isOvertime ||
+      isMtdBudgetMenu
+    ) {
+      return null;
+    }
+    const yr = effectiveToday.getFullYear();
+    const mo = effectiveToday.getMonth();
+    const monthPrefix = `${yr}-${String(mo + 1).padStart(2, '0')}`;
+    const daysInMonth = new Date(yr, mo + 1, 0).getDate();
+    const mShort = effectiveToday.toLocaleString('id-ID', { month: 'short' });
+    const mLong = effectiveToday.toLocaleString('id-ID', { month: 'long' }).toUpperCase();
+
+    const buildMetricsCells = (list: SubmissionRecord[]) => {
+      if (menu.id === 'operationalIssue') {
+        let openCnt = 0;
+        let closedCnt = 0;
+        for (const r of list) {
+          const st = (r.vals?.[2] ?? '').trim().toLowerCase();
+          if (st.includes('closed')) closedCnt += 1;
+          else openCnt += 1;
+        }
+        return {
+          cells: [list.length, openCnt, closedCnt],
+          nums: [list.length, openCnt, closedCnt],
+        };
+      }
+      if (menu.id === 'menuStrategi') {
+        const tgt = list.reduce((s, r) => s + parseNumericInput(r.vals?.[0]), 0);
+        const act = list.reduce((s, r) => s + parseNumericInput(r.vals?.[1]), 0);
+        const ach = tgt > 0 ? `${((act / tgt) * 100).toFixed(1)}%` : '-';
+        return {
+          cells: [list.length, tgt > 0 ? formatRupiah(tgt) : '-', act > 0 ? formatRupiah(act) : '-', ach],
+          nums: [list.length, tgt, act],
+        };
+      }
+      if (menu.id === 'energyCost') {
+        const usage = list.reduce((s, r) => {
+          const diff = parseNumericInput(r.vals?.[2]) - parseNumericInput(r.vals?.[1]);
+          return s + (diff > 0 ? diff : 0);
+        }, 0);
+        const cost = list.reduce((s, r) => s + parseNumericInput(r.vals?.[3]), 0);
+        return {
+          cells: [list.length, usage > 0 ? usage.toLocaleString('id-ID') : '-', cost > 0 ? formatRupiah(cost) : '-'],
+          nums: [list.length, usage, cost],
+        };
+      }
+      const nominal = list.reduce((s, r) => s + parseNumericInput(r.vals?.[2]), 0);
+      return {
+        cells: [list.length, nominal > 0 ? formatRupiah(nominal) : '-'],
+        nums: [list.length, nominal],
+      };
+    };
+
+    const metricHeaders: Array<{ label: string; align?: 'left' | 'right' | 'center' }> =
+      menu.id === 'operationalIssue'
+        ? [
+            { label: 'JUMLAH ISSUE', align: 'center' },
+            { label: 'OPEN', align: 'center' },
+            { label: 'CLOSED', align: 'center' },
+          ]
+        : menu.id === 'menuStrategi'
+          ? [
+              { label: 'JUMLAH DATA', align: 'center' },
+              { label: 'TOTAL TARGET' },
+              { label: 'TOTAL ACTUAL' },
+              { label: 'ACH', align: 'center' },
+            ]
+          : menu.id === 'energyCost'
+            ? [
+                { label: 'JUMLAH DATA', align: 'center' },
+                { label: 'TOTAL PEMAKAIAN' },
+                { label: 'TOTAL BIAYA' },
+              ]
+            : [
+                { label: 'JUMLAH DATA', align: 'center' },
+                { label: 'TOTAL NOMINAL' },
+              ];
+
+    const buildFooter = (label: string, allNums: number[][]) => {
+      const sumCol = (ci: number) => allNums.reduce((s, n) => s + (n[ci] ?? 0), 0);
+      if (menu.id === 'operationalIssue') {
+        return [label, sumCol(0), sumCol(1), sumCol(2)];
+      }
+      if (menu.id === 'menuStrategi') {
+        const t = sumCol(1);
+        const a = sumCol(2);
+        return [label, sumCol(0), formatRupiah(t), formatRupiah(a), t > 0 ? `${((a / t) * 100).toFixed(1)}%` : '-'];
+      }
+      if (menu.id === 'energyCost') {
+        return [label, sumCol(0), sumCol(1).toLocaleString('id-ID'), formatRupiah(sumCol(2))];
+      }
+      return [label, sumCol(0), formatRupiah(sumCol(1))];
+    };
+
+    if (!dateRange && !dateFilter && period === 'tahunan') {
+      const items = MONTH_NAMES_ID.map((monthName, mIdx) => {
+        const prefix = `${yr}-${String(mIdx + 1).padStart(2, '0')}`;
+        const m = buildMetricsCells(filteredRecords.filter((r) => r.date?.startsWith(prefix)));
+        return { key: `gen-yr-${mIdx}`, label: monthName, ...m };
+      });
+      return {
+        title: `REKAP TAHUNAN ${menu.label} (${yr})`,
+        headers: [{ label: 'BULAN', align: 'left' as const }, ...metricHeaders],
+        rows: items.map((i) => ({ key: i.key, cells: [i.label, ...i.cells] })),
+        footer: buildFooter(`TOTAL ${yr}`, items.map((i) => i.nums)),
+      };
+    }
+
+    if (!dateRange && !dateFilter && period === 'mingguan') {
+      const items = getMonthWeekRanges(effectiveToday).map((wk) => {
+        const m = buildMetricsCells(
+          filteredRecords.filter((r) => getMonthWeekNumber(r.date) === wk.weekNum),
+        );
+        return { key: `gen-wk-${wk.weekNum}`, label: `${wk.label} (${wk.rangeLabel})`, ...m };
+      });
+      return {
+        title: `REKAP MINGGUAN ${menu.label} (WEEK 1 – WEEK 4 · ${mLong})`,
+        headers: [{ label: 'MINGGU', align: 'left' as const }, ...metricHeaders],
+        rows: items.map((i) => ({ key: i.key, cells: [i.label, ...i.cells] })),
+        footer: buildFooter('TOTAL MINGGUAN', items.map((i) => i.nums)),
+      };
+    }
+
+    const maxDay =
+      !dateRange && !dateFilter && period === 'harian'
+        ? Math.max(1, effectiveToday.getDate())
+        : daysInMonth;
+    const items: Array<{ key: string; label: string; cells: Array<string | number>; nums: number[] }> = [];
+    for (let d = 1; d <= maxDay; d++) {
+      const iso = `${monthPrefix}-${String(d).padStart(2, '0')}`;
+      if (dateRange && !matchesReportDateRange(iso, dateRange)) continue;
+      if (dateFilter && iso !== dateFilter) continue;
+      const m = buildMetricsCells(filteredRecords.filter((r) => r.date === iso));
+      items.push({ key: `gen-day-${iso}`, label: `${String(d).padStart(2, '0')} ${mShort}`, ...m });
+    }
+    return {
+      title:
+        period === 'harian'
+          ? `REKAP HARIAN ${menu.label} (1 s/d ${maxDay} ${mShort.toUpperCase()} ${yr})`
+          : `REKAP BULANAN ${menu.label} (${mLong} ${yr})`,
+      headers: [{ label: 'TANGGAL', align: 'left' as const }, ...metricHeaders],
+      rows: items.map((i) => ({ key: i.key, cells: [i.label, ...i.cells] })),
+      footer: buildFooter(period === 'harian' ? 'TOTAL HARIAN' : 'TOTAL BULANAN', items.map((i) => i.nums)),
+    };
+  }, [
+    isPattyCash,
+    isSpecialMenu,
+    isDailyRevenue,
+    isGsi,
+    isGoogleReview,
+    isManPower,
+    isOvertime,
+    isMtdBudgetMenu,
+    effectiveToday,
+    dateRange,
+    dateFilter,
+    period,
+    filteredRecords,
+    menu.id,
+    menu.label,
+  ]);
 
   const dailyReportDetail = useMemo(() => {
     if (!isDailyRevenue) return null;
+    const effectiveToday = getTodayDateISO(
+      resolveEffectiveTodayDate(now, dateRange, dateFilter),
+    );
     const targetDate = dateRange
       ? dateRange.start === dateRange.end
-        ? dateRange.start
-        : `${dateRange.start} s/d ${dateRange.end}`
-      : dateFilter || getTodayDateISO();
-    const targetMonthPrefix = (dateRange ? dateRange.start : targetDate).slice(0, 7);
-    const targetRecords = dateRange
-      ? filteredRecords
-      : filteredRecords.filter((r) => r.date === targetDate);
+        ? effectiveToday
+        : `${effectiveToday} (${dateRange.start} s/d ${dateRange.end})`
+      : dateFilter || effectiveToday;
+    const targetMonthPrefix = effectiveToday.slice(0, 7);
+    const targetRecords = filteredRecords.filter(
+      (r) => r.date === effectiveToday,
+    );
     const monthRecords = dateRange
       ? filteredRecords
       : filteredRecords.filter((r) => r.date?.startsWith(targetMonthPrefix));
@@ -676,11 +1490,15 @@ export function ReportView({
     let totalRev = 0;
     let totalCover = 0;
     let discCeo = 0;
+    const ceoNameSet = new Set<string>();
     let discInvestor = 0;
+    const investorByName = new Map<string, number>();
     let discMega = 0;
     let discDBS = 0;
     let discMember = 0;
     let discSatisfaction = 0;
+    let discBank = 0;
+    const bankByName = new Map<string, { amount: number; cover: number }>();
     let discBackup = 0;
     const backupByName = new Map<string, number>();
     let grab = 0;
@@ -688,7 +1506,11 @@ export function ReportView({
     let takeaway = 0;
 
     const breakdownRecords =
-      dateRange || dateFilter ? targetRecords : filteredRecords;
+      dateRange && dateRange.start !== dateRange.end
+        ? filteredRecords
+        : dateRange || dateFilter
+          ? targetRecords
+          : filteredRecords;
 
     for (const r of targetRecords) {
       const vals = r.vals ?? [];
@@ -705,46 +1527,49 @@ export function ReportView({
 
     for (const r of breakdownRecords) {
       const vals = r.vals ?? [];
+      const bd = extractDailyRevenueDiscountBreakdown(r);
 
-      const ceoClosing = parseNumericInput(vals[29]);
-      const ceoLunch = parseNumericInput(vals[27]);
-      const ceoDinner = parseNumericInput(vals[28]);
-      discCeo += ceoClosing > 0 ? ceoClosing : ceoLunch + ceoDinner;
+      discCeo += bd.ceo;
+      if (bd.ceo > 0) ceoNameSet.add(bd.ceoRecipient);
 
-      const inv1 =
-        parseNumericInput(vals[34]) > 0
-          ? parseNumericInput(vals[34])
-          : parseNumericInput(vals[32]);
-      const inv2 =
-        parseNumericInput(vals[39]) > 0
-          ? parseNumericInput(vals[39])
-          : parseNumericInput(vals[37]);
-      const inv3 =
-        parseNumericInput(vals[44]) > 0
-          ? parseNumericInput(vals[44])
-          : parseNumericInput(vals[42]);
-      discInvestor += inv1 + inv2 + inv3;
+      discInvestor += bd.investor;
+      for (const invItem of bd.investorItems) {
+        if (invItem.amount > 0) {
+          const normKey = invItem.name.trim().replace(/\s+/g, ' ').toLowerCase();
+          const existingKey = Array.from(investorByName.keys()).find(
+            (k) => k.trim().replace(/\s+/g, ' ').toLowerCase() === normKey,
+          );
+          const mapKey = existingKey ?? invItem.name;
+          investorByName.set(
+            mapKey,
+            (investorByName.get(mapKey) ?? 0) + invItem.amount,
+          );
+        }
+      }
 
-      const megaClosing = parseNumericInput(vals[72]);
-      const megaLunch = parseNumericInput(vals[70]);
-      const megaCustom = parseNumericInput(vals[73]);
-      discMega += (megaClosing > 0 ? megaClosing : megaLunch) + megaCustom;
-
-      const dbsClosing = parseNumericInput(vals[64]);
-      const dbsLunch = parseNumericInput(vals[62]);
-      const dbsCustom = parseNumericInput(vals[65]);
-      discDBS += (dbsClosing > 0 ? dbsClosing : dbsLunch) + dbsCustom;
-
-      const justusClosing = parseNumericInput(vals[57]);
-      const justusLunch = parseNumericInput(vals[55]);
-      discMember += justusClosing > 0 ? justusClosing : justusLunch;
+      discMega += bd.mega;
+      discDBS += bd.dbs;
+      discMember += bd.justusMember;
 
       discSatisfaction += parseNumericInput(vals[51]);
-      const backupTotals = computeBackupDiscountTotals(
-        vals[BACKUP_DISCOUNT_VAL_INDEX],
-      );
-      discBackup += backupTotals.closingTotal;
-      for (const bItem of backupTotals.items) {
+      discBank += bd.bankDiscountTotal;
+      for (const bk of bd.bankDiscounts) {
+        if (bk.discClosing > 0 || bk.coverClosing > 0 || bk.hasDiscLunch || bk.hasDiscClosing) {
+          const normKey = bk.bankName.trim().replace(/\s+/g, ' ').toLowerCase();
+          const existingKey = Array.from(bankByName.keys()).find(
+            (k) => k.trim().replace(/\s+/g, ' ').toLowerCase() === normKey,
+          );
+          const mapKey = existingKey ?? bk.bankName;
+          const prev = bankByName.get(mapKey) ?? { amount: 0, cover: 0 };
+          bankByName.set(mapKey, {
+            amount: prev.amount + bk.discClosing,
+            cover: prev.cover + bk.coverClosing,
+          });
+        }
+      }
+
+      discBackup += bd.backupDiscountTotal;
+      for (const bItem of bd.backupDiscounts) {
         if (bItem.closing > 0 || bItem.hasLunch || bItem.hasClosing) {
           const normKey = bItem.name.trim().replace(/\s+/g, ' ').toLowerCase();
           const existingKey = Array.from(backupByName.keys()).find(
@@ -797,8 +1622,15 @@ export function ReportView({
       discMega +
       discDBS +
       discMember +
-      resolvedSatisfaction +
+      discBank +
       discBackup;
+    const ceoNames = Array.from(ceoNameSet);
+    const investorItems = Array.from(investorByName.entries()).map(
+      ([name, amount]) => ({ name, amount }),
+    );
+    const bankItems = Array.from(bankByName.entries()).map(
+      ([name, info]) => ({ name, amount: info.amount, cover: info.cover }),
+    );
     const backupItems = Array.from(backupByName.entries()).map(
       ([name, amount]) => ({ name, amount }),
     );
@@ -811,11 +1643,15 @@ export function ReportView({
       mtdCover,
       avgCheck,
       discCeo,
+      ceoNames,
       discInvestor,
+      investorItems,
       discMega,
       discDBS,
       discMember,
       discSatisfaction: resolvedSatisfaction,
+      discBank,
+      bankItems,
       discBackup,
       backupItems,
       totalDisc,
@@ -824,6 +1660,218 @@ export function ReportView({
       takeaway,
     };
   }, [isDailyRevenue, filteredRecords, allRecordsForPeriod, outletFilter, dateFilter, dateRange, period, now]);
+
+  const discountRecapTable = useMemo(() => {
+    if (!isDailyRevenue) return null;
+
+    const yr = effectiveToday.getFullYear();
+    const mo = effectiveToday.getMonth();
+    const monthPrefix = `${yr}-${String(mo + 1).padStart(2, '0')}`;
+    const daysInMonth = new Date(yr, mo + 1, 0).getDate();
+    const mShort = effectiveToday.toLocaleString('id-ID', { month: 'short' });
+    const mLong = effectiveToday.toLocaleString('id-ID', { month: 'long' }).toUpperCase();
+    const dayNames = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+
+    const normalizeKey = (val: string) => val.trim().replace(/\s+/g, ' ').toLowerCase();
+    const bankCols: string[] = [];
+    const seenBankKeys = new Set<string>();
+    const backupCols: string[] = [];
+    const seenBackupKeys = new Set<string>();
+
+    for (const r of filteredRecords) {
+      const bd = extractDailyRevenueDiscountBreakdown(r);
+      for (const bk of bd.bankDiscounts) {
+        if (bk.discClosing > 0 || bk.coverClosing > 0 || bk.hasDiscLunch || bk.hasDiscClosing) {
+          const k = normalizeKey(bk.bankName);
+          if (!seenBankKeys.has(k)) {
+            seenBankKeys.add(k);
+            bankCols.push(bk.bankName);
+          }
+        }
+      }
+      for (const bItem of bd.backupDiscounts) {
+        if (bItem.closing > 0 || bItem.hasLunch || bItem.hasClosing) {
+          const k = normalizeKey(bItem.name);
+          if (!seenBackupKeys.has(k)) {
+            seenBackupKeys.add(k);
+            backupCols.push(bItem.name);
+          }
+        }
+      }
+    }
+
+    const aggregateList = (list: SubmissionRecord[]) => {
+      let ceo = 0;
+      const ceoNameMap = new Map<string, number>();
+      let investor = 0;
+      const investorNameMap = new Map<string, number>();
+      let justusMember = 0;
+      let dbs = 0;
+      let mega = 0;
+      const bankMap = new Map<string, { amount: number; cover: number }>();
+      const backupMap = new Map<string, number>();
+      let rowTotal = 0;
+
+      for (const r of list) {
+        const bd = extractDailyRevenueDiscountBreakdown(r);
+        ceo += bd.ceo;
+        if (bd.ceo > 0) {
+          ceoNameMap.set(
+            bd.ceoRecipient,
+            (ceoNameMap.get(bd.ceoRecipient) ?? 0) + bd.ceo,
+          );
+        }
+
+        investor += bd.investor;
+        for (const invItem of bd.investorItems) {
+          if (invItem.amount > 0) {
+            investorNameMap.set(
+              invItem.name,
+              (investorNameMap.get(invItem.name) ?? 0) + invItem.amount,
+            );
+          }
+        }
+
+        justusMember += bd.justusMember;
+        dbs += bd.dbs;
+        mega += bd.mega;
+
+        for (const bk of bd.bankDiscounts) {
+          const k = normalizeKey(bk.bankName);
+          const prev = bankMap.get(k) ?? { amount: 0, cover: 0 };
+          bankMap.set(k, {
+            amount: prev.amount + bk.discClosing,
+            cover: prev.cover + bk.coverClosing,
+          });
+        }
+        for (const bItem of bd.backupDiscounts) {
+          const k = normalizeKey(bItem.name);
+          backupMap.set(k, (backupMap.get(k) ?? 0) + bItem.closing);
+        }
+        rowTotal += bd.total;
+      }
+
+      return {
+        ceo,
+        ceoNames: Array.from(ceoNameMap.entries()).map(([name, amount]) => ({
+          name,
+          amount,
+        })),
+        investor,
+        investorNames: Array.from(investorNameMap.entries()).map(([name, amount]) => ({
+          name,
+          amount,
+        })),
+        justusMember,
+        dbs,
+        mega,
+        bankMap,
+        backupMap,
+        rowTotal,
+      };
+    };
+
+    type DiscRecapRow = {
+      key: string;
+      label: string;
+      subLabel?: string;
+      agg: ReturnType<typeof aggregateList>;
+    };
+
+    let title = '';
+    let firstColHeader = 'TANGGAL';
+    const rows: DiscRecapRow[] = [];
+
+    if (!dateRange && !dateFilter && period === 'tahunan') {
+      title = `TABEL REKAPAN DISCOUNT TAHUNAN (${yr})`;
+      firstColHeader = 'BULAN';
+      MONTH_NAMES_ID.forEach((monthName, mIdx) => {
+        const prefix = `${yr}-${String(mIdx + 1).padStart(2, '0')}`;
+        const list = filteredRecords.filter((r) => r.date?.startsWith(prefix));
+        rows.push({
+          key: `disc-yr-${mIdx}`,
+          label: monthName,
+          agg: aggregateList(list),
+        });
+      });
+    } else if (!dateRange && !dateFilter && period === 'mingguan') {
+      title = `TABEL REKAPAN DISCOUNT MINGGUAN (WEEK 1 – WEEK 4 · ${mLong})`;
+      firstColHeader = 'MINGGU';
+      getMonthWeekRanges(effectiveToday).forEach((wk) => {
+        const list = filteredRecords.filter(
+          (r) => getMonthWeekNumber(r.date) === wk.weekNum,
+        );
+        rows.push({
+          key: `disc-wk-${wk.weekNum}`,
+          label: wk.label,
+          subLabel: wk.rangeLabel,
+          agg: aggregateList(list),
+        });
+      });
+    } else {
+      const maxDay =
+        !dateRange && !dateFilter && period === 'harian'
+          ? Math.max(1, effectiveToday.getDate())
+          : daysInMonth;
+      title =
+        !dateRange && !dateFilter && period === 'harian'
+          ? `TABEL REKAPAN DISCOUNT HARIAN (1 s/d ${maxDay} ${mShort.toUpperCase()} ${yr})`
+          : `TABEL REKAPAN DISCOUNT BULANAN (${mLong} ${yr})`;
+      firstColHeader = 'TANGGAL';
+      for (let d = 1; d <= maxDay; d++) {
+        const iso = `${monthPrefix}-${String(d).padStart(2, '0')}`;
+        if (dateRange && !matchesReportDateRange(iso, dateRange)) continue;
+        if (dateFilter && iso !== dateFilter) continue;
+        const dayName = dayNames[new Date(yr, mo, d).getDay()];
+        const list = filteredRecords.filter((r) => r.date === iso);
+        rows.push({
+          key: `disc-day-${iso}`,
+          label: String(d),
+          subLabel: `${mShort} (${dayName})`,
+          agg: aggregateList(list),
+        });
+      }
+    }
+
+    const totalCeo = rows.reduce((s, r) => s + r.agg.ceo, 0);
+    const totalInvestor = rows.reduce((s, r) => s + r.agg.investor, 0);
+    const totalJustus = rows.reduce((s, r) => s + r.agg.justusMember, 0);
+    const totalDbs = rows.reduce((s, r) => s + r.agg.dbs, 0);
+    const totalMega = rows.reduce((s, r) => s + r.agg.mega, 0);
+    const totalBanks = bankCols.map((bName) => {
+      const k = normalizeKey(bName);
+      return rows.reduce((s, r) => s + (r.agg.bankMap.get(k)?.amount ?? 0), 0);
+    });
+    const totalBankCovers = bankCols.map((bName) => {
+      const k = normalizeKey(bName);
+      return rows.reduce((s, r) => s + (r.agg.bankMap.get(k)?.cover ?? 0), 0);
+    });
+    const totalBackups = backupCols.map((dName) => {
+      const k = normalizeKey(dName);
+      return rows.reduce((s, r) => s + (r.agg.backupMap.get(k) ?? 0), 0);
+    });
+    const grandTotal = rows.reduce((s, r) => s + r.agg.rowTotal, 0);
+
+    return {
+      title,
+      firstColHeader,
+      bankCols,
+      backupCols,
+      rows,
+      totals: {
+        totalCeo,
+        totalInvestor,
+        totalJustus,
+        totalDbs,
+        totalMega,
+        totalBanks,
+        totalBankCovers,
+        totalBackups,
+        grandTotal,
+      },
+      normalizeKey,
+    };
+  }, [isDailyRevenue, effectiveToday, filteredRecords, dateRange, dateFilter, period]);
 
   const weeklyRevenueImage = useMemo(() => {
     if (!isDailyRevenue) return null;
@@ -842,12 +1890,10 @@ export function ReportView({
     const monthPrefix = `${year}-${String(monthIdx + 1).padStart(2, '0')}`;
     const dayNames = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
-    const outletScoped = records.filter(
-      (r) =>
-        (!outletFilter || r.outlet === outletFilter) &&
-        (dateRange
-          ? matchesReportDateRange(r.date, dateRange)
-          : r.date?.startsWith(monthPrefix)),
+    const outletScoped = scopedMenuRecords.filter((r) =>
+      dateRange
+        ? matchesReportDateRange(r.date, dateRange)
+        : r.date?.startsWith(monthPrefix),
     );
 
     const byDay = new Map<
@@ -990,9 +2036,7 @@ export function ReportView({
     const year = refDate.getFullYear();
     const monthIdx = refDate.getMonth();
 
-    const outletScoped = records.filter(
-      (r) => !outletFilter || r.outlet === outletFilter,
-    );
+    const outletScoped = scopedMenuRecords;
 
     const legacyDays: Array<{ day: number; lunch: number; dinner: number }> = [];
     try {
@@ -1004,10 +2048,16 @@ export function ReportView({
           day?: number;
           lunch?: number;
           dinner?: number;
+          outlet?: string;
         }>;
         if (Array.isArray(legacyArr)) {
           for (const x of legacyArr) {
-            if (x && x.month === monthIdx + 1 && x.year === year) {
+            if (
+              x &&
+              x.month === monthIdx + 1 &&
+              x.year === year &&
+              (!outletFilter || (x.outlet ?? '').trim() === outletFilter)
+            ) {
               legacyDays.push({
                 day: Number(x.day || 1),
                 lunch: Number(x.lunch || 0),
@@ -1027,11 +2077,13 @@ export function ReportView({
       dateRange,
       legacyDays,
     );
-  }, [isDailyRevenue, records, outletFilter, dateFilter, dateRange, now]);
+  }, [isDailyRevenue, scopedMenuRecords, outletFilter, dateFilter, dateRange, now]);
 
   const handleCopyWaLunch = async () => {
     const todayISO = getTodayDateISO(now);
-    const targetDate = dateFilter || todayISO;
+    const targetDate = getTodayDateISO(
+      resolveEffectiveTodayDate(now, dateRange, dateFilter),
+    );
     const monthPrefix = targetDate.slice(0, 7);
     const outletRecs = records.filter(
       (r) => !outletFilter || r.outlet === outletFilter,
@@ -1056,6 +2108,7 @@ export function ReportView({
     let dbsRevenue = 0;
     let megaCover = 0;
     let megaRevenue = 0;
+    const waBankMap = new Map<string, { bankName: string; cover: number; discount: number }>();
     let pettyCashSum = 0;
     let hasPettyCashInput = false;
     let setor = 0;
@@ -1065,9 +2118,22 @@ export function ReportView({
       const recBackup = computeBackupDiscountTotals(
         vals[BACKUP_DISCOUNT_VAL_INDEX],
       );
+      const recBank = computeBankDiscountTotals(vals[BANK_DISCOUNT_VAL_INDEX]);
+      for (const bk of recBank.items) {
+        if (bk.discLunch > 0) {
+          const k = bk.bankName.trim().toLowerCase();
+          const prev = waBankMap.get(k);
+          waBankMap.set(k, {
+            bankName: prev?.bankName ?? bk.bankName,
+            cover: (prev?.cover ?? 0) + bk.coverLunch,
+            discount: (prev?.discount ?? 0) + bk.discLunch,
+          });
+        }
+      }
+      const bd = extractDailyRevenueDiscountBreakdown(r);
       revenue += parseNumericInput(vals[1]);
       cover += parseNumericInput(vals[2]);
-      discount += Math.max(0, parseNumericInput(vals[3]) - recBackup.lunchTotal);
+      discount += Math.max(0, bd.lunchTotal - recBackup.lunchTotal);
       grabFood += parseNumericInput(vals[14]);
       goFood += parseNumericInput(vals[15]);
       takeAway += parseNumericInput(vals[16]);
@@ -1164,6 +2230,7 @@ export function ReportView({
       dbsRevenue,
       megaCover,
       megaRevenue,
+      bankDiscounts: Array.from(waBankMap.values()),
       pettyCash: hasPettyCashInput ? pettyCashSum : 1500000,
       setor,
     });
@@ -1187,7 +2254,9 @@ export function ReportView({
 
   const handleCopyWaClosing = async () => {
     const todayISO = getTodayDateISO(now);
-    const targetDate = dateFilter || todayISO;
+    const targetDate = getTodayDateISO(
+      resolveEffectiveTodayDate(now, dateRange, dateFilter),
+    );
     const monthPrefix = targetDate.slice(0, 7);
     const outletRecs = records.filter(
       (r) => !outletFilter || r.outlet === outletFilter,
@@ -1212,6 +2281,7 @@ export function ReportView({
     let dbsRevenue = 0;
     let megaCover = 0;
     let megaRevenue = 0;
+    const waBankMap = new Map<string, { bankName: string; cover: number; discount: number }>();
     let pettyCashSum = 0;
     let hasPettyCashInput = false;
     let setor = 0;
@@ -1221,21 +2291,30 @@ export function ReportView({
       const vals = r.vals ?? [];
       const lunchRev = parseNumericInput(vals[1]);
       const lunchCov = parseNumericInput(vals[2]);
-      const lunchDsc = parseNumericInput(vals[3]);
       const dinnerRev = parseNumericInput(vals[4]);
       const dinnerCov = parseNumericInput(vals[5]);
-      const dinnerDsc = parseNumericInput(vals[6]);
       const closingR = parseNumericInput(vals[11]);
       const closingC = parseNumericInput(vals[12]);
-      const closingD = parseNumericInput(vals[13]);
 
       const recBackup = computeBackupDiscountTotals(
         vals[BACKUP_DISCOUNT_VAL_INDEX],
       );
+      const recBank = computeBankDiscountTotals(vals[BANK_DISCOUNT_VAL_INDEX]);
+      for (const bk of recBank.items) {
+        if (bk.discClosing > 0) {
+          const k = bk.bankName.trim().toLowerCase();
+          const prev = waBankMap.get(k);
+          waBankMap.set(k, {
+            bankName: prev?.bankName ?? bk.bankName,
+            cover: (prev?.cover ?? 0) + bk.coverClosing,
+            discount: (prev?.discount ?? 0) + bk.discClosing,
+          });
+        }
+      }
+      const bd = extractDailyRevenueDiscountBreakdown(r);
       revenue += closingR > 0 ? closingR : lunchRev + dinnerRev;
       cover += closingC > 0 ? closingC : lunchCov + dinnerCov;
-      const rawDisc = closingD > 0 ? closingD : lunchDsc + dinnerDsc;
-      discount += Math.max(0, rawDisc - recBackup.closingTotal);
+      discount += Math.max(0, bd.total - recBackup.closingTotal);
 
       grabFood +=
         (vals[74] ?? '').trim() !== ''
@@ -1250,11 +2329,7 @@ export function ReportView({
           ? parseNumericInput(vals[76])
           : parseNumericInput(vals[16]) + parseNumericInput(vals[19]);
 
-      const ceoC = parseNumericInput(vals[29]);
-      ceoDisc +=
-        ceoC > 0
-          ? ceoC
-          : parseNumericInput(vals[27]) + parseNumericInput(vals[28]);
+      ceoDisc += bd.ceo;
 
       if (targetDate === todayISO) {
         const invEntries: Array<[string | undefined, string | undefined, string | undefined]> = [
@@ -1396,6 +2471,7 @@ export function ReportView({
       dbsRevenue,
       megaCover,
       megaRevenue,
+      bankDiscounts: Array.from(waBankMap.values()),
       pettyCash: hasPettyCashInput ? pettyCashSum : 1500000,
       setor,
       inputNonFood: inputNonFood || '-',
@@ -1454,33 +2530,41 @@ export function ReportView({
                 {menu.label} — Laporan
               </h1>
               <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
-                {records.length} data tersimpan di perangkat
+                {scopedMenuRecords.length} data tersimpan
+                {outletFilter ? ` · Outlet: ${outletFilter}` : ' di perangkat'}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="Filter outlet laporan"
-              value={outletFilter}
-              onChange={(e) => {
-                const next = e.target.value;
-                setOutletFilter(next);
-                try {
-                  localStorage.setItem('viewOutlet', next || 'Semua Outlet');
-                } catch {
-                  // Ignore storage errors
-                }
-              }}
-              className="min-h-[42px] rounded-xl border border-slate-200 bg-[#F4F5F9] px-3 py-2 text-xs font-semibold text-slate-800 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
-            >
-              <option value="">-- Semua Outlet --</option>
-              {OUTLETS.map((outlet) => (
-                <option key={outlet} value={outlet}>
-                  {outlet}
-                </option>
-              ))}
-            </select>
+            {lockedOutlet ? (
+              <div className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3.5 py-2 text-xs font-extrabold text-[#1E2A8A]">
+                <Lock className="h-3.5 w-3.5 shrink-0" />
+                <span>Outlet: {lockedOutlet}</span>
+              </div>
+            ) : (
+              <select
+                aria-label="Filter outlet laporan"
+                value={outletFilter}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setManualOutletFilter(next);
+                  try {
+                    localStorage.setItem('viewOutlet', next || 'Semua Outlet');
+                  } catch {
+                    // Ignore storage errors
+                  }
+                }}
+                className="min-h-[42px] rounded-xl border border-slate-200 bg-[#F4F5F9] px-3 py-2 text-xs font-semibold text-slate-800 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
+              >
+                <option value="">-- Semua Outlet --</option>
+                {OUTLETS.map((outlet) => (
+                  <option key={outlet} value={outlet}>
+                    {outlet}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
 
@@ -1492,22 +2576,18 @@ export function ReportView({
           }}
         />
 
-        {defaultOutlet.trim() && (
+        {lockedOutlet && (
           <div
             id="lockedOutletInfo"
             className="mb-5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3.5 py-2.5 text-xs text-[#1E2A8A]"
           >
             <span className="inline-flex items-center gap-1.5 font-semibold">
               <Lock className="h-3.5 w-3.5 shrink-0" />
-              INPUT UNTUK: <b>{defaultOutlet.trim()}</b>
+              OUTLET LAPORAN: <b id="viewOutletLabel">{lockedOutlet}</b>
             </span>
             <span className="text-slate-400">|</span>
-            <span className="inline-flex items-center gap-1.5 font-semibold">
-              <Eye className="h-3.5 w-3.5 shrink-0" />
-              LIHAT DATA: <b id="viewOutletLabel">{outletFilter || 'Semua Outlet'}</b>
-            </span>
             <span className="text-[11px] font-medium text-slate-600">
-              - Input outlet lain terkunci, lihat data boleh pindah outlet
+              Laporan di menu hanya menampilkan data outlet yang dipilih saat login (seluruh outlet tersedia di Dashboard)
             </span>
           </div>
         )}
@@ -1516,7 +2596,7 @@ export function ReportView({
           <div className="mb-5">
             <DailySpecialRecapEyeTable
               menuId={menu.id}
-              records={records}
+              records={scopedMenuRecords}
               outletFilter={outletFilter || 'ALL'}
               dateRange={dateRange}
               defaultOpen
@@ -1524,7 +2604,7 @@ export function ReportView({
           </div>
         )}
 
-        {!isSpecialMenu && !isManPower && !isOvertime && (
+        {!isSpecialMenu && (
           <div className="mb-5 flex flex-col gap-2.5 rounded-xl border border-slate-200/80 bg-[#F4F5F9]/70 p-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap gap-1.5">
               {EYE_REPORT_PERIODS.map((p) => {
@@ -1555,7 +2635,7 @@ export function ReportView({
                 ? `Rentang · ${formatDateRangeLabelID(dateRange)}`
                 : dateFilter
                   ? `Tanggal · ${dateFilter}`
-                  : getReportPeriodBadgeText(period, now)}
+                  : getReportPeriodBadgeText(period, effectiveToday)}
             </span>
           </div>
         )}
@@ -1564,6 +2644,7 @@ export function ReportView({
           <GsiRegionalReportBox
             records={allRecordsForPeriod}
             outletFilter={outletFilter}
+            lockOutlet={Boolean(lockedOutlet)}
             period={period}
             dateFilter={dateFilter}
             dateRange={dateRange}
@@ -1604,6 +2685,49 @@ export function ReportView({
                 periodData.totals.totalGrMtdCount,
               ]}
             />
+
+            {dailyDateSummaryData && (
+              <ReportPeriodTable
+                title={
+                  period === 'harian'
+                    ? `REKAP GOOGLE REVIEW HARIAN (1 s/d ${effectiveToday.getDate()} ${effectiveToday.toLocaleString('id-ID', { month: 'short' }).toUpperCase()} ${effectiveToday.getFullYear()})`
+                    : `REKAP GOOGLE REVIEW BULANAN (${effectiveToday.toLocaleString('id-ID', { month: 'long', year: 'numeric' }).toUpperCase()})`
+                }
+                headers={[
+                  { label: 'TANGGAL', align: 'left' },
+                  { label: '5 ★', align: 'center' },
+                  { label: '4 ★', align: 'center' },
+                  { label: '3 ★', align: 'center' },
+                  { label: '2 ★', align: 'center' },
+                  { label: '1 ★', align: 'center' },
+                  { label: 'TOTAL ULASAN' },
+                  { label: 'RATING', align: 'center' },
+                ]}
+                rows={dailyDateSummaryData.map((d) => ({
+                  key: `gr-day-${d.dateISO}`,
+                  cells: [
+                    `${d.dayLabel} (${d.dayName})`,
+                    d.stars[0],
+                    d.stars[1],
+                    d.stars[2],
+                    d.stars[3],
+                    d.stars[4],
+                    d.grTotal,
+                    d.grAvg !== null ? `★ ${d.grAvg.toFixed(1)}` : '-',
+                  ],
+                }))}
+                footer={[
+                  period === 'harian' ? 'TOTAL HARIAN' : 'TOTAL BULANAN',
+                  dailyDateSummaryData.reduce((s, d) => s + d.stars[0], 0),
+                  dailyDateSummaryData.reduce((s, d) => s + d.stars[1], 0),
+                  dailyDateSummaryData.reduce((s, d) => s + d.stars[2], 0),
+                  dailyDateSummaryData.reduce((s, d) => s + d.stars[3], 0),
+                  dailyDateSummaryData.reduce((s, d) => s + d.stars[4], 0),
+                  dailyDateSummaryData.reduce((s, d) => s + d.grTotal, 0),
+                  '-',
+                ]}
+              />
+            )}
 
             {weeklySummaryData && (
               <ReportPeriodTable
@@ -1709,6 +2833,49 @@ export function ReportView({
               </button>
             </div>
 
+            {dailyDateSummaryData && (
+              <ReportPeriodTable
+                title={
+                  period === 'harian'
+                    ? `REKAP DAILY REVENUE HARIAN (1 s/d ${effectiveToday.getDate()} ${effectiveToday.toLocaleString('id-ID', { month: 'short' }).toUpperCase()} ${effectiveToday.getFullYear()})`
+                    : `REKAP DAILY REVENUE BULANAN (${effectiveToday.toLocaleString('id-ID', { month: 'long', year: 'numeric' }).toUpperCase()})`
+                }
+                headers={[
+                  { label: 'TANGGAL', align: 'left' },
+                  { label: 'TARGET' },
+                  { label: 'LUNCH REV' },
+                  { label: 'DINNER REV' },
+                  { label: 'TOTAL COVER' },
+                  { label: 'TOTAL REVENUE' },
+                  { label: 'AVG CHECK' },
+                  { label: 'DISCOUNT' },
+                ]}
+                rows={dailyDateSummaryData.map((d) => ({
+                  key: `dr-day-${d.dateISO}`,
+                  cells: [
+                    `${d.dayLabel} (${d.dayName})`,
+                    d.target > 0 ? formatRupiah(d.target) : '-',
+                    d.lr > 0 ? formatRupiah(d.lr) : '-',
+                    d.dr > 0 ? formatRupiah(d.dr) : '-',
+                    d.tc.toLocaleString('id-ID'),
+                    d.tr > 0 ? formatRupiah(d.tr) : '-',
+                    d.tac > 0 ? formatRupiah(d.tac) : '-',
+                    d.td > 0 ? formatRupiah(d.td) : '-',
+                  ],
+                }))}
+                footer={[
+                  period === 'harian' ? 'TOTAL HARIAN' : 'TOTAL BULANAN',
+                  formatRupiah(dailyDateSummaryData.reduce((s, d) => s + d.target, 0)),
+                  formatRupiah(dailyDateSummaryData.reduce((s, d) => s + d.lr, 0)),
+                  formatRupiah(dailyDateSummaryData.reduce((s, d) => s + d.dr, 0)),
+                  dailyDateSummaryData.reduce((s, d) => s + d.tc, 0).toLocaleString('id-ID'),
+                  formatRupiah(dailyDateSummaryData.reduce((s, d) => s + d.tr, 0)),
+                  '-',
+                  formatRupiah(dailyDateSummaryData.reduce((s, d) => s + d.td, 0)),
+                ]}
+              />
+            )}
+
             {weeklySummaryData && (
               <ReportPeriodTable
                 title="REKAP DAILY REVENUE PER MINGGU (WEEK 1 – WEEK 4)"
@@ -1785,6 +2952,247 @@ export function ReportView({
                   formatRupiah(yearlySummaryData.reduce((s, m) => s + m.td, 0)),
                 ]}
               />
+            )}
+
+            {discountRecapTable && (
+              <div
+                id="reportDiscountRecapBox"
+                className="overflow-hidden rounded-[18px] border border-slate-200/80 bg-white shadow-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-[#1E2A8A] px-4 py-3 text-white">
+                  <span className="flex items-center gap-2 text-xs font-extrabold tracking-wide uppercase">
+                    <Tag className="h-4 w-4 text-[#FBBF24]" />
+                    <span>{discountRecapTable.title}</span>
+                  </span>
+                  <span className="font-mono text-[11px] font-bold text-[#C7D2FE] tabular-nums">
+                    Total: {formatRupiah(discountRecapTable.totals.grandTotal)}
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[780px] border-collapse bg-white text-right text-[11px]">
+                    <thead>
+                      <tr className="bg-[#EEF2FF] text-[10px] font-extrabold tracking-wider text-[#1E2A8A] uppercase">
+                        <th className="px-2.5 py-2.5 text-left whitespace-nowrap">
+                          {discountRecapTable.firstColHeader}
+                        </th>
+                        <th className="px-2.5 py-2.5 whitespace-nowrap">
+                          CEO (PAK YUDI / REKAN)
+                        </th>
+                        <th className="px-2.5 py-2.5 whitespace-nowrap">
+                          DISCOUNT INVESTOR
+                        </th>
+                        <th className="px-2.5 py-2.5 whitespace-nowrap">
+                          JUSTUS MEMBERSHIP
+                        </th>
+                        <th className="px-2.5 py-2.5 whitespace-nowrap">
+                          DIGIBANK BY DBS
+                        </th>
+                        <th className="px-2.5 py-2.5 whitespace-nowrap">
+                          BANK MEGA
+                        </th>
+                        {discountRecapTable.bankCols.map((bName) => (
+                          <th
+                            key={`disc-hdr-bank-${bName}`}
+                            className="px-2.5 py-2.5 whitespace-nowrap"
+                          >
+                            {bName.toUpperCase()}
+                          </th>
+                        ))}
+                        {discountRecapTable.backupCols.map((dName) => (
+                          <th
+                            key={`disc-hdr-bkp-${dName}`}
+                            className="px-2.5 py-2.5 whitespace-nowrap"
+                          >
+                            {dName.toUpperCase()}
+                          </th>
+                        ))}
+                        <th className="px-2.5 py-2.5 text-[#DC2626] whitespace-nowrap">
+                          TOTAL DISCOUNT
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="font-mono tabular-nums text-slate-900">
+                      {discountRecapTable.rows.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={
+                              7 +
+                              discountRecapTable.bankCols.length +
+                              discountRecapTable.backupCols.length
+                            }
+                            className="px-3 py-4 text-center font-sans text-xs text-slate-400"
+                          >
+                            Belum ada data pada periode ini.
+                          </td>
+                        </tr>
+                      ) : (
+                        discountRecapTable.rows.map((row, idx) => {
+                          const bg = idx % 2 === 1 ? 'bg-[#F4F5F9]' : 'bg-white';
+                          const a = row.agg;
+                          return (
+                            <tr
+                              key={row.key}
+                              className={`${bg} border-b border-slate-100 align-top`}
+                            >
+                              <td className="px-2.5 py-2 text-left font-sans font-extrabold text-[#1E2A8A] whitespace-nowrap">
+                                <span>{row.label}</span>
+                                {row.subLabel && (
+                                  <span className="ml-1.5 text-[10px] font-medium text-slate-500">
+                                    {row.subLabel}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="px-2.5 py-2 whitespace-nowrap">
+                                {a.ceo > 0 ? (
+                                  <div>
+                                    <div className="font-bold text-slate-900">
+                                      {formatRupiah(a.ceo)}
+                                    </div>
+                                    <div className="mt-0.5 flex flex-wrap justify-end gap-1 font-sans">
+                                      {a.ceoNames.map((cn) => (
+                                        <span
+                                          key={`${row.key}-ceo-${cn.name}`}
+                                          className="rounded-full bg-[#EEF2FF] px-1.5 py-0.5 text-[9px] font-bold text-[#1E2A8A]"
+                                        >
+                                          {cn.name}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">-</span>
+                                )}
+                              </td>
+                              <td className="px-2.5 py-2 whitespace-nowrap">
+                                {a.investor > 0 ? (
+                                  <div>
+                                    <div className="font-bold text-slate-900">
+                                      {formatRupiah(a.investor)}
+                                    </div>
+                                    {a.investorNames.length > 0 && (
+                                      <div className="mt-0.5 space-y-0.5 font-sans text-[10px] text-[#3B5BDB]">
+                                        {a.investorNames.map((inv) => (
+                                          <div
+                                            key={`${row.key}-inv-${inv.name}`}
+                                            className="font-semibold"
+                                          >
+                                            {inv.name}
+                                            {a.investorNames.length > 1
+                                              ? `: ${formatRupiah(inv.amount)}`
+                                              : ''}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">-</span>
+                                )}
+                              </td>
+                              <td className="px-2.5 py-2 whitespace-nowrap">
+                                {a.justusMember > 0 ? formatRupiah(a.justusMember) : '-'}
+                              </td>
+                              <td className="px-2.5 py-2 whitespace-nowrap">
+                                {a.dbs > 0 ? formatRupiah(a.dbs) : '-'}
+                              </td>
+                              <td className="px-2.5 py-2 whitespace-nowrap">
+                                {a.mega > 0 ? formatRupiah(a.mega) : '-'}
+                              </td>
+                              {discountRecapTable.bankCols.map((bName) => {
+                                const info = a.bankMap.get(
+                                  discountRecapTable.normalizeKey(bName),
+                                );
+                                return (
+                                  <td
+                                    key={`${row.key}-bank-${bName}`}
+                                    className="px-2.5 py-2 whitespace-nowrap"
+                                  >
+                                    {info && info.amount > 0 ? (
+                                      <div>
+                                        <div>{formatRupiah(info.amount)}</div>
+                                        {info.cover > 0 && (
+                                          <div className="font-sans text-[9px] font-semibold text-slate-500">
+                                            {info.cover} Pax
+                                          </div>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <span className="text-slate-400">-</span>
+                                    )}
+                                  </td>
+                                );
+                              })}
+                              {discountRecapTable.backupCols.map((dName) => {
+                                const amt =
+                                  a.backupMap.get(
+                                    discountRecapTable.normalizeKey(dName),
+                                  ) ?? 0;
+                                return (
+                                  <td
+                                    key={`${row.key}-bkp-${dName}`}
+                                    className="px-2.5 py-2 whitespace-nowrap"
+                                  >
+                                    {amt > 0 ? formatRupiah(amt) : '-'}
+                                  </td>
+                                );
+                              })}
+                              <td className="px-2.5 py-2 font-extrabold text-[#DC2626] whitespace-nowrap">
+                                {a.rowTotal > 0 ? formatRupiah(a.rowTotal) : '-'}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                    <tfoot>
+                      <tr className="bg-[#1E2A8A] font-mono font-extrabold text-white tabular-nums">
+                        <td className="px-2.5 py-2.5 text-left font-sans whitespace-nowrap">
+                          TOTAL
+                        </td>
+                        <td className="px-2.5 py-2.5 whitespace-nowrap">
+                          {formatRupiah(discountRecapTable.totals.totalCeo)}
+                        </td>
+                        <td className="px-2.5 py-2.5 whitespace-nowrap">
+                          {formatRupiah(discountRecapTable.totals.totalInvestor)}
+                        </td>
+                        <td className="px-2.5 py-2.5 whitespace-nowrap">
+                          {formatRupiah(discountRecapTable.totals.totalJustus)}
+                        </td>
+                        <td className="px-2.5 py-2.5 whitespace-nowrap">
+                          {formatRupiah(discountRecapTable.totals.totalDbs)}
+                        </td>
+                        <td className="px-2.5 py-2.5 whitespace-nowrap">
+                          {formatRupiah(discountRecapTable.totals.totalMega)}
+                        </td>
+                        {discountRecapTable.totals.totalBanks.map((amt, bi) => (
+                          <td
+                            key={`disc-tot-bank-${bi}`}
+                            className="px-2.5 py-2.5 whitespace-nowrap"
+                          >
+                            <div>{formatRupiah(amt)}</div>
+                            {discountRecapTable.totals.totalBankCovers[bi] > 0 && (
+                              <div className="font-sans text-[9px] font-semibold text-[#C7D2FE]">
+                                {discountRecapTable.totals.totalBankCovers[bi]} Pax
+                              </div>
+                            )}
+                          </td>
+                        ))}
+                        {discountRecapTable.totals.totalBackups.map((amt, bi) => (
+                          <td
+                            key={`disc-tot-bkp-${bi}`}
+                            className="px-2.5 py-2.5 whitespace-nowrap"
+                          >
+                            {formatRupiah(amt)}
+                          </td>
+                        ))}
+                        <td className="px-2.5 py-2.5 text-[#FBBF24] whitespace-nowrap">
+                          {formatRupiah(discountRecapTable.totals.grandTotal)}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
             )}
 
             <div
@@ -2489,18 +3897,30 @@ export function ReportView({
 
                 <div>
                   <div className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200 py-2.5 text-sm text-slate-600">
-                    <span className="flex items-center gap-2">
+                    <span className="flex flex-wrap items-center gap-2">
                       <User className="h-3.5 w-3.5 text-[#3B5BDB]" />
-                      Ceo
+                      <span>Ceo</span>
+                      {dailyReportDetail.ceoNames.length > 0 && (
+                        <span className="rounded-full bg-[#EEF2FF] px-2 py-0.5 text-[10px] font-bold text-[#1E2A8A]">
+                          {dailyReportDetail.ceoNames.join(', ')}
+                        </span>
+                      )}
                     </span>
                     <span className="font-mono font-bold text-[#DC2626] tabular-nums">
                       Rp {dailyReportDetail.discCeo.toLocaleString('id-ID')}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200 py-2.5 text-sm text-slate-600">
-                    <span className="flex items-center gap-2">
+                    <span className="flex flex-wrap items-center gap-2">
                       <Users className="h-3.5 w-3.5 text-[#3B5BDB]" />
-                      Investor
+                      <span>Investor</span>
+                      {dailyReportDetail.investorItems.length > 0 && (
+                        <span className="rounded-full bg-[#EEF2FF] px-2 py-0.5 text-[10px] font-bold text-[#1E2A8A]">
+                          {dailyReportDetail.investorItems
+                            .map((inv) => inv.name)
+                            .join(', ')}
+                        </span>
+                      )}
                     </span>
                     <span className="font-mono font-bold text-[#DC2626] tabular-nums">
                       Rp {dailyReportDetail.discInvestor.toLocaleString('id-ID')}
@@ -2524,6 +3944,26 @@ export function ReportView({
                       Rp {dailyReportDetail.discDBS.toLocaleString('id-ID')}
                     </span>
                   </div>
+                  {dailyReportDetail.bankItems.length > 0 &&
+                    dailyReportDetail.bankItems.map((bkItem, bIdx) => (
+                      <div
+                        key={`bank-disc-summary-${bIdx}-${bkItem.name}`}
+                        className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200 py-2.5 text-sm text-slate-600"
+                      >
+                        <span className="flex items-center gap-2">
+                          <Landmark className="h-3.5 w-3.5 text-[#6C3BFF]" />
+                          {bkItem.name}
+                          {bkItem.cover > 0 && (
+                            <span className="rounded-full bg-[#EEF2FF] px-2 py-0.5 text-[10px] font-bold text-[#1E2A8A]">
+                              {bkItem.cover} Pax
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-mono font-bold text-[#DC2626] tabular-nums">
+                          Rp {bkItem.amount.toLocaleString('id-ID')}
+                        </span>
+                      </div>
+                    ))}
                   <div className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200 py-2.5 text-sm text-slate-600">
                     <span className="flex items-center gap-2">
                       <Gem className="h-3.5 w-3.5 text-[#6C3BFF]" />
@@ -2536,9 +3976,9 @@ export function ReportView({
                   <div className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200 py-2.5 text-sm text-slate-600">
                     <span className="flex items-center gap-2">
                       <Smile className="h-3.5 w-3.5 text-emerald-600" />
-                      Satisfaction
+                      Satisfaction (Terpisah dari Disc Daily)
                     </span>
-                    <span className="font-mono font-bold text-[#DC2626] tabular-nums">
+                    <span className="font-mono font-bold text-slate-700 tabular-nums">
                       Rp {dailyReportDetail.discSatisfaction.toLocaleString('id-ID')}
                     </span>
                   </div>
@@ -2603,143 +4043,141 @@ export function ReportView({
           </div>
         )}
 
+        {isMtdBudgetMenu && mtdBudgetRecapTable && (
+          <div className="mb-5 space-y-4">
+            <div className="rounded-[18px] border border-[#C7D2FE] bg-[#EEF2FF] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="text-[11px] font-extrabold tracking-wide text-[#1E2A8A] uppercase">
+                    PENGATURAN MTD BUDGET &amp; PATTY CASH ({mtdBudgetRecapTable.currentBudgetData.period})
+                  </span>
+                  <div className="mt-1 font-mono text-lg font-black text-[#1E2A8A] tabular-nums">
+                    {formatRupiah(parseNumericInput(mtdBudgetRecapTable.currentBudgetData.mtdBudget))}
+                  </div>
+                </div>
+                <span className="rounded-lg bg-white px-3 py-1.5 font-mono text-xs font-extrabold text-[#1E2A8A] tabular-nums">
+                  Budget Patty Cash:{' '}
+                  {mtdBudgetRecapTable.currentBudgetData.pattyCashPercent
+                    ? `${mtdBudgetRecapTable.currentBudgetData.pattyCashPercent}% MTD Rev`
+                    : 'Default (Rp 1.500.000)'}
+                </span>
+              </div>
+            </div>
+
+            <ReportPeriodTable
+              title={mtdBudgetRecapTable.title}
+              headers={mtdBudgetRecapTable.headers}
+              rows={mtdBudgetRecapTable.rows}
+              footer={mtdBudgetRecapTable.footer}
+            />
+          </div>
+        )}
+
         {isManPower && (
-          <div className="mb-5">
+          <div className="mb-5 space-y-4">
+            {manpowerRecapTable && (
+              <ReportPeriodTable
+                title={manpowerRecapTable.title}
+                headers={manpowerRecapTable.headers}
+                rows={manpowerRecapTable.rows}
+                footer={manpowerRecapTable.footer}
+              />
+            )}
             <ManpowerTableSection outlet={outletFilter || defaultOutlet} />
           </div>
         )}
 
         {isOvertime && (
-          <div className="mb-5">
+          <div className="mb-5 space-y-4">
+            {overtimeRecapTable && (
+              <ReportPeriodTable
+                title={overtimeRecapTable.title}
+                headers={overtimeRecapTable.headers}
+                rows={overtimeRecapTable.rows}
+                footer={overtimeRecapTable.footer}
+              />
+            )}
             <WeeklyOvertimeSection outlet={outletFilter || defaultOutlet} />
           </div>
         )}
 
-        {!isPattyCash &&
-          !isSpecialMenu &&
-          !isDailyRevenue &&
-          !isGsi &&
-          !isGoogleReview &&
-          !isManPower &&
-          !isOvertime &&
-          (menu.fields?.length ?? 0) > 0 && (
-            <div className="mb-5 space-y-4">
-              {weeklySummaryData && (
-                <ReportPeriodTable
-                  title={`REKAP MINGGUAN ${menu.label} (WEEK 1 – WEEK 4)`}
-                  headers={[
-                    { label: 'MINGGU', align: 'left' },
-                    { label: 'JUMLAH DATA', align: 'center' },
-                    { label: 'TOTAL NOMINAL' },
-                  ]}
-                  rows={weeklySummaryData.map((wk) => ({
-                    key: `gen-wk-${wk.weekNum}`,
-                    cells: [
-                      `${wk.label} (${wk.rangeLabel})`,
-                      wk.count,
-                      wk.nominal > 0 ? formatRupiah(wk.nominal) : '-',
-                    ],
-                  }))}
-                  footer={[
-                    'TOTAL MINGGUAN',
-                    weeklySummaryData.reduce((s, w) => s + w.count, 0),
-                    formatRupiah(weeklySummaryData.reduce((s, w) => s + w.nominal, 0)),
-                  ]}
-                />
-              )}
+        {genericPeriodRecap && (
+          <div className="mb-5 space-y-4">
+            <ReportPeriodTable
+              title={genericPeriodRecap.title}
+              headers={genericPeriodRecap.headers}
+              rows={genericPeriodRecap.rows}
+              footer={genericPeriodRecap.footer}
+            />
 
-              {yearlySummaryData && (
-                <ReportPeriodTable
-                  title={`REKAP TAHUNAN ${menu.label} (JANUARI – DESEMBER ${now.getFullYear()})`}
-                  headers={[
-                    { label: 'BULAN', align: 'left' },
-                    { label: 'JUMLAH DATA', align: 'center' },
-                    { label: 'TOTAL NOMINAL' },
-                  ]}
-                  rows={yearlySummaryData.map((mo) => ({
-                    key: `gen-yr-${mo.monthName}`,
-                    cells: [
-                      mo.monthName,
-                      mo.count,
-                      mo.nominal > 0 ? formatRupiah(mo.nominal) : '-',
-                    ],
-                  }))}
-                  footer={[
-                    `TOTAL ${now.getFullYear()}`,
-                    yearlySummaryData.reduce((s, m) => s + m.count, 0),
-                    formatRupiah(yearlySummaryData.reduce((s, m) => s + m.nominal, 0)),
-                  ]}
-                />
-              )}
-
-              <ReportPeriodTable
-                title={`REKAP ${menu.label}`}
-                headers={[
-                  { label: 'TANGGAL', align: 'left' },
-                  { label: 'OUTLET', align: 'left' },
-                  { label: 'DIINPUT OLEH', align: 'left' },
-                  ...(menu.fields ?? []).map((f) => ({
-                    label: f.label.toUpperCase(),
-                    align: (f.inputMode === 'numeric' || f.inputMode === 'decimal'
-                      ? 'right'
-                      : 'left') as 'left' | 'right',
-                  })),
-                ]}
-                rows={
-                  filteredRecords.length === 0
-                    ? [
-                        {
-                          key: `empty-${menu.id}`,
-                          highlightFirst: false,
-                          cells: [
-                            '-',
-                            '-',
-                            '-',
-                            ...(menu.fields ?? []).map(() => '-'),
-                          ],
-                        },
-                      ]
-                    : filteredRecords.map((item) => ({
-                        key: `tbl-${item.menu}-${item.ts}`,
+            <ReportPeriodTable
+              title={`REKAP ${menu.label}`}
+              headers={[
+                { label: 'TANGGAL', align: 'left' },
+                { label: 'OUTLET', align: 'left' },
+                { label: 'DIINPUT OLEH', align: 'left' },
+                ...(menu.fields ?? []).map((f) => ({
+                  label: f.label.toUpperCase(),
+                  align: (f.inputMode === 'numeric' || f.inputMode === 'decimal'
+                    ? 'right'
+                    : 'left') as 'left' | 'right',
+                })),
+              ]}
+              rows={
+                filteredRecords.length === 0
+                  ? [
+                      {
+                        key: `empty-${menu.id}`,
+                        highlightFirst: false,
                         cells: [
-                          item.date || '-',
-                          item.outlet || '-',
-                          item.submittedByName?.trim() || '-',
-                          ...(menu.fields ?? []).map((f, idx) => {
-                            const raw = item.vals?.[idx]?.trim();
-                            if (!raw) return '-';
-                            if (f.inputMode === 'numeric') {
-                              const n = parseNumericInput(raw);
-                              return n > 0 || raw === '0'
-                                ? n.toLocaleString('id-ID')
-                                : raw;
-                            }
-                            return raw;
-                          }),
+                          '-',
+                          '-',
+                          '-',
+                          ...(menu.fields ?? []).map(() => '-'),
                         ],
-                      }))
-                }
-                footer={[
-                  'TOTAL',
-                  `${filteredRecords.length} data`,
-                  '-',
-                  ...(menu.fields ?? []).map((f, idx) => {
-                    if (
-                      f.inputMode === 'numeric' &&
-                      /nominal|biaya|target|actual/i.test(f.label)
-                    ) {
-                      const total = filteredRecords.reduce(
-                        (sum, item) => sum + parseNumericInput(item.vals?.[idx]),
-                        0,
-                      );
-                      return formatRupiah(total);
-                    }
-                    return '-';
-                  }),
-                ]}
-              />
-            </div>
-          )}
+                      },
+                    ]
+                  : filteredRecords.map((item) => ({
+                      key: `tbl-${item.menu}-${item.ts}`,
+                      cells: [
+                        item.date || '-',
+                        item.outlet || '-',
+                        item.submittedByName?.trim() || '-',
+                        ...(menu.fields ?? []).map((f, idx) => {
+                          const raw = item.vals?.[idx]?.trim();
+                          if (!raw) return '-';
+                          if (f.inputMode === 'numeric') {
+                            const n = parseNumericInput(raw);
+                            return n > 0 || raw === '0'
+                              ? n.toLocaleString('id-ID')
+                              : raw;
+                          }
+                          return raw;
+                        }),
+                      ],
+                    }))
+              }
+              footer={[
+                'TOTAL',
+                `${filteredRecords.length} data`,
+                '-',
+                ...(menu.fields ?? []).map((f, idx) => {
+                  if (
+                    f.inputMode === 'numeric' &&
+                    /nominal|biaya|target|actual/i.test(f.label)
+                  ) {
+                    const total = filteredRecords.reduce(
+                      (sum, item) => sum + parseNumericInput(item.vals?.[idx]),
+                      0,
+                    );
+                    return formatRupiah(total);
+                  }
+                  return '-';
+                }),
+              ]}
+            />
+          </div>
+        )}
 
         {isPattyCash ? (
           <div className="space-y-4">
@@ -2900,25 +4338,83 @@ export function ReportView({
               })}
             </div>
           </div>
-        ) : isManPower || isOvertime ? null : filteredRecords.length === 0 ? (
+        ) : isManPower || isOvertime || isMtdBudgetMenu ? (
+          filteredRecords.length > 0 ? (
+            <div className="space-y-3">
+              {filteredRecords.map((item) => {
+                const submittedTime = new Date(item.ts).toLocaleTimeString('id-ID', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                });
+                return (
+                  <article
+                    key={`${item.menu}-${item.ts}`}
+                    className="rounded-xl border border-slate-200/80 bg-[#F4F5F9]/50 p-4"
+                  >
+                    <div className="mb-3 flex items-start justify-between gap-3 border-b border-slate-200/70 pb-2.5">
+                      <div>
+                        <h2 className="text-sm font-extrabold text-[#1E2A8A]">
+                          {item.outlet}
+                        </h2>
+                        <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
+                          {item.date} · Pukul {submittedTime} · Oleh:{' '}
+                          <span className="font-semibold text-slate-700">
+                            {item.submittedByName?.trim() || '-'}
+                          </span>
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(item.ts)}
+                        aria-label={`Hapus laporan ${item.outlet} ${item.date}`}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Hapus
+                      </button>
+                    </div>
+                    <dl className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      {(menu.fields ?? []).map((field, idx) => {
+                        const val = item.vals?.[idx];
+                        return (
+                          <div
+                            key={`${field.label}-${idx}`}
+                            className="rounded-lg border border-slate-200/70 bg-white px-3 py-2"
+                          >
+                            <dt className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+                              {field.label}
+                            </dt>
+                            <dd className="mt-0.5 text-sm font-semibold text-slate-900 tabular-nums break-words">
+                              {val && val.trim() !== '' ? val : '-'}
+                            </dd>
+                          </div>
+                        );
+                      })}
+                    </dl>
+                  </article>
+                );
+              })}
+            </div>
+          ) : null
+        ) : filteredRecords.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-200 bg-[#F4F5F9]/60 p-8 text-center">
             <p className="text-sm font-bold text-slate-800">
-              {records.length === 0
+              {scopedMenuRecords.length === 0
                 ? `Belum ada laporan ${menu.label}`
-                : 'Tidak ada laporan untuk filter tersebut'}
+                : 'Tidak ada laporan untuk filter tanggal tersebut'}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              {records.length === 0
+              {scopedMenuRecords.length === 0
                 ? 'Kirim data melalui form Input agar tampil di daftar laporan ini.'
-                : 'Coba pilih outlet atau tanggal lain.'}
+                : 'Coba pilih periode atau tanggal lain.'}
             </p>
             <button
               type="button"
               onClick={
-                records.length === 0
+                scopedMenuRecords.length === 0
                   ? onOpenInput
                   : () => {
-                      setOutletFilter('');
+                      if (!lockedOutlet) setManualOutletFilter('');
                       setDateFilter('');
                       setDateRange(null);
                       setReportDateFilter(null);
@@ -2926,7 +4422,7 @@ export function ReportView({
               }
               className="mt-4 inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#6C3BFF] px-4 py-2 text-xs font-bold text-white hover:bg-[#5B2BE8]"
             >
-              {records.length === 0 ? 'Buka Form Input' : 'Reset Filter'}
+              {scopedMenuRecords.length === 0 ? 'Buka Form Input' : 'Reset Filter'}
             </button>
           </div>
         ) : (

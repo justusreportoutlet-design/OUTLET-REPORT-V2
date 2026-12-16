@@ -10,6 +10,7 @@ import { getGlobalPattyCashPercent, getOutletBudgetSummary } from './mtdBudgetPe
 
 export interface AnalyticsSummary {
   outlets: string[];
+  effectiveTodayISO: string;
   todayRevenue: number;
   todayCover: number;
   todayAvgCheck: number;
@@ -196,6 +197,344 @@ export function computeBackupDiscountTotals(
     closingTotal,
     hasLunchInput,
     hasClosingInput,
+  };
+}
+
+export const CEO_RECIPIENT_VAL_INDEX = 79;
+export const BANK_DISCOUNT_VAL_INDEX = 80;
+
+export interface CeoRecipientInfo {
+  isOther: boolean;
+  customName: string;
+  displayName: string;
+}
+
+export function parseCeoRecipientInfo(raw: string | undefined): CeoRecipientInfo {
+  const cleaned = (raw ?? '').trim();
+  if (!cleaned) {
+    return { isOther: false, customName: '', displayName: 'Pak Yudi' };
+  }
+  if (cleaned.startsWith('OTHER:')) {
+    const customName = cleaned.slice(6).trim();
+    return {
+      isOther: true,
+      customName,
+      displayName: customName || 'Rekan / Nama Lain',
+    };
+  }
+  if (cleaned.toLowerCase() === 'pak yudi') {
+    return { isOther: false, customName: '', displayName: 'Pak Yudi' };
+  }
+  return {
+    isOther: true,
+    customName: cleaned,
+    displayName: cleaned,
+  };
+}
+
+export interface BankDiscountEntry {
+  id: string;
+  bankName: string;
+  coverLunch: string;
+  coverClosing: string;
+  discLunch: string;
+  discClosing: string;
+}
+
+export interface ComputedBankDiscountItem {
+  id: string;
+  bankName: string;
+  coverLunch: number;
+  coverDinner: number;
+  coverClosing: number;
+  discLunch: number;
+  discDinner: number;
+  discClosing: number;
+  hasCoverLunch: boolean;
+  hasCoverClosing: boolean;
+  hasDiscLunch: boolean;
+  hasDiscClosing: boolean;
+}
+
+export interface BankDiscountTotals {
+  items: ComputedBankDiscountItem[];
+  coverLunchTotal: number;
+  coverDinnerTotal: number;
+  coverClosingTotal: number;
+  lunchTotal: number;
+  dinnerTotal: number;
+  closingTotal: number;
+  hasLunchInput: boolean;
+  hasClosingInput: boolean;
+}
+
+export function normalizeBankDiscountName(rawName: string): string {
+  const cleaned = rawName.trim().replace(/\s+/g, ' ');
+  return cleaned || 'Discount Bank';
+}
+
+export function parseBankDiscounts(
+  raw: string | undefined,
+): BankDiscountEntry[] {
+  if (!raw || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+      .map((item, idx) => ({
+        id: typeof item.id === 'string' && item.id.trim() ? item.id : `bank-${idx}`,
+        bankName: typeof item.bankName === 'string' ? item.bankName : '',
+        coverLunch:
+          typeof item.coverLunch === 'string'
+            ? item.coverLunch
+            : String(item.coverLunch ?? ''),
+        coverClosing:
+          typeof item.coverClosing === 'string'
+            ? item.coverClosing
+            : String(item.coverClosing ?? ''),
+        discLunch:
+          typeof item.discLunch === 'string'
+            ? item.discLunch
+            : String(item.discLunch ?? ''),
+        discClosing:
+          typeof item.discClosing === 'string'
+            ? item.discClosing
+            : String(item.discClosing ?? ''),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function computeBankDiscountTotals(
+  raw: string | undefined,
+): BankDiscountTotals {
+  const entries = parseBankDiscounts(raw);
+  let coverLunchTotal = 0;
+  let coverDinnerTotal = 0;
+  let coverClosingTotal = 0;
+  let lunchTotal = 0;
+  let dinnerTotal = 0;
+  let closingTotal = 0;
+  let hasLunchInput = false;
+  let hasClosingInput = false;
+
+  const items: ComputedBankDiscountItem[] = entries.map((entry) => {
+    const hasCoverLunch = entry.coverLunch.trim() !== '';
+    const hasCoverClosing = entry.coverClosing.trim() !== '';
+    const coverLunch = parseNumericInput(entry.coverLunch);
+    const coverClosingRaw = parseNumericInput(entry.coverClosing);
+    const coverClosing = hasCoverClosing ? coverClosingRaw : coverLunch;
+    const coverDinner = hasCoverClosing
+      ? Math.max(0, coverClosingRaw - coverLunch)
+      : 0;
+
+    const hasDiscLunch = entry.discLunch.trim() !== '';
+    const hasDiscClosing = entry.discClosing.trim() !== '';
+    const discLunch = parseNumericInput(entry.discLunch);
+    const discClosingRaw = parseNumericInput(entry.discClosing);
+    const discClosing = hasDiscClosing ? discClosingRaw : discLunch;
+    const discDinner = hasDiscClosing
+      ? Math.max(0, discClosingRaw - discLunch)
+      : 0;
+
+    if (hasDiscLunch) hasLunchInput = true;
+    if (hasDiscClosing) hasClosingInput = true;
+
+    coverLunchTotal += coverLunch;
+    coverDinnerTotal += coverDinner;
+    coverClosingTotal += coverClosing;
+    lunchTotal += discLunch;
+    dinnerTotal += discDinner;
+    closingTotal += discClosing;
+
+    return {
+      id: entry.id,
+      bankName: normalizeBankDiscountName(entry.bankName),
+      coverLunch,
+      coverDinner,
+      coverClosing,
+      discLunch,
+      discDinner,
+      discClosing,
+      hasCoverLunch,
+      hasCoverClosing,
+      hasDiscLunch,
+      hasDiscClosing,
+    };
+  });
+
+  return {
+    items,
+    coverLunchTotal,
+    coverDinnerTotal,
+    coverClosingTotal,
+    lunchTotal,
+    dinnerTotal,
+    closingTotal,
+    hasLunchInput,
+    hasClosingInput,
+  };
+}
+
+export interface DailyRevenueDiscountBreakdown {
+  ceo: number;
+  ceoLunch: number;
+  ceoDinner: number;
+  ceoRecipient: string;
+  investor: number;
+  investorLunch: number;
+  investorDinner: number;
+  investorItems: Array<{ name: string; amount: number; lunch: number; closing: number }>;
+  justusMember: number;
+  justusMemberLunch: number;
+  justusMemberDinner: number;
+  dbs: number;
+  dbsLunch: number;
+  dbsDinner: number;
+  mega: number;
+  megaLunch: number;
+  megaDinner: number;
+  bankDiscounts: ComputedBankDiscountItem[];
+  bankDiscountTotal: number;
+  bankDiscountLunch: number;
+  bankDiscountDinner: number;
+  backupDiscounts: ComputedBackupDiscountItem[];
+  backupDiscountTotal: number;
+  backupDiscountLunch: number;
+  backupDiscountDinner: number;
+  lunchTotal: number;
+  dinnerTotal: number;
+  total: number;
+}
+
+export function extractDailyRevenueDiscountBreakdown(
+  rec: SubmissionRecord,
+): DailyRevenueDiscountBreakdown {
+  const vals = rec.vals ?? [];
+  const resolveClosing = (lunch: number, closingRaw: string | undefined) =>
+    closingRaw !== undefined && closingRaw.trim() !== ''
+      ? parseNumericInput(closingRaw)
+      : lunch;
+
+  const ceoLunch = parseNumericInput(vals[27]);
+  const ceo = resolveClosing(ceoLunch, vals[29]);
+  const ceoDinner =
+    (vals[29] ?? '').trim() !== ''
+      ? Math.max(0, ceo - ceoLunch)
+      : parseNumericInput(vals[28]);
+  const ceoRecipient = parseCeoRecipientInfo(
+    vals[CEO_RECIPIENT_VAL_INDEX],
+  ).displayName;
+
+  const invSlots: Array<[number, number, number, string]> = [
+    [30, 32, 34, 'Investor 1'],
+    [35, 37, 39, 'Investor 2'],
+    [40, 42, 44, 'Investor 3'],
+  ];
+  const investorItems: Array<{
+    name: string;
+    amount: number;
+    lunch: number;
+    closing: number;
+  }> = [];
+  let investor = 0;
+  let investorLunch = 0;
+  for (const [nameIdx, lunchIdx, closingIdx, fallbackLabel] of invSlots) {
+    const l = parseNumericInput(vals[lunchIdx]);
+    const c = resolveClosing(l, vals[closingIdx]);
+    if (l > 0 || c > 0) {
+      const name = (vals[nameIdx] ?? '').trim() || fallbackLabel;
+      investorItems.push({ name, amount: c, lunch: l, closing: c });
+    }
+    investorLunch += l;
+    investor += c;
+  }
+  const investorDinner = Math.max(0, investor - investorLunch);
+
+  const justusMemberLunch = parseNumericInput(vals[55]);
+  const justusMember = resolveClosing(justusMemberLunch, vals[57]);
+  const justusMemberDinner = Math.max(0, justusMember - justusMemberLunch);
+
+  const dbsCustom = parseNumericInput(vals[65]);
+  const dbsBaseLunch = parseNumericInput(vals[62]);
+  const dbsLunch = dbsBaseLunch + dbsCustom;
+  const dbs = resolveClosing(dbsBaseLunch, vals[64]) + dbsCustom;
+  const dbsDinner = Math.max(0, dbs - dbsLunch);
+
+  const megaCustom = parseNumericInput(vals[73]);
+  const megaBaseLunch = parseNumericInput(vals[70]);
+  const megaLunch = megaBaseLunch + megaCustom;
+  const mega = resolveClosing(megaBaseLunch, vals[72]) + megaCustom;
+  const megaDinner = Math.max(0, mega - megaLunch);
+
+  const bankTotals = computeBankDiscountTotals(vals[BANK_DISCOUNT_VAL_INDEX]);
+  const backupTotals = computeBackupDiscountTotals(
+    vals[BACKUP_DISCOUNT_VAL_INDEX],
+  );
+
+  const computedLunch =
+    ceoLunch +
+    investorLunch +
+    justusMemberLunch +
+    dbsLunch +
+    megaLunch +
+    bankTotals.lunchTotal +
+    backupTotals.lunchTotal;
+  const computedTotal =
+    ceo +
+    investor +
+    justusMember +
+    dbs +
+    mega +
+    bankTotals.closingTotal +
+    backupTotals.closingTotal;
+
+  const storedLunch = parseNumericInput(vals[3]);
+  const storedDinner = parseNumericInput(vals[6]);
+  const storedClosing = parseNumericInput(vals[13]);
+  const storedTotal =
+    storedClosing > 0 ? storedClosing : storedLunch + storedDinner;
+
+  const total = computedTotal > 0 ? computedTotal : storedTotal;
+  const lunchTotal = computedLunch > 0 ? computedLunch : storedLunch;
+  const dinnerTotal =
+    computedTotal > 0
+      ? Math.max(0, computedTotal - computedLunch)
+      : storedDinner > 0
+        ? storedDinner
+        : Math.max(0, total - lunchTotal);
+
+  return {
+    ceo,
+    ceoLunch,
+    ceoDinner,
+    ceoRecipient,
+    investor,
+    investorLunch,
+    investorDinner,
+    investorItems,
+    justusMember,
+    justusMemberLunch,
+    justusMemberDinner,
+    dbs,
+    dbsLunch,
+    dbsDinner,
+    mega,
+    megaLunch,
+    megaDinner,
+    bankDiscounts: bankTotals.items,
+    bankDiscountTotal: bankTotals.closingTotal,
+    bankDiscountLunch: bankTotals.lunchTotal,
+    bankDiscountDinner: bankTotals.dinnerTotal,
+    backupDiscounts: backupTotals.items,
+    backupDiscountTotal: backupTotals.closingTotal,
+    backupDiscountLunch: backupTotals.lunchTotal,
+    backupDiscountDinner: backupTotals.dinnerTotal,
+    lunchTotal,
+    dinnerTotal,
+    total,
   };
 }
 
@@ -496,6 +835,34 @@ export interface RevenueForecastProjection {
   projected: number;
 }
 
+export function resolveEffectiveTodayDate(
+  now: Date = new Date(),
+  dateRange?: ReportDateRange | null,
+  dateFilter?: string,
+): Date {
+  const nowISO = getTodayDateISO(now);
+  if (dateRange?.start && dateRange?.end) {
+    if (nowISO >= dateRange.start && nowISO <= dateRange.end) {
+      return now;
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateRange.end)) {
+      return new Date(
+        Number(dateRange.end.slice(0, 4)),
+        Number(dateRange.end.slice(5, 7)) - 1,
+        Number(dateRange.end.slice(8, 10)),
+      );
+    }
+  }
+  if (dateFilter && /^\d{4}-\d{2}-\d{2}$/.test(dateFilter)) {
+    return new Date(
+      Number(dateFilter.slice(0, 4)),
+      Number(dateFilter.slice(5, 7)) - 1,
+      Number(dateFilter.slice(8, 10)),
+    );
+  }
+  return now;
+}
+
 export function resolveForecastRefDate(
   now: Date = new Date(),
   dateRange?: ReportDateRange | null,
@@ -678,7 +1045,8 @@ export function computeAnalytics(
   now: Date = new Date(),
   dateRange?: ReportDateRange | null,
 ): AnalyticsSummary {
-  const todayISO = getTodayDateISO(now);
+  const effectiveTodayDate = resolveEffectiveTodayDate(now, dateRange);
+  const todayISO = getTodayDateISO(effectiveTodayDate);
   const currentMonthPrefix = todayISO.slice(0, 7); // YYYY-MM
 
   const outletSet = new Set<string>();
@@ -696,9 +1064,7 @@ export function computeAnalytics(
   const mtdRecords = dateRange
     ? scoped.filter((r) => matchesReportDateRange(r.date, dateRange))
     : scoped.filter((r) => r.date?.startsWith(currentMonthPrefix));
-  const todayRecords = dateRange
-    ? mtdRecords
-    : mtdRecords.filter((r) => r.date === todayISO);
+  const todayRecords = mtdRecords.filter((r) => r.date === todayISO);
 
   // Daily Revenue calculations
   const todayDaily = todayRecords.filter((r) => r.menu === 'dailyRevenue');
@@ -714,13 +1080,10 @@ export function computeAnalytics(
     const target = parseNumericInput(vals[0]);
     const lunchRev = parseNumericInput(vals[1]);
     const lunchPax = parseNumericInput(vals[2]);
-    const lunchDisc = parseNumericInput(vals[3]);
     const dinnerRev = parseNumericInput(vals[4]);
     const dinnerPax = parseNumericInput(vals[5]);
-    const dinnerDisc = parseNumericInput(vals[6]);
     const closingRev = parseNumericInput(vals[11]);
     const closingPax = parseNumericInput(vals[12]);
-    const closingDisc = parseNumericInput(vals[13]);
 
     const outletKey = rec.outlet?.trim() || 'DEFAULT';
     submittedTodayTargetByOutlet.set(
@@ -729,7 +1092,7 @@ export function computeAnalytics(
     );
     todayRevenue += closingRev > 0 ? closingRev : lunchRev + dinnerRev;
     todayCover += closingPax > 0 ? closingPax : lunchPax + dinnerPax;
-    todayDiscount += closingDisc > 0 ? closingDisc : lunchDisc + dinnerDisc;
+    todayDiscount += extractDailyRevenueDiscountBreakdown(rec).total;
   }
 
   let mtdRevenue = 0;
@@ -790,7 +1153,10 @@ export function computeAnalytics(
 
   let todayTarget = 0;
   for (const outletName of scopeOutlets) {
-    const configuredTarget = getOutletBudgetSummary(outletName, now).todayTarget;
+    const configuredTarget = getOutletBudgetSummary(
+      outletName,
+      effectiveTodayDate,
+    ).todayTarget;
     todayTarget +=
       configuredTarget > 0
         ? configuredTarget
@@ -804,7 +1170,10 @@ export function computeAnalytics(
 
   let configuredOrSubmittedMtdBudget = 0;
   for (const outletName of scopeOutlets) {
-    const configuredBudget = getOutletBudgetSummary(outletName, now).mtdBudget;
+    const configuredBudget = getOutletBudgetSummary(
+      outletName,
+      effectiveTodayDate,
+    ).mtdBudget;
     configuredOrSubmittedMtdBudget +=
       configuredBudget > 0
         ? configuredBudget
@@ -855,9 +1224,12 @@ export function computeAnalytics(
 
   let budgetPattyCash = BUDGET_PATTY_CASH;
   let pattyCashPercent: number | null = null;
-  const globalPattyPercent = getGlobalPattyCashPercent(now);
+  const globalPattyPercent = getGlobalPattyCashPercent(effectiveTodayDate);
   if (selectedOutlet !== 'ALL') {
-    const pct = getOutletBudgetSummary(selectedOutlet, now).pattyCashPercent;
+    const pct = getOutletBudgetSummary(
+      selectedOutlet,
+      effectiveTodayDate,
+    ).pattyCashPercent;
     pattyCashPercent = pct;
     budgetPattyCash =
       pct !== null ? Math.round(mtdRevenue * (pct / 100)) : BUDGET_PATTY_CASH;
@@ -872,7 +1244,7 @@ export function computeAnalytics(
       const pct =
         outletKey === 'DEFAULT'
           ? globalPattyPercent
-          : getOutletBudgetSummary(outletKey, now).pattyCashPercent;
+          : getOutletBudgetSummary(outletKey, effectiveTodayDate).pattyCashPercent;
       pctSet.add(pct);
       if (pct !== null) {
         hasConfiguredPercent = true;
@@ -914,6 +1286,7 @@ export function computeAnalytics(
 
   return {
     outlets,
+    effectiveTodayISO: todayISO,
     todayRevenue,
     todayCover,
     todayAvgCheck,
@@ -980,7 +1353,8 @@ export function computeOutletPeriodData(
   budgetPattyCash: number = BUDGET_PATTY_CASH,
   dateRange?: ReportDateRange | null,
 ) {
-  const todayISO = getTodayDateISO(now);
+  const effectiveTodayDate = resolveEffectiveTodayDate(now, dateRange);
+  const todayISO = getTodayDateISO(effectiveTodayDate);
   const gsiWeights = [100, 75, 50, 25];
   const grStars = [5, 4, 3, 2, 1];
 
@@ -1000,6 +1374,8 @@ export function computeOutletPeriodData(
     discDBS: number;
     discMember: number;
     discSatisfaction: number;
+    discBank: number;
+    bankByName: Map<string, { amount: number; cover: number }>;
     discBackup: number;
     backupByName: Map<string, number>;
     csBillSum: number;
@@ -1037,6 +1413,8 @@ export function computeOutletPeriodData(
     discDBS: 0,
     discMember: 0,
     discSatisfaction: 0,
+    discBank: 0,
+    bankByName: new Map<string, { amount: number; cover: number }>(),
     discBackup: 0,
     backupByName: new Map<string, number>(),
     csBillSum: 0,
@@ -1099,43 +1477,8 @@ export function computeOutletPeriodData(
       const rev = closingRev > 0 ? closingRev : lunchRev + dinnerRev;
       const totCover = closingCover > 0 ? closingCover : lunchCover + dinnerCover;
 
-      const ceoClosing = parseNumericInput(vals[29]);
-      const ceoLunch = parseNumericInput(vals[27]);
-      const ceoDinner = parseNumericInput(vals[28]);
-      const discCeo = ceoClosing > 0 ? ceoClosing : ceoLunch + ceoDinner;
-
-      const inv1 =
-        parseNumericInput(vals[34]) > 0
-          ? parseNumericInput(vals[34])
-          : parseNumericInput(vals[32]);
-      const inv2 =
-        parseNumericInput(vals[39]) > 0
-          ? parseNumericInput(vals[39])
-          : parseNumericInput(vals[37]);
-      const inv3 =
-        parseNumericInput(vals[44]) > 0
-          ? parseNumericInput(vals[44])
-          : parseNumericInput(vals[42]);
-      const discInvestor = inv1 + inv2 + inv3;
-
-      const megaClosing = parseNumericInput(vals[72]);
-      const megaLunch = parseNumericInput(vals[70]);
-      const megaCustom = parseNumericInput(vals[73]);
-      const discMega = (megaClosing > 0 ? megaClosing : megaLunch) + megaCustom;
-
-      const dbsClosing = parseNumericInput(vals[64]);
-      const dbsLunch = parseNumericInput(vals[62]);
-      const dbsCustom = parseNumericInput(vals[65]);
-      const discDBS = (dbsClosing > 0 ? dbsClosing : dbsLunch) + dbsCustom;
-
-      const justusClosing = parseNumericInput(vals[57]);
-      const justusLunch = parseNumericInput(vals[55]);
-      const discMember = justusClosing > 0 ? justusClosing : justusLunch;
-
+      const discBreakdown = extractDailyRevenueDiscountBreakdown(rec);
       const discSatisfaction = parseNumericInput(vals[51]);
-      const backupTotals = computeBackupDiscountTotals(
-        vals[BACKUP_DISCOUNT_VAL_INDEX],
-      );
 
       const grab =
         (vals[74] ?? '').trim() !== ''
@@ -1155,14 +1498,29 @@ export function computeOutletPeriodData(
       acc.lunchCover += lunchCover;
       acc.dinnerCover += dinnerCover;
       acc.totalCover += totCover;
-      acc.discCeo += discCeo;
-      acc.discInvestor += discInvestor;
-      acc.discMega += discMega;
-      acc.discDBS += discDBS;
-      acc.discMember += discMember;
+      acc.discCeo += discBreakdown.ceo;
+      acc.discInvestor += discBreakdown.investor;
+      acc.discMega += discBreakdown.mega;
+      acc.discDBS += discBreakdown.dbs;
+      acc.discMember += discBreakdown.justusMember;
       acc.discSatisfaction += discSatisfaction;
-      acc.discBackup += backupTotals.closingTotal;
-      for (const bItem of backupTotals.items) {
+      acc.discBank += discBreakdown.bankDiscountTotal;
+      for (const bk of discBreakdown.bankDiscounts) {
+        if (bk.discClosing > 0 || bk.coverClosing > 0 || bk.hasDiscLunch || bk.hasDiscClosing) {
+          const normKey = bk.bankName.trim().replace(/\s+/g, ' ').toLowerCase();
+          const existingKey = Array.from(acc.bankByName.keys()).find(
+            (k) => k.trim().replace(/\s+/g, ' ').toLowerCase() === normKey,
+          );
+          const mapKey = existingKey ?? bk.bankName;
+          const prev = acc.bankByName.get(mapKey) ?? { amount: 0, cover: 0 };
+          acc.bankByName.set(mapKey, {
+            amount: prev.amount + bk.discClosing,
+            cover: prev.cover + bk.coverClosing,
+          });
+        }
+      }
+      acc.discBackup += discBreakdown.backupDiscountTotal;
+      for (const bItem of discBreakdown.backupDiscounts) {
         if (bItem.closing > 0 || bItem.hasLunch || bItem.hasClosing) {
           const normKey = bItem.name.trim().replace(/\s+/g, ' ').toLowerCase();
           const existingKey = Array.from(acc.backupByName.keys()).find(
@@ -1233,7 +1591,7 @@ export function computeOutletPeriodData(
   void budgetPattyCash;
 
   const cards = targetOutlets.map((name) => {
-    const budgetInfo = getOutletBudgetSummary(name, now);
+    const budgetInfo = getOutletBudgetSummary(name, effectiveTodayDate);
     const periodBudget =
       period === 'harian'
         ? budgetInfo.todayTarget
@@ -1257,7 +1615,11 @@ export function computeOutletPeriodData(
       acc.discDBS +
       acc.discMember +
       resolvedSatisfaction +
+      acc.discBank +
       acc.discBackup;
+    const bankBreakdown = Array.from(acc.bankByName.entries()).map(
+      ([label, info]) => ({ name: label, amount: info.amount, cover: info.cover }),
+    );
     const backupBreakdown = Array.from(acc.backupByName.entries()).map(
       ([label, amount]) => ({ name: label, amount }),
     );
@@ -1309,6 +1671,8 @@ export function computeOutletPeriodData(
       discDBS: acc.discDBS,
       discMember: acc.discMember,
       discSatisfaction: resolvedSatisfaction,
+      discBank: acc.discBank,
+      bankBreakdown,
       discBackup: acc.discBackup,
       backupBreakdown,
       discTotal,
@@ -1372,6 +1736,7 @@ export function computeOutletPeriodData(
     (s, r) => s + r.discSatisfaction,
     0,
   );
+  const totalDiscBank = cards.reduce((s, r) => s + r.discBank, 0);
   const totalDiscBackup = cards.reduce((s, r) => s + r.discBackup, 0);
   const totalDiscAll = cards.reduce((s, r) => s + r.discTotal, 0);
 
@@ -1450,6 +1815,7 @@ export function computeOutletPeriodData(
       totalDiscDBS,
       totalDiscMember,
       totalDiscSatisfaction,
+      totalDiscBank,
       totalDiscBackup,
       totalDiscAll,
       totalGrab,
@@ -1639,6 +2005,12 @@ if (typeof window !== 'undefined') {
   (window as unknown as Record<string, unknown>).saveInvestorTx = saveInvestorTx;
 }
 
+export interface WaBankDiscountItem {
+  bankName: string;
+  cover: number;
+  discount: number;
+}
+
 export interface WaLunchData {
   outlet: string;
   dateStr: string;
@@ -1665,6 +2037,7 @@ export interface WaLunchData {
   dbsRevenue: number;
   megaCover: number;
   megaRevenue: number;
+  bankDiscounts?: WaBankDiscountItem[];
   pettyCash: number;
   setor: number;
 }
@@ -1697,6 +2070,15 @@ export function buildWaLunchText(d: WaLunchData): string {
   const investorBlock = hasInvestor
     ? `\n1. INVESTOR\n* Name : ${d.investorName}\n- Disc. 10% / ${fmt(d.investorDisc)}\n`
     : '';
+  const activeBankDiscounts = (d.bankDiscounts ?? []).filter(
+    (b) => b.discount > 0,
+  );
+  const bankDiscountBlock = activeBankDiscounts
+    .map(
+      (b, idx) =>
+        `\n${idx + 3}. *${b.bankName}*\n* *Cover* : ${b.cover}\n* *Discount* : ${fmt(b.discount)}`,
+    )
+    .join('\n');
 
   return `*LUNCH - REVENUE REPORT*
 
@@ -1738,7 +2120,7 @@ ${investorBlock}
 
 2. *Bank MEGA* - All F&B Disc. 15% Min. Purchase Rp.650.000 (Max. Disc Rp.150.000)
 * *Cover* : ${d.megaCover}
-* *Revenue* : ${fmt(d.megaRevenue)}
+* *Revenue* : ${fmt(d.megaRevenue)}${bankDiscountBlock ? `\n${bankDiscountBlock}` : ''}
 
 *CASHIER*
 * *Petty Cash* : ${fmt(d.pettyCash)}
@@ -1761,6 +2143,15 @@ export function buildWaClosingText(d: WaClosingData): string {
   const investorBlock = hasInvestor
     ? `\n1. *INVESTOR*\n* *Name* : ${d.investorName}\n- Disc. 10% / ${fmt(d.investorDisc)}\n`
     : '';
+  const activeBankDiscounts = (d.bankDiscounts ?? []).filter(
+    (b) => b.discount > 0,
+  );
+  const bankDiscountBlock = activeBankDiscounts
+    .map(
+      (b, idx) =>
+        `\n${idx + 3}. *${b.bankName}*\n* *Cover* : ${b.cover}\n* *Discount* : ${fmt(b.discount)}`,
+    )
+    .join('\n');
 
   return `*CLOSING - REVENUE REPORT*
 
@@ -1775,7 +2166,7 @@ export function buildWaClosingText(d: WaClosingData): string {
 
 *MONTH TO DATE REVENUE*
 1. *Revenue*: ${fmt(d.mtdRevenue)}
-2. *Cover* : ${d.mtdCover} Pax
+2. *Cover* :  ${d.mtdCover} Pax
 3. *Average Check* : ${fmt(d.mtdAvg)} 
 4. *Average Revenue per Day* : ${fmt(d.mtdAvgPerDay)} 
 5. *Total Discount* : ${fmt(d.mtdDiscount)} 
@@ -1802,7 +2193,7 @@ ${investorBlock}
 
 2. *Bank MEGA* - All F&B Disc. 15% Min. Purchase Rp.650.000 (Max. Disc Rp.150.000)
 * *Cover* : ${d.megaCover}
-* *Revenue* : ${fmt(d.megaRevenue)}
+* *Revenue* : ${fmt(d.megaRevenue)}${bankDiscountBlock ? `\n${bankDiscountBlock}` : ''}
 
 *CASHIER*
 * *Petty Cash* : ${fmt(d.pettyCash)}

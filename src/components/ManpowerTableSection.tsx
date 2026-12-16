@@ -214,6 +214,22 @@ export function getManpowerTotalStaff(outlet?: string): number {
   );
 }
 
+export function getManpowerSummary(outlet?: string): {
+  totalBudget: number;
+  totalActual: number;
+  totalVariance: number;
+} {
+  const payload = loadManpowerData(outlet);
+  const deps = payload.departments ?? [];
+  const totalBudget = deps.reduce((sum, dep) => sum + (dep.budget || 0), 0);
+  const totalActual = deps.reduce((sum, dep) => sum + (dep.staff?.length ?? 0), 0);
+  return {
+    totalBudget,
+    totalActual,
+    totalVariance: totalBudget - totalActual,
+  };
+}
+
 function persistManpowerData(data: ManpowerDataPayload, outlet?: string): ManpowerDataPayload {
   const activeUser = getActiveSessionUser();
   const stamped: ManpowerDataPayload = {

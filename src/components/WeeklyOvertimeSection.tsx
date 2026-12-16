@@ -159,6 +159,13 @@ function loadOvertimeData(outlet?: string, now: Date = new Date()): OvertimePayl
   return createDefaultOvertime(now);
 }
 
+export function loadOvertimeSummary(
+  outlet?: string,
+  now: Date = new Date(),
+): OvertimePayload {
+  return loadOvertimeData(outlet, now);
+}
+
 function persistOvertimeData(data: OvertimePayload, outlet?: string): void {
   if (typeof window !== 'undefined') {
     window._overtime = data;

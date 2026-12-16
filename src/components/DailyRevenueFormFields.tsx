@@ -21,9 +21,12 @@ import {
   BACKUP_DISCOUNT_OPTIONS,
   BACKUP_DISCOUNT_OTHER_OPTION,
   BACKUP_DISCOUNT_VAL_INDEX,
+  BANK_DISCOUNT_VAL_INDEX,
+  CEO_RECIPIENT_VAL_INDEX,
   buildWaClosingText,
   buildWaLunchText,
   computeBackupDiscountTotals,
+  computeBankDiscountTotals,
   formatRupiah,
   formatWaLunchDateStr,
   getCustomerSatisfactionBillTotals,
@@ -31,9 +34,13 @@ import {
   getTodayInvestorTx,
   loadAllSubmissions,
   normalizeBackupDiscountName,
+  normalizeBankDiscountName,
   parseBackupDiscounts,
+  parseBankDiscounts,
+  parseCeoRecipientInfo,
   parseNumericInput,
   type BackupDiscountEntry,
+  type BankDiscountEntry,
 } from '../utils/analytics';
 import {
   getDailyTargetForDate,
@@ -328,18 +335,28 @@ export function recomputeDailyRevenueValues(
       : '';
   const megaCustom = parseNumericInput(updated[73]);
 
-  // 4. Discounts Auto (CEO + Investor 1..3 + Justus + DBS + Mega + Custom + Cadangan)
+  // 4. Discounts Auto (CEO + Investor 1..3 + Justus + DBS + Mega + Custom + Discount Bank + Cadangan)
+  const resolveClosingDisc = (lunch: number, closingRaw: string | undefined) =>
+    closingRaw !== undefined && closingRaw.trim() !== ''
+      ? parseNumericInput(closingRaw)
+      : lunch;
+
+  const bankTotals = computeBankDiscountTotals(updated[BANK_DISCOUNT_VAL_INDEX]);
   const backupTotals = computeBackupDiscountTotals(
     updated[BACKUP_DISCOUNT_VAL_INDEX],
   );
   const hasAnyLunchDisc =
     [27, 32, 37, 42, 55, 62, 65, 70, 73].some(
       (idx) => (updated[idx] ?? '').trim() !== '',
-    ) || backupTotals.hasLunchInput;
+    ) ||
+    bankTotals.hasLunchInput ||
+    backupTotals.hasLunchInput;
   const hasAnyClosingDisc =
     [29, 34, 39, 44, 57, 64, 65, 72, 73].some(
       (idx) => (updated[idx] ?? '').trim() !== '',
-    ) || backupTotals.hasClosingInput;
+    ) ||
+    bankTotals.hasClosingInput ||
+    backupTotals.hasClosingInput;
 
   const lunchDisc =
     ceoLunch +
@@ -351,17 +368,19 @@ export function recomputeDailyRevenueValues(
     megaRevLunch +
     dbsCustom +
     megaCustom +
+    bankTotals.lunchTotal +
     backupTotals.lunchTotal;
   const closingDisc =
-    ceoClosing +
-    inv1Closing +
-    inv2Closing +
-    inv3Closing +
-    justusRevClosing +
-    dbsRevClosing +
-    megaRevClosing +
+    resolveClosingDisc(ceoLunch, updated[29]) +
+    resolveClosingDisc(inv1Lunch, updated[34]) +
+    resolveClosingDisc(inv2Lunch, updated[39]) +
+    resolveClosingDisc(inv3Lunch, updated[44]) +
+    resolveClosingDisc(justusRevLunch, updated[57]) +
+    resolveClosingDisc(dbsRevLunch, updated[64]) +
+    resolveClosingDisc(megaRevLunch, updated[72]) +
     dbsCustom +
     megaCustom +
+    bankTotals.closingTotal +
     backupTotals.closingTotal;
 
   updated[3] = hasAnyLunchDisc ? String(lunchDisc) : '';
@@ -551,6 +570,34 @@ export function DailyRevenueFormFields({
   const megaRevClosing = parseNumericInput(values[72]);
   const megaCustom = parseNumericInput(values[73]);
 
+  const ceoRecipientInfo = useMemo(
+    () => parseCeoRecipientInfo(values[CEO_RECIPIENT_VAL_INDEX]),
+    [values[CEO_RECIPIENT_VAL_INDEX]],
+  );
+
+  const bankRaw = values[BANK_DISCOUNT_VAL_INDEX];
+  const bankEntries = useMemo(() => parseBankDiscounts(bankRaw), [bankRaw]);
+  const bankTotals = useMemo(
+    () => computeBankDiscountTotals(bankRaw),
+    [bankRaw],
+  );
+  const visibleBankEntries = useMemo<BankDiscountEntry[]>(
+    () =>
+      bankEntries.length > 0
+        ? bankEntries
+        : [
+            {
+              id: 'bank-default-1',
+              bankName: '',
+              coverLunch: '',
+              coverClosing: '',
+              discLunch: '',
+              discClosing: '',
+            },
+          ],
+    [bankEntries],
+  );
+
   const backupRaw = values[BACKUP_DISCOUNT_VAL_INDEX];
   const backupEntries = useMemo(() => parseBackupDiscounts(backupRaw), [backupRaw]);
   const backupTotals = useMemo(
@@ -683,6 +730,48 @@ export function DailyRevenueFormFields({
     backupTotals,
   ]);
 
+  const saveBankEntries = (entries: BankDiscountEntry[]) => {
+    const isAllEmpty =
+      entries.length === 1 &&
+      !entries[0].bankName.trim() &&
+      !entries[0].coverLunch.trim() &&
+      !entries[0].coverClosing.trim() &&
+      !entries[0].discLunch.trim() &&
+      !entries[0].discClosing.trim();
+    onChange(
+      BANK_DISCOUNT_VAL_INDEX,
+      !isAllEmpty && entries.length > 0 ? JSON.stringify(entries) : '',
+    );
+  };
+
+  const handleAddBankDiscount = () => {
+    const base = visibleBankEntries;
+    const nextEntry: BankDiscountEntry = {
+      id: `bank-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      bankName: '',
+      coverLunch: '',
+      coverClosing: '',
+      discLunch: '',
+      discClosing: '',
+    };
+    saveBankEntries([...base, nextEntry]);
+  };
+
+  const handleUpdateBankDiscount = (
+    id: string,
+    patch: Partial<Omit<BankDiscountEntry, 'id'>>,
+  ) => {
+    const next = visibleBankEntries.map((item) =>
+      item.id === id ? { ...item, ...patch } : item,
+    );
+    saveBankEntries(next);
+  };
+
+  const handleRemoveBankDiscount = (id: string) => {
+    const remaining = bankEntries.filter((item) => item.id !== id);
+    saveBankEntries(remaining);
+  };
+
   const saveBackupEntries = (entries: BackupDiscountEntry[]) => {
     onChange(
       BACKUP_DISCOUNT_VAL_INDEX,
@@ -810,6 +899,13 @@ export function DailyRevenueFormFields({
       const pettyCashVal = (values[7] ?? '').trim() !== '' ? parseNumericInput(values[7]) : 1500000;
 
       const waLunchDisc = Math.max(0, lunchDisc - backupTotals.lunchTotal);
+      const waLunchBankDiscounts = bankTotals.items
+        .filter((b) => b.discLunch > 0)
+        .map((b) => ({
+          bankName: b.bankName,
+          cover: b.coverLunch,
+          discount: b.discLunch,
+        }));
 
       text = buildWaLunchText({
         outlet: resolvedOutlet,
@@ -837,19 +933,27 @@ export function DailyRevenueFormFields({
         dbsRevenue: dbsRevLunch,
         megaCover: megaCoverLunch,
         megaRevenue: megaRevLunch,
+        bankDiscounts: waLunchBankDiscounts,
         pettyCash: pettyCashVal,
         setor: parseNumericInput(values[8]),
       });
     } else if (scope === 'dinner') {
       const waDinnerDisc = Math.max(0, dinnerDisc - backupTotals.dinnerTotal);
-      text = [
+      const dinnerLines = [
         `REPORT DINNER - ${outletLabel} (${date})`,
         `DINNER REV: ${formatRupiah(dinnerRev)} | PAX: ${dinnerPax} | DISC: ${formatRupiah(waDinnerDisc)}`,
         `GO-FOOD: ${formatRupiah(gofoodDinner)} | GRABFOOD: ${formatRupiah(grabDinner)} | TAKE AWAY: ${formatRupiah(taDinner)}`,
         `JUSTUS MEMBERSHIP: ${formatRupiah(justusRevDinner)} (${justusCoverDinner} Pax)`,
         `${dbsLabel}: ${formatRupiah(dbsRevDinner)} (${dbsCoverDinner} Pax)`,
         `${megaLabel}: ${formatRupiah(megaRevDinner)} (${megaCoverDinner} Pax)`,
-      ].join('\n');
+        ...bankTotals.items
+          .filter((b) => b.discDinner > 0)
+          .map(
+            (b) =>
+              `${b.bankName}: ${formatRupiah(b.discDinner)} (${b.coverDinner} Pax)`,
+          ),
+      ];
+      text = dinnerLines.join('\n');
     } else {
       const resolvedOutlet =
         outlet ||
@@ -923,6 +1027,13 @@ export function DailyRevenueFormFields({
       }
 
       const waClosingDisc = Math.max(0, closingDisc - backupTotals.closingTotal);
+      const waClosingBankDiscounts = bankTotals.items
+        .filter((b) => b.discClosing > 0)
+        .map((b) => ({
+          bankName: b.bankName,
+          cover: b.coverClosing,
+          discount: b.discClosing,
+        }));
 
       text = buildWaClosingText({
         outlet: resolvedOutlet,
@@ -950,6 +1061,7 @@ export function DailyRevenueFormFields({
         dbsRevenue: dbsRevClosing > 0 ? dbsRevClosing : dbsRevLunch,
         megaCover: megaCoverClosing > 0 ? megaCoverClosing : megaCoverLunch,
         megaRevenue: megaRevClosing > 0 ? megaRevClosing : megaRevLunch,
+        bankDiscounts: waClosingBankDiscounts,
         pettyCash: pettyCashVal,
         setor: parseNumericInput(values[8]),
         inputNonFood: resolvedNonFood || '-',
@@ -2222,6 +2334,238 @@ export function DailyRevenueFormFields({
             />
           </div>
         </div>
+
+        {/* DISCOUNT BANK (LUNCH & CLOSING + COVER — AUTO MASUK COPY WA SAAT ADA TRANSAKSI) */}
+        <div className="mt-4 border-t border-slate-200/80 pt-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="flex items-center gap-1.5 text-[13px] font-extrabold tracking-wider text-[#1E2A8A] uppercase">
+                <CreditCard className="h-4 w-4 text-[#6C3BFF]" />
+                <span>DISCOUNT BANK (LUNCH &amp; CLOSING + COVER)</span>
+              </h4>
+              <p className="mt-0.5 text-[11px] font-medium text-slate-500">
+                Masukkan cover &amp; nominal discount bank lunch/closing · Otomatis muncul di Copy WA saat ada transaksi discount
+              </p>
+            </div>
+            <button
+              type="button"
+              id="btnAddBankDiscount"
+              onClick={handleAddBankDiscount}
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-[#1E2A8A] px-3.5 py-2 text-xs font-extrabold whitespace-nowrap text-white shadow-xs transition-colors hover:bg-[#172172] active:scale-[0.99]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Tambah Discount Bank</span>
+            </button>
+          </div>
+
+          <div
+            className={`grid grid-cols-1 gap-3.5 ${
+              visibleBankEntries.length > 1 ? 'lg:grid-cols-2' : ''
+            }`}
+          >
+            {visibleBankEntries.map((entry, idx) => {
+              const coverLunchVal = parseNumericInput(entry.coverLunch);
+              const hasCoverClosingVal = entry.coverClosing.trim() !== '';
+              const coverClosingVal = parseNumericInput(entry.coverClosing);
+              const coverDinnerVal = hasCoverClosingVal
+                ? Math.max(0, coverClosingVal - coverLunchVal)
+                : 0;
+              const effectiveCoverTotal = hasCoverClosingVal
+                ? coverClosingVal
+                : coverLunchVal;
+
+              const discLunchVal = parseNumericInput(entry.discLunch);
+              const hasDiscClosingVal = entry.discClosing.trim() !== '';
+              const discClosingVal = parseNumericInput(entry.discClosing);
+              const discDinnerVal = hasDiscClosingVal
+                ? Math.max(0, discClosingVal - discLunchVal)
+                : 0;
+              const effectiveDiscTotal = hasDiscClosingVal
+                ? discClosingVal
+                : discLunchVal;
+
+              const labelBank = normalizeBankDiscountName(entry.bankName);
+
+              return (
+                <div
+                  key={entry.id}
+                  className="rounded-2xl border border-slate-200/80 bg-[#F4F5F9] p-3.5"
+                >
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <h5 className="flex min-w-0 items-center gap-1.5 text-[13px] font-extrabold text-[#1E2A8A]">
+                      <span className="text-[#6C3BFF]">|</span>
+                      <span className="truncate uppercase">
+                        {labelBank} {visibleBankEntries.length > 1 ? `#${idx + 1}` : ''}
+                      </span>
+                    </h5>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <span className="rounded-full bg-[#EEF2FF] px-2.5 py-1 text-[10px] font-extrabold text-[#1E2A8A] tabular-nums">
+                        {effectiveCoverTotal} Pax · {formatRupiah(effectiveDiscTotal)}
+                      </span>
+                      {bankEntries.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveBankDiscount(entry.id)}
+                          aria-label={`Hapus ${labelBank}`}
+                          title="Hapus discount bank"
+                          className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg border border-rose-200 bg-white text-rose-600 transition-colors hover:bg-rose-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <input
+                    id={`mb_bankDiscName_${idx}`}
+                    type="text"
+                    aria-label={`Nama Discount Bank ${idx + 1}`}
+                    value={entry.bankName}
+                    onChange={(e) =>
+                      handleUpdateBankDiscount(entry.id, { bankName: e.target.value })
+                    }
+                    placeholder="Nama Bank (contoh: Bank BCA / Mandiri / BNI, kosong = Discount Bank)"
+                    className="mb-2.5 w-full rounded-[10px] border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-900 placeholder-slate-400 outline-none focus:border-[#6C3BFF]"
+                  />
+
+                  <div className="mb-1.5 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                    COVERS DISCOUNT BANK (PAX)
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className={MB_CELL_CLS}>
+                      <label
+                        htmlFor={`mb_bankCoverLunch_${idx}`}
+                        className="block text-[9px] font-bold text-slate-500"
+                      >
+                        LUNCH
+                      </label>
+                      <input
+                        id={`mb_bankCoverLunch_${idx}`}
+                        type="number"
+                        min="0"
+                        inputMode="numeric"
+                        value={entry.coverLunch}
+                        onChange={(e) =>
+                          handleUpdateBankDiscount(entry.id, {
+                            coverLunch: e.target.value,
+                          })
+                        }
+                        placeholder="0"
+                        className={`${MB_CELL_INPUT_CLS} text-slate-900`}
+                      />
+                    </div>
+                    <div className={MB_CELL_CLS}>
+                      <label
+                        htmlFor={`mb_bankCoverClosing_${idx}`}
+                        className="block text-[9px] font-bold text-slate-500"
+                      >
+                        CLOSING
+                      </label>
+                      <input
+                        id={`mb_bankCoverClosing_${idx}`}
+                        type="number"
+                        min="0"
+                        inputMode="numeric"
+                        value={entry.coverClosing}
+                        onChange={(e) =>
+                          handleUpdateBankDiscount(entry.id, {
+                            coverClosing: e.target.value,
+                          })
+                        }
+                        placeholder="0"
+                        className={`${MB_CELL_INPUT_CLS} text-slate-900`}
+                      />
+                    </div>
+                    <div className={MB_CELL_FROZEN_CLS}>
+                      <label
+                        htmlFor={`mb_bankCoverDinner_${idx}`}
+                        className="block text-[9px] font-bold text-[#1E2A8A]"
+                      >
+                        DINNER (AUTO)
+                      </label>
+                      <input
+                        id={`mb_bankCoverDinner_${idx}`}
+                        type="text"
+                        readOnly
+                        tabIndex={-1}
+                        onFocus={(e) => e.currentTarget.blur()}
+                        value={coverDinnerVal}
+                        className={`${MB_CELL_INPUT_CLS} cursor-not-allowed select-none text-[#1E2A8A]`}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="mt-3 mb-1.5 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                    NOMINAL DISCOUNT BANK (IDR)
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className={MB_CELL_CLS}>
+                      <label
+                        htmlFor={`mb_bankDiscLunch_${idx}`}
+                        className="block text-[9px] font-bold text-slate-500"
+                      >
+                        LUNCH
+                      </label>
+                      <input
+                        id={`mb_bankDiscLunch_${idx}`}
+                        type="number"
+                        min="0"
+                        inputMode="numeric"
+                        value={entry.discLunch}
+                        onChange={(e) =>
+                          handleUpdateBankDiscount(entry.id, {
+                            discLunch: e.target.value,
+                          })
+                        }
+                        placeholder="0"
+                        className={`${MB_CELL_INPUT_CLS} text-[#16A34A]`}
+                      />
+                    </div>
+                    <div className={MB_CELL_CLS}>
+                      <label
+                        htmlFor={`mb_bankDiscClosing_${idx}`}
+                        className="block text-[9px] font-bold text-slate-500"
+                      >
+                        CLOSING
+                      </label>
+                      <input
+                        id={`mb_bankDiscClosing_${idx}`}
+                        type="number"
+                        min="0"
+                        inputMode="numeric"
+                        value={entry.discClosing}
+                        onChange={(e) =>
+                          handleUpdateBankDiscount(entry.id, {
+                            discClosing: e.target.value,
+                          })
+                        }
+                        placeholder="0"
+                        className={`${MB_CELL_INPUT_CLS} text-[#16A34A]`}
+                      />
+                    </div>
+                    <div className={MB_CELL_FROZEN_CLS}>
+                      <label
+                        htmlFor={`mb_bankDiscDinner_${idx}`}
+                        className="block text-[9px] font-bold text-[#1E2A8A]"
+                      >
+                        DINNER (AUTO)
+                      </label>
+                      <input
+                        id={`mb_bankDiscDinner_${idx}`}
+                        type="text"
+                        readOnly
+                        tabIndex={-1}
+                        onFocus={(e) => e.currentTarget.blur()}
+                        value={discDinnerVal}
+                        className={`${MB_CELL_INPUT_CLS} cursor-not-allowed select-none text-[#EA580C]`}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       {/* 3. BOTTOM 2-COLUMN SECTION: ENTITLE DISCOUNT | CUSTOMER SATISFACTION + NOTES */}
@@ -2237,7 +2581,7 @@ export function DailyRevenueFormFields({
             <div className="flex items-center justify-between gap-2">
               <b className="flex items-center gap-1.5 text-xs font-extrabold text-[#1E2A8A]">
                 <User className="h-3.5 w-3.5 text-[#3B5BDB]" />
-                <span>CEO / PAK YUDI</span>
+                <span>CEO / {ceoRecipientInfo.displayName.toUpperCase()}</span>
               </b>
               <span
                 id="ceoTotal"
@@ -2246,6 +2590,57 @@ export function DailyRevenueFormFields({
                 RP. {ceoClosing.toLocaleString('id-ID')}
               </span>
             </div>
+
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                id="btnCeoPakYudi"
+                onClick={() => onChange(CEO_RECIPIENT_VAL_INDEX, '')}
+                className={`rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold transition-colors ${
+                  !ceoRecipientInfo.isOther
+                    ? 'bg-[#1E2A8A] text-white shadow-xs'
+                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-indigo-50'
+                }`}
+              >
+                Pak Yudi
+              </button>
+              <button
+                type="button"
+                id="btnCeoOtherName"
+                onClick={() =>
+                  onChange(
+                    CEO_RECIPIENT_VAL_INDEX,
+                    `OTHER:${ceoRecipientInfo.customName}`,
+                  )
+                }
+                className={`rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold transition-colors ${
+                  ceoRecipientInfo.isOther
+                    ? 'bg-[#6C3BFF] text-white shadow-xs'
+                    : 'border border-slate-200 bg-white text-[#1E2A8A] hover:bg-indigo-50'
+                }`}
+              >
+                + Nama Lain / Rekan
+              </button>
+            </div>
+
+            {ceoRecipientInfo.isOther && (
+              <div className="mt-2">
+                <input
+                  id="dr_ceoRecipientName"
+                  type="text"
+                  aria-label="Nama Rekan Selain Pak Yudi"
+                  value={ceoRecipientInfo.customName}
+                  onChange={(e) =>
+                    onChange(CEO_RECIPIENT_VAL_INDEX, `OTHER:${e.target.value}`)
+                  }
+                  placeholder="Ketik nama rekan / selain Pak Yudi..."
+                  className="w-full rounded-[10px] border border-indigo-200 bg-white px-3 py-2 text-xs font-bold text-slate-900 placeholder-slate-400 outline-none focus:border-[#6C3BFF]"
+                />
+                <p className="mt-1 text-[10px] font-medium text-slate-500">
+                  Nama ini tampil di tabel rekapan discount · Di Copy WA tetap tercatat Pak Yudi
+                </p>
+              </div>
+            )}
 
             <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <div className="rounded-xl border border-slate-200/80 bg-white p-2.5">
@@ -2361,7 +2756,7 @@ export function DailyRevenueFormFields({
             },
           ].map((inv) => {
             const displayName = inv.nameVal.trim() || `INVESTOR ${inv.num}`;
-            const invTotal = inv.lunchVal + inv.closingVal;
+            const invTotal = inv.closingVal > 0 ? inv.closingVal : inv.lunchVal;
             const isNameLocked = lockedInvestors[inv.key];
 
             return (
