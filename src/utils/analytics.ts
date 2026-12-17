@@ -239,6 +239,9 @@ export interface BankDiscountEntry {
   coverClosing: string;
   discLunch: string;
   discClosing: string;
+  customDisc?: string;
+  promoActive?: boolean;
+  promoDesc?: string;
 }
 
 export interface ComputedBankDiscountItem {
@@ -250,6 +253,9 @@ export interface ComputedBankDiscountItem {
   discLunch: number;
   discDinner: number;
   discClosing: number;
+  customDisc: number;
+  promoActive: boolean;
+  promoDesc: string;
   hasCoverLunch: boolean;
   hasCoverClosing: boolean;
   hasDiscLunch: boolean;
@@ -301,6 +307,15 @@ export function parseBankDiscounts(
           typeof item.discClosing === 'string'
             ? item.discClosing
             : String(item.discClosing ?? ''),
+        customDisc:
+          typeof item.customDisc === 'string'
+            ? item.customDisc
+            : item.customDisc !== undefined && item.customDisc !== null
+              ? String(item.customDisc)
+              : '',
+        promoActive:
+          typeof item.promoActive === 'boolean' ? item.promoActive : true,
+        promoDesc: typeof item.promoDesc === 'string' ? item.promoDesc : '',
       }));
   } catch {
     return [];
@@ -330,17 +345,21 @@ export function computeBankDiscountTotals(
       ? Math.max(0, coverClosingRaw - coverLunch)
       : 0;
 
+    const customDisc = parseNumericInput(entry.customDisc);
+    const hasCustomDisc = (entry.customDisc ?? '').trim() !== '';
     const hasDiscLunch = entry.discLunch.trim() !== '';
     const hasDiscClosing = entry.discClosing.trim() !== '';
-    const discLunch = parseNumericInput(entry.discLunch);
+    const discBaseLunch = parseNumericInput(entry.discLunch);
     const discClosingRaw = parseNumericInput(entry.discClosing);
-    const discClosing = hasDiscClosing ? discClosingRaw : discLunch;
+    const discLunch = discBaseLunch + customDisc;
+    const discClosing =
+      (hasDiscClosing ? discClosingRaw : discBaseLunch) + customDisc;
     const discDinner = hasDiscClosing
-      ? Math.max(0, discClosingRaw - discLunch)
+      ? Math.max(0, discClosingRaw - discBaseLunch)
       : 0;
 
-    if (hasDiscLunch) hasLunchInput = true;
-    if (hasDiscClosing) hasClosingInput = true;
+    if (hasDiscLunch || hasCustomDisc) hasLunchInput = true;
+    if (hasDiscClosing || hasCustomDisc) hasClosingInput = true;
 
     coverLunchTotal += coverLunch;
     coverDinnerTotal += coverDinner;
@@ -358,6 +377,9 @@ export function computeBankDiscountTotals(
       discLunch,
       discDinner,
       discClosing,
+      customDisc,
+      promoActive: entry.promoActive ?? true,
+      promoDesc: (entry.promoDesc ?? '').trim(),
       hasCoverLunch,
       hasCoverClosing,
       hasDiscLunch,
@@ -911,7 +933,7 @@ export function computeRevenueExtraProjection(
       continue;
     }
     const dayNum = Number((r.date ?? '').slice(8, 10));
-    if (!Number.isFinite(dayNum) || dayNum < 1 || dayNum > daysInMonth) continue;
+    if (!Number.isFinite(dayNum) || dayNum < 1 || dayNum > daysInMonth || dayNum > todayDay) continue;
     const vals = r.vals ?? [];
     const lunch = parseNumericInput(vals[1]);
     const closingRev = parseNumericInput(vals[11]);
@@ -932,7 +954,7 @@ export function computeRevenueExtraProjection(
 
   if (byDay.size === 0 && legacyDays && legacyDays.length > 0) {
     for (const x of legacyDays) {
-      if (x.day >= 1 && x.day <= daysInMonth) {
+      if (x.day >= 1 && x.day <= daysInMonth && x.day <= todayDay) {
         const prev = byDay.get(x.day) ?? { lunch: 0, dinner: 0, total: 0 };
         byDay.set(x.day, {
           lunch: prev.lunch + x.lunch,
@@ -1003,7 +1025,7 @@ export function computeRevenueExtraProjection(
   const forecastFullWeekday = monthWeekdayCount * avgWeekday;
   const forecastFullWeekend = monthWeekendCount * avgWeekend;
   const forecastRemaining = Math.round(forecastWeekday + forecastWeekend);
-  const projected = Math.round(forecastFullWeekday + forecastFullWeekend);
+  const projected = Math.round(total + forecastRemaining);
 
   return {
     monthLong: refDate.toLocaleString('id-ID', { month: 'long' }),
@@ -1654,6 +1676,8 @@ export function computeOutletPeriodData(
       todayTarget: budgetInfo.todayTarget,
       mtdRev: acc.mtdRev,
       sisaHari: outletProjection.sisaHari,
+      weekdaySisa: outletProjection.weekdaySisa,
+      weekendSisa: outletProjection.weekendSisa,
       monthWeekdayCount: outletProjection.monthWeekdayCount,
       monthWeekendCount: outletProjection.monthWeekendCount,
       avgWeekday: outletProjection.avgWeekday,
@@ -2009,6 +2033,7 @@ export interface WaBankDiscountItem {
   bankName: string;
   cover: number;
   discount: number;
+  promoDesc?: string;
 }
 
 export interface WaLunchData {
@@ -2076,7 +2101,7 @@ export function buildWaLunchText(d: WaLunchData): string {
   const bankDiscountBlock = activeBankDiscounts
     .map(
       (b, idx) =>
-        `\n${idx + 3}. *${b.bankName}*\n* *Cover* : ${b.cover}\n* *Discount* : ${fmt(b.discount)}`,
+        `\n${idx + 3}. *${b.bankName}*${b.promoDesc ? ` - ${b.promoDesc}` : ''}\n* *Cover* : ${b.cover}\n* *Revenue* : ${fmt(b.discount)}`,
     )
     .join('\n');
 
@@ -2149,7 +2174,7 @@ export function buildWaClosingText(d: WaClosingData): string {
   const bankDiscountBlock = activeBankDiscounts
     .map(
       (b, idx) =>
-        `\n${idx + 3}. *${b.bankName}*\n* *Cover* : ${b.cover}\n* *Discount* : ${fmt(b.discount)}`,
+        `\n${idx + 3}. *${b.bankName}*${b.promoDesc ? ` - ${b.promoDesc}` : ''}\n* *Cover* : ${b.cover}\n* *Revenue* : ${fmt(b.discount)}`,
     )
     .join('\n');
 

@@ -921,28 +921,30 @@ export function AnalyticsDetailModal({
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-600">
-                      Rata-rata Weekday ({mtdForecastProj.weekdayCount} hari) × {mtdForecastProj.monthWeekdayCount} WD
+                      Sisa Weekday ({mtdForecastProj.weekdaySisa} hari × rata-rata {mtdForecastProj.weekdayCount} WD terlewati)
                     </span>
                     <b className="font-mono tabular-nums text-slate-900">
-                      {formatRupiah(mtdForecastProj.avgWeekday)} → {formatRupiah(mtdForecastProj.forecastFullWeekday)}
+                      {formatRupiah(mtdForecastProj.avgWeekday)} → {formatRupiah(mtdForecastProj.forecastWeekday)}
                     </b>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-600">
-                      Rata-rata Weekend ({mtdForecastProj.weekendCount} hari) × {mtdForecastProj.monthWeekendCount} WE
+                      Sisa Weekend ({mtdForecastProj.weekendSisa} hari × rata-rata {mtdForecastProj.weekendCount} WE terlewati)
                     </span>
                     <b className="font-mono tabular-nums text-slate-900">
-                      {formatRupiah(mtdForecastProj.avgWeekend)} → {formatRupiah(mtdForecastProj.forecastFullWeekend)}
+                      {formatRupiah(mtdForecastProj.avgWeekend)} → {formatRupiah(mtdForecastProj.forecastWeekend)}
                     </b>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-600">Sisa Hari Berjalan</span>
+                    <span className="text-slate-600">
+                      Estimasi Revenue Sisa Hari ({mtdForecastProj.sisaHari} hari)
+                    </span>
                     <b className="font-mono tabular-nums text-slate-900">
-                      {mtdForecastProj.sisaHari} hari ({mtdForecastProj.weekdaySisa} WD + {mtdForecastProj.weekendSisa} WE)
+                      +{formatRupiah(mtdForecastProj.forecastRemaining)}
                     </b>
                   </div>
                   <div className="flex justify-between border-t border-slate-200 pt-2">
-                    <span className="font-bold text-slate-800">MTD Forecast Revenue</span>
+                    <span className="font-bold text-slate-800">MTD Forecast Revenue (MTD + Sisa Hari)</span>
                     <b className="font-mono tabular-nums text-[#6C3BFF]">
                       {formatRupiah(summary.mtdForecastRevenue)}
                     </b>

@@ -2108,7 +2108,10 @@ export function ReportView({
     let dbsRevenue = 0;
     let megaCover = 0;
     let megaRevenue = 0;
-    const waBankMap = new Map<string, { bankName: string; cover: number; discount: number }>();
+    const waBankMap = new Map<
+      string,
+      { bankName: string; cover: number; discount: number; promoDesc?: string }
+    >();
     let pettyCashSum = 0;
     let hasPettyCashInput = false;
     let setor = 0;
@@ -2127,6 +2130,7 @@ export function ReportView({
             bankName: prev?.bankName ?? bk.bankName,
             cover: (prev?.cover ?? 0) + bk.coverLunch,
             discount: (prev?.discount ?? 0) + bk.discLunch,
+            promoDesc: prev?.promoDesc || bk.promoDesc,
           });
         }
       }
@@ -2281,7 +2285,10 @@ export function ReportView({
     let dbsRevenue = 0;
     let megaCover = 0;
     let megaRevenue = 0;
-    const waBankMap = new Map<string, { bankName: string; cover: number; discount: number }>();
+    const waBankMap = new Map<
+      string,
+      { bankName: string; cover: number; discount: number; promoDesc?: string }
+    >();
     let pettyCashSum = 0;
     let hasPettyCashInput = false;
     let setor = 0;
@@ -2308,6 +2315,7 @@ export function ReportView({
             bankName: prev?.bankName ?? bk.bankName,
             cover: (prev?.cover ?? 0) + bk.coverClosing,
             discount: (prev?.discount ?? 0) + bk.discClosing,
+            promoDesc: prev?.promoDesc || bk.promoDesc,
           });
         }
       }
@@ -3797,38 +3805,36 @@ export function ReportView({
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                           <span className="text-slate-600">
-                            Weekday (jml hari x rata-rata Revenue)
+                            Sisa Weekday ({revenueExtraData.weekdaySisa} hr x rata-rata {revenueExtraData.weekdayCount} WD terlewati)
                           </span>
                           <span className="font-mono font-bold text-slate-900 tabular-nums">
-                            {revenueExtraData.monthWeekdayCount} x{' '}
+                            {revenueExtraData.weekdaySisa} x{' '}
                             {formatRupiah(revenueExtraData.avgWeekday)} ={' '}
-                            {formatRupiah(revenueExtraData.forecastFullWeekday)}
+                            {formatRupiah(revenueExtraData.forecastWeekday)}
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                           <span className="text-slate-600">
-                            Weekend (jml hari x rata-rata Revenue)
+                            Sisa Weekend ({revenueExtraData.weekendSisa} hr x rata-rata {revenueExtraData.weekendCount} WE terlewati)
                           </span>
                           <span className="font-mono font-bold text-slate-900 tabular-nums">
-                            {revenueExtraData.monthWeekendCount} x{' '}
+                            {revenueExtraData.weekendSisa} x{' '}
                             {formatRupiah(revenueExtraData.avgWeekend)} ={' '}
-                            {formatRupiah(revenueExtraData.forecastFullWeekend)}
+                            {formatRupiah(revenueExtraData.forecastWeekend)}
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-2 py-2.5">
                           <span className="text-slate-600">
-                            Sisa Hari Berjalan ({revenueExtraData.sisaHari} Hari)
+                            Estimasi Revenue Sisa Hari ({revenueExtraData.sisaHari} Hari)
                           </span>
                           <span className="font-mono font-bold text-slate-700 tabular-nums">
-                            {revenueExtraData.weekdaySisa} Weekday +{' '}
-                            {revenueExtraData.weekendSisa} Weekend (+
-                            {formatRupiah(revenueExtraData.forecastRemaining)})
+                            +{formatRupiah(revenueExtraData.forecastRemaining)}
                           </span>
                         </div>
                       </div>
                       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#EEF2FF] px-3.5 py-3">
                         <span className="text-xs font-extrabold text-[#1E2A8A] sm:text-sm">
-                          Projected Forecast Revenue (Bulan Ini)
+                          Projected Forecast Revenue (MTD + Sisa Hari)
                         </span>
                         <span className="font-mono text-sm font-black text-[#1E2A8A] tabular-nums sm:text-base">
                           {formatRupiah(revenueExtraData.projected)}

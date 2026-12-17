@@ -512,11 +512,11 @@ export function AnalyticsDashboard({
                     {formatRupiah(item.forecastProjected)}
                   </div>
                   <div className="mt-0.5 font-mono text-[11px] font-medium text-slate-500 tabular-nums">
-                    {item.monthWeekdayCount} WD ({formatRupiah(item.avgWeekday)}) +{' '}
-                    {item.monthWeekendCount} WE ({formatRupiah(item.avgWeekend)})
+                    Sisa: {item.weekdaySisa} WD ({formatRupiah(item.avgWeekday)}) +{' '}
+                    {item.weekendSisa} WE ({formatRupiah(item.avgWeekend)})
                   </div>
                   <div className="mt-0.5 font-mono text-[11px] font-medium text-slate-400 tabular-nums">
-                    Estimasi sisa {item.sisaHari} hari: +{formatRupiah(item.forecastRemaining)}
+                    MTD + sisa {item.sisaHari} hari (+{formatRupiah(item.forecastRemaining)})
                   </div>
                 </div>
               </div>

@@ -69,6 +69,8 @@ interface PromoControlConfig {
   dbsDesc: string;
   megaActive: boolean;
   megaDesc: string;
+  bankActive: boolean;
+  bankDesc: string;
 }
 
 const DEFAULT_PROMO_CONTROL: PromoControlConfig = {
@@ -76,6 +78,8 @@ const DEFAULT_PROMO_CONTROL: PromoControlConfig = {
   dbsDesc: '30% All Day, Disc Rp 100.000 with Min. Purchase Rp 1.200.000',
   megaActive: true,
   megaDesc: '30% All Day, 30% Disc. Min. Purchase Rp 600.000 Max. Disc Rp 150.000',
+  bankActive: true,
+  bankDesc: 'All F&B - T&C Applied (Atur di Outlet Control)',
 };
 
 function loadPromoControl(): PromoControlConfig {
@@ -88,6 +92,8 @@ function loadPromoControl(): PromoControlConfig {
       dbsDesc: parsed.dbsDesc || DEFAULT_PROMO_CONTROL.dbsDesc,
       megaActive: parsed.megaActive ?? true,
       megaDesc: parsed.megaDesc || DEFAULT_PROMO_CONTROL.megaDesc,
+      bankActive: parsed.bankActive ?? true,
+      bankDesc: parsed.bankDesc || DEFAULT_PROMO_CONTROL.bankDesc,
     };
   } catch {
     return DEFAULT_PROMO_CONTROL;
@@ -593,9 +599,12 @@ export function DailyRevenueFormFields({
               coverClosing: '',
               discLunch: '',
               discClosing: '',
+              customDisc: '',
+              promoActive: promoControl.bankActive,
+              promoDesc: promoControl.bankDesc,
             },
           ],
-    [bankEntries],
+    [bankEntries, promoControl.bankActive, promoControl.bankDesc],
   );
 
   const backupRaw = values[BACKUP_DISCOUNT_VAL_INDEX];
@@ -606,7 +615,11 @@ export function DailyRevenueFormFields({
   );
 
   const activePromoCount =
-    (promoControl.dbsActive ? 1 : 0) + (promoControl.megaActive ? 1 : 0);
+    (promoControl.dbsActive ? 1 : 0) +
+    (promoControl.megaActive ? 1 : 0) +
+    visibleBankEntries.filter(
+      (b) => b.promoActive ?? promoControl.bankActive,
+    ).length;
 
   const mtdTopSummary = useMemo(() => {
     const activeDate = date || getTodayDateISO();
@@ -737,7 +750,8 @@ export function DailyRevenueFormFields({
       !entries[0].coverLunch.trim() &&
       !entries[0].coverClosing.trim() &&
       !entries[0].discLunch.trim() &&
-      !entries[0].discClosing.trim();
+      !entries[0].discClosing.trim() &&
+      !(entries[0].customDisc ?? '').trim();
     onChange(
       BANK_DISCOUNT_VAL_INDEX,
       !isAllEmpty && entries.length > 0 ? JSON.stringify(entries) : '',
@@ -753,6 +767,9 @@ export function DailyRevenueFormFields({
       coverClosing: '',
       discLunch: '',
       discClosing: '',
+      customDisc: '',
+      promoActive: promoControl.bankActive,
+      promoDesc: promoControl.bankDesc,
     };
     saveBankEntries([...base, nextEntry]);
   };
@@ -905,6 +922,7 @@ export function DailyRevenueFormFields({
           bankName: b.bankName,
           cover: b.coverLunch,
           discount: b.discLunch,
+          promoDesc: b.promoDesc || promoControl.bankDesc,
         }));
 
       text = buildWaLunchText({
@@ -1033,6 +1051,7 @@ export function DailyRevenueFormFields({
           bankName: b.bankName,
           cover: b.coverClosing,
           discount: b.discClosing,
+          promoDesc: b.promoDesc || promoControl.bankDesc,
         }));
 
       text = buildWaClosingText({
@@ -1801,6 +1820,15 @@ export function DailyRevenueFormFields({
             </span>
             <button
               type="button"
+              id="btnAddBankDiscount"
+              onClick={handleAddBankDiscount}
+              className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full bg-[#1E2A8A] px-3 py-1.5 text-[11px] font-extrabold whitespace-nowrap text-white transition-all hover:bg-[#172172] active:scale-[0.98]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Tambah Discount Bank</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowOutletControl((prev) => !prev)}
               className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[#F59E0B] px-3 py-1.5 text-[11px] font-extrabold text-black transition-all hover:brightness-105 whitespace-nowrap shrink-0"
             >
@@ -1815,7 +1843,7 @@ export function DailyRevenueFormFields({
           <div className="mb-3.5 rounded-2xl border border-slate-200 bg-[#F4F5F9] p-3.5">
             <div className="mb-2.5 flex items-center justify-between">
               <p className="text-xs font-extrabold tracking-wide text-[#1E2A8A] uppercase">
-                Outlet Control · Status &amp; Deskripsi Promo
+                Outlet Control · Status &amp; Deskripsi Promo (T&amp;C)
               </p>
               <button
                 type="button"
@@ -1825,7 +1853,7 @@ export function DailyRevenueFormFields({
                 Tutup
               </button>
             </div>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
               <div className="rounded-xl border border-slate-200 bg-white p-3">
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-xs font-bold text-[#1E2A8A]">{dbsName}</span>
@@ -1877,12 +1905,65 @@ export function DailyRevenueFormFields({
                   className="w-full rounded-lg border border-slate-200 bg-[#F4F5F9] px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-[#6C3BFF] focus:bg-white"
                 />
               </div>
+
+              {visibleBankEntries.map((entry, idx) => {
+                const labelBank = normalizeBankDiscountName(entry.bankName);
+                const isBankActive = entry.promoActive ?? promoControl.bankActive;
+                const bankPromoDesc = entry.promoDesc ?? promoControl.bankDesc;
+
+                return (
+                  <div
+                    key={`ctrl_${entry.id}`}
+                    className="rounded-xl border border-slate-200 bg-white p-3"
+                  >
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="truncate text-xs font-bold text-[#1E2A8A]">
+                        {labelBank}
+                        {visibleBankEntries.length > 1 ? ` #${idx + 1}` : ''}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextActive = !isBankActive;
+                          if (idx === 0) {
+                            handlePromoControlUpdate({ bankActive: nextActive });
+                          }
+                          handleUpdateBankDiscount(entry.id, {
+                            promoActive: nextActive,
+                          });
+                        }}
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${
+                          isBankActive
+                            ? 'bg-[#22C55E] text-white'
+                            : 'bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {isBankActive ? 'ACTIVE' : 'NON-AKTIF'}
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      aria-label={`Deskripsi Promo ${labelBank}`}
+                      value={bankPromoDesc}
+                      placeholder="Masukkan T&C Promo Bank..."
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (idx === 0) {
+                          handlePromoControlUpdate({ bankDesc: val });
+                        }
+                        handleUpdateBankDiscount(entry.id, { promoDesc: val });
+                      }}
+                      className="w-full rounded-lg border border-slate-200 bg-[#F4F5F9] px-2.5 py-2 text-xs text-slate-900 outline-none focus:border-[#6C3BFF] focus:bg-white"
+                    />
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
 
-        {/* .mb-grid: 3 CARDS */}
-        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-3">
+        {/* .mb-grid: UNIFIED MEMBERSHIP & BANKING PROGRAMS */}
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-4">
           {/* CARD 1: JUSTUS MEMBERSHIP */}
           <div className="relative rounded-2xl border border-slate-200/80 bg-[#F4F5F9] p-3.5">
             <h4 className="mb-1 text-[13px] font-extrabold text-[#1E2A8A]">
@@ -2333,238 +2414,231 @@ export function DailyRevenueFormFields({
               className="mt-1 w-full rounded-[10px] border border-slate-200 bg-white px-3 py-2.5 font-mono text-sm font-extrabold text-slate-900 tabular-nums outline-none focus:border-[#6C3BFF]"
             />
           </div>
-        </div>
 
-        {/* DISCOUNT BANK (LUNCH & CLOSING + COVER — AUTO MASUK COPY WA SAAT ADA TRANSAKSI) */}
-        <div className="mt-4 border-t border-slate-200/80 pt-4">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h4 className="flex items-center gap-1.5 text-[13px] font-extrabold tracking-wider text-[#1E2A8A] uppercase">
-                <CreditCard className="h-4 w-4 text-[#6C3BFF]" />
-                <span>DISCOUNT BANK (LUNCH &amp; CLOSING + COVER)</span>
-              </h4>
-              <p className="mt-0.5 text-[11px] font-medium text-slate-500">
-                Masukkan cover &amp; nominal discount bank lunch/closing · Otomatis muncul di Copy WA saat ada transaksi discount
-              </p>
-            </div>
-            <button
-              type="button"
-              id="btnAddBankDiscount"
-              onClick={handleAddBankDiscount}
-              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-[#1E2A8A] px-3.5 py-2 text-xs font-extrabold whitespace-nowrap text-white shadow-xs transition-colors hover:bg-[#172172] active:scale-[0.99]"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Tambah Discount Bank</span>
-            </button>
-          </div>
+          {/* CARD 4+: DISCOUNT BANK (MATCHING BANK MEGA & DBS INPUT & T&C) */}
+          {visibleBankEntries.map((entry, idx) => {
+            const coverLunchVal = parseNumericInput(entry.coverLunch);
+            const hasCoverClosingVal = entry.coverClosing.trim() !== '';
+            const coverClosingVal = parseNumericInput(entry.coverClosing);
+            const coverDinnerVal = hasCoverClosingVal
+              ? Math.max(0, coverClosingVal - coverLunchVal)
+              : 0;
 
-          <div
-            className={`grid grid-cols-1 gap-3.5 ${
-              visibleBankEntries.length > 1 ? 'lg:grid-cols-2' : ''
-            }`}
-          >
-            {visibleBankEntries.map((entry, idx) => {
-              const coverLunchVal = parseNumericInput(entry.coverLunch);
-              const hasCoverClosingVal = entry.coverClosing.trim() !== '';
-              const coverClosingVal = parseNumericInput(entry.coverClosing);
-              const coverDinnerVal = hasCoverClosingVal
-                ? Math.max(0, coverClosingVal - coverLunchVal)
-                : 0;
-              const effectiveCoverTotal = hasCoverClosingVal
-                ? coverClosingVal
-                : coverLunchVal;
+            const discLunchVal = parseNumericInput(entry.discLunch);
+            const hasDiscClosingVal = entry.discClosing.trim() !== '';
+            const discClosingVal = parseNumericInput(entry.discClosing);
+            const discDinnerVal = hasDiscClosingVal
+              ? Math.max(0, discClosingVal - discLunchVal)
+              : 0;
 
-              const discLunchVal = parseNumericInput(entry.discLunch);
-              const hasDiscClosingVal = entry.discClosing.trim() !== '';
-              const discClosingVal = parseNumericInput(entry.discClosing);
-              const discDinnerVal = hasDiscClosingVal
-                ? Math.max(0, discClosingVal - discLunchVal)
-                : 0;
-              const effectiveDiscTotal = hasDiscClosingVal
-                ? discClosingVal
-                : discLunchVal;
+            const labelBank = normalizeBankDiscountName(entry.bankName);
+            const isBankActive = entry.promoActive ?? promoControl.bankActive;
+            const bankPromoDesc =
+              (entry.promoDesc ?? '').trim() || promoControl.bankDesc;
 
-              const labelBank = normalizeBankDiscountName(entry.bankName);
+            return (
+              <div
+                key={entry.id}
+                className="relative rounded-2xl border border-slate-200/80 bg-[#F4F5F9] p-3.5"
+              >
+                <div className="absolute top-3 right-3 flex items-center gap-1.5">
+                  {isBankActive && (
+                    <span className="rounded-full bg-[#22C55E] px-2 py-0.5 text-[10px] font-extrabold text-white">
+                      ACTIVE
+                    </span>
+                  )}
+                  {bankEntries.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveBankDiscount(entry.id)}
+                      aria-label={`Hapus ${labelBank}`}
+                      title="Hapus discount bank"
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-full border border-rose-200 bg-white text-rose-600 transition-colors hover:bg-rose-50"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
 
-              return (
-                <div
-                  key={entry.id}
-                  className="rounded-2xl border border-slate-200/80 bg-[#F4F5F9] p-3.5"
-                >
-                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                    <h5 className="flex min-w-0 items-center gap-1.5 text-[13px] font-extrabold text-[#1E2A8A]">
-                      <span className="text-[#6C3BFF]">|</span>
-                      <span className="truncate uppercase">
-                        {labelBank} {visibleBankEntries.length > 1 ? `#${idx + 1}` : ''}
-                      </span>
-                    </h5>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <span className="rounded-full bg-[#EEF2FF] px-2.5 py-1 text-[10px] font-extrabold text-[#1E2A8A] tabular-nums">
-                        {effectiveCoverTotal} Pax · {formatRupiah(effectiveDiscTotal)}
-                      </span>
-                      {bankEntries.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveBankDiscount(entry.id)}
-                          aria-label={`Hapus ${labelBank}`}
-                          title="Hapus discount bank"
-                          className="inline-flex min-h-[32px] min-w-[32px] items-center justify-center rounded-lg border border-rose-200 bg-white text-rose-600 transition-colors hover:bg-rose-50"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      )}
-                    </div>
+                <h4 className="mb-1 pr-20 text-[13px] font-extrabold text-[#1E2A8A] uppercase">
+                  <span className="mr-1.5 text-[#6C3BFF]">|</span>
+                  {labelBank}
+                  {visibleBankEntries.length > 1 ? ` #${idx + 1}` : ''}
+                </h4>
+                <p className="mb-1 text-[10px] font-bold text-[#3B5BDB]">
+                  {labelBank} - Lunch / Dinner / Closing
+                </p>
+                <p className="mb-2.5 min-h-[28px] text-[10px] leading-relaxed text-slate-500">
+                  {bankPromoDesc}
+                </p>
+
+                <input
+                  id={`mb_bankDiscName_${idx}`}
+                  type="text"
+                  aria-label={`Nama Discount Bank ${idx + 1}`}
+                  value={entry.bankName}
+                  onChange={(e) =>
+                    handleUpdateBankDiscount(entry.id, { bankName: e.target.value })
+                  }
+                  placeholder="DISCOUNT BANK (cth: BANK BCA / MANDIRI)"
+                  className="mb-2 w-full rounded-[10px] border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold text-slate-900 placeholder-slate-400 outline-none focus:border-[#6C3BFF]"
+                />
+
+                <div className="mt-2 mb-1.5 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                  COVERS (PAX)
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className={MB_CELL_CLS}>
+                    <label
+                      htmlFor={`mb_bankCoverLunch_${idx}`}
+                      className="block text-[9px] font-bold text-slate-500"
+                    >
+                      LUNCH
+                    </label>
+                    <input
+                      id={`mb_bankCoverLunch_${idx}`}
+                      type="number"
+                      min="0"
+                      inputMode="numeric"
+                      value={entry.coverLunch}
+                      onChange={(e) =>
+                        handleUpdateBankDiscount(entry.id, {
+                          coverLunch: e.target.value,
+                        })
+                      }
+                      placeholder="0"
+                      className={`${MB_CELL_INPUT_CLS} text-slate-900`}
+                    />
                   </div>
-
-                  <input
-                    id={`mb_bankDiscName_${idx}`}
-                    type="text"
-                    aria-label={`Nama Discount Bank ${idx + 1}`}
-                    value={entry.bankName}
-                    onChange={(e) =>
-                      handleUpdateBankDiscount(entry.id, { bankName: e.target.value })
-                    }
-                    placeholder="Nama Bank (contoh: Bank BCA / Mandiri / BNI, kosong = Discount Bank)"
-                    className="mb-2.5 w-full rounded-[10px] border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-900 placeholder-slate-400 outline-none focus:border-[#6C3BFF]"
-                  />
-
-                  <div className="mb-1.5 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                    COVERS DISCOUNT BANK (PAX)
+                  <div className={MB_CELL_CLS}>
+                    <label
+                      htmlFor={`mb_bankCoverClosing_${idx}`}
+                      className="block text-[9px] font-bold text-slate-500"
+                    >
+                      CLOSING
+                    </label>
+                    <input
+                      id={`mb_bankCoverClosing_${idx}`}
+                      type="number"
+                      min="0"
+                      inputMode="numeric"
+                      value={entry.coverClosing}
+                      onChange={(e) =>
+                        handleUpdateBankDiscount(entry.id, {
+                          coverClosing: e.target.value,
+                        })
+                      }
+                      placeholder="0"
+                      className={`${MB_CELL_INPUT_CLS} text-slate-900`}
+                    />
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className={MB_CELL_CLS}>
-                      <label
-                        htmlFor={`mb_bankCoverLunch_${idx}`}
-                        className="block text-[9px] font-bold text-slate-500"
-                      >
-                        LUNCH
-                      </label>
-                      <input
-                        id={`mb_bankCoverLunch_${idx}`}
-                        type="number"
-                        min="0"
-                        inputMode="numeric"
-                        value={entry.coverLunch}
-                        onChange={(e) =>
-                          handleUpdateBankDiscount(entry.id, {
-                            coverLunch: e.target.value,
-                          })
-                        }
-                        placeholder="0"
-                        className={`${MB_CELL_INPUT_CLS} text-slate-900`}
-                      />
-                    </div>
-                    <div className={MB_CELL_CLS}>
-                      <label
-                        htmlFor={`mb_bankCoverClosing_${idx}`}
-                        className="block text-[9px] font-bold text-slate-500"
-                      >
-                        CLOSING
-                      </label>
-                      <input
-                        id={`mb_bankCoverClosing_${idx}`}
-                        type="number"
-                        min="0"
-                        inputMode="numeric"
-                        value={entry.coverClosing}
-                        onChange={(e) =>
-                          handleUpdateBankDiscount(entry.id, {
-                            coverClosing: e.target.value,
-                          })
-                        }
-                        placeholder="0"
-                        className={`${MB_CELL_INPUT_CLS} text-slate-900`}
-                      />
-                    </div>
-                    <div className={MB_CELL_FROZEN_CLS}>
-                      <label
-                        htmlFor={`mb_bankCoverDinner_${idx}`}
-                        className="block text-[9px] font-bold text-[#1E2A8A]"
-                      >
-                        DINNER (AUTO)
-                      </label>
-                      <input
-                        id={`mb_bankCoverDinner_${idx}`}
-                        type="text"
-                        readOnly
-                        tabIndex={-1}
-                        onFocus={(e) => e.currentTarget.blur()}
-                        value={coverDinnerVal}
-                        className={`${MB_CELL_INPUT_CLS} cursor-not-allowed select-none text-[#1E2A8A]`}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="mt-3 mb-1.5 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                    NOMINAL DISCOUNT BANK (IDR)
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className={MB_CELL_CLS}>
-                      <label
-                        htmlFor={`mb_bankDiscLunch_${idx}`}
-                        className="block text-[9px] font-bold text-slate-500"
-                      >
-                        LUNCH
-                      </label>
-                      <input
-                        id={`mb_bankDiscLunch_${idx}`}
-                        type="number"
-                        min="0"
-                        inputMode="numeric"
-                        value={entry.discLunch}
-                        onChange={(e) =>
-                          handleUpdateBankDiscount(entry.id, {
-                            discLunch: e.target.value,
-                          })
-                        }
-                        placeholder="0"
-                        className={`${MB_CELL_INPUT_CLS} text-[#16A34A]`}
-                      />
-                    </div>
-                    <div className={MB_CELL_CLS}>
-                      <label
-                        htmlFor={`mb_bankDiscClosing_${idx}`}
-                        className="block text-[9px] font-bold text-slate-500"
-                      >
-                        CLOSING
-                      </label>
-                      <input
-                        id={`mb_bankDiscClosing_${idx}`}
-                        type="number"
-                        min="0"
-                        inputMode="numeric"
-                        value={entry.discClosing}
-                        onChange={(e) =>
-                          handleUpdateBankDiscount(entry.id, {
-                            discClosing: e.target.value,
-                          })
-                        }
-                        placeholder="0"
-                        className={`${MB_CELL_INPUT_CLS} text-[#16A34A]`}
-                      />
-                    </div>
-                    <div className={MB_CELL_FROZEN_CLS}>
-                      <label
-                        htmlFor={`mb_bankDiscDinner_${idx}`}
-                        className="block text-[9px] font-bold text-[#1E2A8A]"
-                      >
-                        DINNER (AUTO)
-                      </label>
-                      <input
-                        id={`mb_bankDiscDinner_${idx}`}
-                        type="text"
-                        readOnly
-                        tabIndex={-1}
-                        onFocus={(e) => e.currentTarget.blur()}
-                        value={discDinnerVal}
-                        className={`${MB_CELL_INPUT_CLS} cursor-not-allowed select-none text-[#EA580C]`}
-                      />
-                    </div>
+                  <div className={MB_CELL_FROZEN_CLS}>
+                    <label
+                      htmlFor={`mb_bankCoverDinner_${idx}`}
+                      className="block text-[9px] font-bold text-[#1E2A8A]"
+                    >
+                      DINNER (AUTO)
+                    </label>
+                    <input
+                      id={`mb_bankCoverDinner_${idx}`}
+                      type="text"
+                      readOnly
+                      tabIndex={-1}
+                      onFocus={(e) => e.currentTarget.blur()}
+                      value={coverDinnerVal}
+                      className={`${MB_CELL_INPUT_CLS} cursor-not-allowed select-none text-[#1E2A8A]`}
+                    />
                   </div>
                 </div>
-              );
-            })}
-          </div>
+
+                <div className="mt-3 mb-1.5 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                  REVENUE (IDR)
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className={MB_CELL_CLS}>
+                    <label
+                      htmlFor={`mb_bankDiscLunch_${idx}`}
+                      className="block text-[9px] font-bold text-slate-500"
+                    >
+                      LUNCH
+                    </label>
+                    <input
+                      id={`mb_bankDiscLunch_${idx}`}
+                      type="number"
+                      min="0"
+                      inputMode="numeric"
+                      value={entry.discLunch}
+                      onChange={(e) =>
+                        handleUpdateBankDiscount(entry.id, {
+                          discLunch: e.target.value,
+                        })
+                      }
+                      placeholder="0"
+                      className={`${MB_CELL_INPUT_CLS} text-[#16A34A]`}
+                    />
+                  </div>
+                  <div className={MB_CELL_CLS}>
+                    <label
+                      htmlFor={`mb_bankDiscClosing_${idx}`}
+                      className="block text-[9px] font-bold text-slate-500"
+                    >
+                      CLOSING
+                    </label>
+                    <input
+                      id={`mb_bankDiscClosing_${idx}`}
+                      type="number"
+                      min="0"
+                      inputMode="numeric"
+                      value={entry.discClosing}
+                      onChange={(e) =>
+                        handleUpdateBankDiscount(entry.id, {
+                          discClosing: e.target.value,
+                        })
+                      }
+                      placeholder="0"
+                      className={`${MB_CELL_INPUT_CLS} text-[#16A34A]`}
+                    />
+                  </div>
+                  <div className={MB_CELL_FROZEN_CLS}>
+                    <label
+                      htmlFor={`mb_bankDiscDinner_${idx}`}
+                      className="block text-[9px] font-bold text-[#1E2A8A]"
+                    >
+                      DINNER (AUTO)
+                    </label>
+                    <input
+                      id={`mb_bankDiscDinner_${idx}`}
+                      type="text"
+                      readOnly
+                      tabIndex={-1}
+                      onFocus={(e) => e.currentTarget.blur()}
+                      value={discDinnerVal}
+                      className={`${MB_CELL_INPUT_CLS} cursor-not-allowed select-none text-[#EA580C]`}
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-3 mb-1 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                  CUSTOM DISCOUNT (OPTIONAL)
+                </div>
+                <input
+                  id={`mb_bankCustom_${idx}`}
+                  type="number"
+                  min="0"
+                  inputMode="numeric"
+                  aria-label={`${labelBank} Custom Discount`}
+                  value={entry.customDisc ?? ''}
+                  onChange={(e) =>
+                    handleUpdateBankDiscount(entry.id, {
+                      customDisc: e.target.value,
+                    })
+                  }
+                  placeholder="Rp 0"
+                  className="mt-1 w-full rounded-[10px] border border-slate-200 bg-white px-3 py-2.5 font-mono text-sm font-extrabold text-slate-900 tabular-nums outline-none focus:border-[#6C3BFF]"
+                />
+              </div>
+            );
+          })}
         </div>
       </div>
 
