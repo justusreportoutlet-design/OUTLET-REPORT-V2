@@ -840,6 +840,7 @@ export interface RevenueForecastProjection {
   avgDinner: number;
   avgTotal: number;
   filledCount: number;
+  elapsedDays: number;
   weekdayCount: number;
   weekendCount: number;
   monthWeekdayCount: number;
@@ -983,16 +984,25 @@ export function computeRevenueExtraProjection(
   const todayTotal = todayEntry?.total ?? 0;
 
   const filledCount = filledDays.length;
-  const avgLunch = filledCount ? lunch / filledCount : 0;
-  const avgDinner = filledCount ? dinner / filledCount : 0;
-  const avgTotal = filledCount ? total / filledCount : 0;
+  const elapsedDays = Math.max(1, todayDay);
+  const avgLunch = lunch / elapsedDays;
+  const avgDinner = dinner / elapsedDays;
+  const avgTotal = total / elapsedDays;
 
   let monthWeekdayCount = 0;
   let monthWeekendCount = 0;
+  let elapsedWeekdayCount = 0;
+  let elapsedWeekendCount = 0;
   for (let d = 1; d <= daysInMonth; d++) {
     const dow = new Date(year, monthIdx, d).getDay();
-    if (dow === 0 || dow === 6) monthWeekendCount++;
-    else monthWeekdayCount++;
+    const isWeekend = dow === 0 || dow === 6;
+    if (isWeekend) {
+      monthWeekendCount++;
+      if (d <= todayDay) elapsedWeekendCount++;
+    } else {
+      monthWeekdayCount++;
+      if (d <= todayDay) elapsedWeekdayCount++;
+    }
   }
 
   const sisaHari = Math.max(0, daysInMonth - todayDay);
@@ -1004,21 +1014,23 @@ export function computeRevenueExtraProjection(
     else weekdaySisa++;
   }
 
-  const weekdayData = filledDays.filter((x) => {
+  const weekdayData = allDays.filter((x) => {
     const dow = new Date(year, monthIdx, x.day).getDay();
     return dow !== 0 && dow !== 6;
   });
-  const weekendData = filledDays.filter((x) => {
+  const weekendData = allDays.filter((x) => {
     const dow = new Date(year, monthIdx, x.day).getDay();
     return dow === 0 || dow === 6;
   });
 
-  const avgWeekday = weekdayData.length
-    ? weekdayData.reduce((s, x) => s + x.total, 0) / weekdayData.length
-    : avgTotal;
-  const avgWeekend = weekendData.length
-    ? weekendData.reduce((s, x) => s + x.total, 0) / weekendData.length
-    : avgTotal;
+  const avgWeekday =
+    elapsedWeekdayCount > 0
+      ? weekdayData.reduce((s, x) => s + x.total, 0) / elapsedWeekdayCount
+      : avgTotal;
+  const avgWeekend =
+    elapsedWeekendCount > 0
+      ? weekendData.reduce((s, x) => s + x.total, 0) / elapsedWeekendCount
+      : avgTotal;
 
   const forecastWeekday = weekdaySisa * avgWeekday;
   const forecastWeekend = weekendSisa * avgWeekend;
@@ -1043,8 +1055,9 @@ export function computeRevenueExtraProjection(
     avgDinner,
     avgTotal,
     filledCount,
-    weekdayCount: weekdayData.length,
-    weekendCount: weekendData.length,
+    elapsedDays,
+    weekdayCount: elapsedWeekdayCount,
+    weekendCount: elapsedWeekendCount,
     monthWeekdayCount,
     monthWeekendCount,
     avgWeekday,

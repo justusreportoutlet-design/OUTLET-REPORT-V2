@@ -3726,7 +3726,7 @@ export function ReportView({
                               <th className="px-2.5 py-2.5">RATA-RATA LUNCH / HARI</th>
                               <th className="px-2.5 py-2.5">RATA-RATA DINNER / HARI</th>
                               <th className="px-2.5 py-2.5">RATA-RATA TOTAL / HARI</th>
-                              <th className="px-2.5 py-2.5">JML HARI TERISI</th>
+                              <th className="px-2.5 py-2.5">HARI TERLEWATI (DR TGL 1)</th>
                             </tr>
                           </thead>
                           <tbody className="font-mono tabular-nums text-slate-900">
@@ -3744,7 +3744,7 @@ export function ReportView({
                                 {formatRupiah(revenueExtraData.avgTotal)}
                               </td>
                               <td className="px-2.5 py-2.5 font-sans">
-                                {revenueExtraData.filledCount} hari
+                                {revenueExtraData.elapsedDays} hari
                               </td>
                             </tr>
                             <tr className="border-b border-slate-100 bg-[#F4F5F9]">
