@@ -237,7 +237,7 @@ export default function App() {
     >
       {/* Top Bar (3-zone contract) */}
       <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-8 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-[1600px] items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
@@ -455,8 +455,10 @@ export default function App() {
       </aside>
 
       <main
-        className={`mx-auto px-4 py-6 sm:px-6 sm:py-8 ${
-          activeMenu?.id === 'dailyRevenue' ? 'max-w-7xl' : 'max-w-4xl'
+        className={`mx-auto px-4 py-6 sm:px-6 sm:py-8 lg:px-8 ${
+          !activeMenu || detailMode === 'laporan' || activeMenu?.id === 'dailyRevenue'
+            ? 'max-w-[1600px]'
+            : 'max-w-5xl'
         }`}
       >
         {!activeMenu ? (

@@ -2505,7 +2505,7 @@ export function ReportView({
   return (
     <section
       data-page="report"
-      className={isDailyRevenue ? 'mx-auto w-full max-w-7xl' : 'mx-auto max-w-4xl'}
+      className="mx-auto w-full max-w-[1600px]"
     >
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <button

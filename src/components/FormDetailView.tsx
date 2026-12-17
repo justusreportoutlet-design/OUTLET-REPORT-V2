@@ -619,7 +619,7 @@ export function FormDetailView({
     <section
       id="inputDataPage"
       data-page="input"
-      className={menu.id === 'dailyRevenue' ? 'mx-auto w-full max-w-7xl' : 'mx-auto max-w-4xl'}
+      className={menu.id === 'dailyRevenue' ? 'mx-auto w-full max-w-[1600px]' : 'mx-auto max-w-5xl'}
     >
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <button
