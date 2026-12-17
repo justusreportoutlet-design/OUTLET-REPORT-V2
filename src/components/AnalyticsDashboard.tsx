@@ -2,8 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BarChart3,
+  CalendarCheck,
   CalendarDays,
+  Check,
   CheckCircle2,
+  Copy,
   CreditCard,
   Eye,
   Lock,
@@ -23,11 +26,19 @@ import {
   formatRupiah,
   formatVarianceRupiah,
   getReportDateFilter,
+  getTodayDateISO,
+  parseNumericInput,
   type ReportDateRange,
 } from '../utils/analytics';
 import { getCurrentMtdPeriod } from '../utils/mtdBudgetPeriod';
 import { useCurrentDayDate } from '../utils/useCurrentDayDate';
 import { ReportDateFilterBar } from './ReportDateFilterBar';
+import {
+  buildWaReservasiText,
+  classifyWaktuReservasi,
+  formatReservasiDateLabel,
+  formatWaktuReservasiDisplay,
+} from './ReservasiFormFields';
 import { SpecialMenuRecapSection } from './SpecialMenuRecapSection';
 
 interface AnalyticsDashboardProps {
@@ -95,6 +106,7 @@ export function AnalyticsDashboard({
   const [dateRange, setDateRange] = useState<ReportDateRange | null>(() =>
     getReportDateFilter(),
   );
+  const [copiedWaReservasi, setCopiedWaReservasi] = useState(false);
   const now = useCurrentDayDate();
 
   useEffect(() => {
@@ -219,6 +231,52 @@ export function AnalyticsDashboard({
 
   const activeOutletLabel =
     selectedOutlet === 'ALL' ? 'Semua Outlet' : selectedOutlet;
+
+  const reservasiDashboardData = useMemo(() => {
+    const todayISO = summary.effectiveTodayISO;
+    const [y, m, d] = todayISO.split('-').map(Number);
+    const tomorrowDt = new Date(y, (m || 1) - 1, (d || 1) + 1);
+    const tomorrowISO = getTodayDateISO(tomorrowDt);
+
+    const scoped = records.filter(
+      (r) =>
+        r.menu === 'reservasi' &&
+        (selectedOutlet === 'ALL' || (r.outlet ?? '').trim() === selectedOutlet),
+    );
+
+    const sortReservations = (list: SubmissionRecord[]) =>
+      list.slice().sort((a, b) => {
+        const slotWeight = (rec: SubmissionRecord) => {
+          const kind = classifyWaktuReservasi(rec.vals?.[2], rec.vals?.[7]);
+          return kind === 'lunch' ? 0 : kind === 'dinner' ? 1 : 2;
+        };
+        const sw = slotWeight(a) - slotWeight(b);
+        if (sw !== 0) return sw;
+        const jamA = (a.vals?.[7] ?? '').trim();
+        const jamB = (b.vals?.[7] ?? '').trim();
+        if (jamA !== jamB) return jamA.localeCompare(jamB);
+        return a.ts - b.ts;
+      });
+
+    const todayList = sortReservations(scoped.filter((r) => r.date === todayISO));
+    const tomorrowList = sortReservations(
+      scoped.filter((r) => r.date === tomorrowISO),
+    );
+
+    const sumPax = (list: SubmissionRecord[]) =>
+      list.reduce((s, r) => s + parseNumericInput(r.vals?.[3]), 0);
+
+    return {
+      todayISO,
+      tomorrowISO,
+      todayLabel: formatReservasiDateLabel(todayISO).headline,
+      tomorrowLabel: formatReservasiDateLabel(tomorrowISO).headline,
+      todayList,
+      tomorrowList,
+      todayPax: sumPax(todayList),
+      tomorrowPax: sumPax(tomorrowList),
+    };
+  }, [records, selectedOutlet, summary.effectiveTodayISO]);
 
   const chartItems = useMemo(
     () => [
@@ -825,6 +883,214 @@ export function AnalyticsDashboard({
           </div>
         </section>
       </div>
+
+      {/* RESERVASI TODAY & TOMORROW */}
+      <section
+        id="dashboardReservasi"
+        className="relative rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-5"
+      >
+        <button
+          type="button"
+          onClick={() => onOpenMenuReport('reservasi')}
+          aria-label="Lihat Laporan Reservasi"
+          className="absolute top-3 right-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-[#1E2A8A] shadow-xs transition-colors hover:bg-[#EEF2FF]"
+        >
+          <Eye className="h-4 w-4" />
+        </button>
+
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 pr-11">
+          <div className="flex items-center gap-2">
+            <CalendarCheck className="h-4 w-4 text-sky-600" />
+            <h2 className="text-sm font-extrabold tracking-wide text-slate-900 uppercase sm:text-base">
+              Reservasi Today &amp; Tomorrow
+            </h2>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="text-xs font-medium text-slate-500 tabular-nums">
+              {activeOutletLabel}
+            </span>
+            <button
+              type="button"
+              onClick={async () => {
+                const txt = buildWaReservasiText({
+                  todayISO: reservasiDashboardData.todayISO,
+                  tomorrowISO: reservasiDashboardData.tomorrowISO,
+                  todayList: reservasiDashboardData.todayList,
+                  tomorrowList: reservasiDashboardData.tomorrowList,
+                });
+                try {
+                  await navigator.clipboard.writeText(txt);
+                } catch {
+                  const textarea = document.createElement('textarea');
+                  textarea.value = txt;
+                  textarea.style.position = 'fixed';
+                  textarea.style.opacity = '0';
+                  document.body.appendChild(textarea);
+                  textarea.select();
+                  document.execCommand('copy');
+                  document.body.removeChild(textarea);
+                }
+                setCopiedWaReservasi(true);
+                window.setTimeout(() => setCopiedWaReservasi(false), 2500);
+              }}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                copiedWaReservasi
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                  : 'border-emerald-200 bg-emerald-600 text-white hover:bg-emerald-700'
+              }`}
+            >
+              {copiedWaReservasi ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              {copiedWaReservasi ? 'WA Reservasi Tersalin' : 'Copy WA Reservasi'}
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {/* 1. Reservasi Today */}
+          <div>
+            <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-200 pb-2">
+              <h3 className="text-sm font-extrabold text-[#1E2A8A]">
+                1. Reservasi Today
+              </h3>
+              <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
+                {reservasiDashboardData.todayLabel} ·{' '}
+                {reservasiDashboardData.todayList.length} Res ·{' '}
+                {reservasiDashboardData.todayPax} Pax
+              </span>
+            </div>
+
+            {reservasiDashboardData.todayList.length === 0 ? (
+              <p className="py-4 text-xs text-slate-400">
+                Belum ada reservasi untuk hari ini ({reservasiDashboardData.todayISO}).
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[460px] border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                      <th className="py-2 pr-3 text-left">Guest Name</th>
+                      <th className="px-2 py-2 text-center">Cover</th>
+                      <th className="px-2 py-2 text-left">Waktu Reservasi</th>
+                      <th className="px-2 py-2 text-left">Nomor Table</th>
+                      <th className="py-2 pl-2 text-left">Area</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {reservasiDashboardData.todayList.map((rec) => {
+                      const guestName = rec.vals?.[0]?.trim() || '-';
+                      const pax = parseNumericInput(rec.vals?.[3]);
+                      const waktuDisp = formatWaktuReservasiDisplay(
+                        rec.vals?.[2],
+                        rec.vals?.[7],
+                      );
+                      const tableNo = rec.vals?.[1]?.trim() || '-';
+                      const area = rec.vals?.[4]?.trim() || '-';
+                      return (
+                        <tr key={`dash-res-today-${rec.ts}`}>
+                          <td className="py-2.5 pr-3 font-bold text-slate-900">
+                            <div>{guestName}</div>
+                            {selectedOutlet === 'ALL' && (
+                              <div className="text-[11px] font-normal text-slate-400">
+                                {rec.outlet}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-2 py-2.5 text-center font-mono font-bold text-sky-700 tabular-nums whitespace-nowrap">
+                            {pax} Pax
+                          </td>
+                          <td className="px-2 py-2.5 font-semibold text-slate-700 whitespace-nowrap">
+                            {waktuDisp}
+                          </td>
+                          <td className="px-2 py-2.5 font-semibold text-slate-800 whitespace-nowrap">
+                            {tableNo}
+                          </td>
+                          <td className="py-2.5 pl-2 text-slate-700 whitespace-nowrap">
+                            {area}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* 2. Reservasi Tomorrow */}
+          <div>
+            <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-200 pb-2">
+              <h3 className="text-sm font-extrabold text-[#1E2A8A]">
+                2. Reservasi Tomorrow
+              </h3>
+              <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
+                {reservasiDashboardData.tomorrowLabel} ·{' '}
+                {reservasiDashboardData.tomorrowList.length} Res ·{' '}
+                {reservasiDashboardData.tomorrowPax} Pax
+              </span>
+            </div>
+
+            {reservasiDashboardData.tomorrowList.length === 0 ? (
+              <p className="py-4 text-xs text-slate-400">
+                Belum ada reservasi untuk besok ({reservasiDashboardData.tomorrowISO}).
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[460px] border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                      <th className="py-2 pr-3 text-left">Guest Name</th>
+                      <th className="px-2 py-2 text-center">Cover</th>
+                      <th className="px-2 py-2 text-left">Waktu Reservasi</th>
+                      <th className="px-2 py-2 text-left">Nomor Table</th>
+                      <th className="py-2 pl-2 text-left">Area</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {reservasiDashboardData.tomorrowList.map((rec) => {
+                      const guestName = rec.vals?.[0]?.trim() || '-';
+                      const pax = parseNumericInput(rec.vals?.[3]);
+                      const waktuDisp = formatWaktuReservasiDisplay(
+                        rec.vals?.[2],
+                        rec.vals?.[7],
+                      );
+                      const tableNo = rec.vals?.[1]?.trim() || '-';
+                      const area = rec.vals?.[4]?.trim() || '-';
+                      return (
+                        <tr key={`dash-res-tmr-${rec.ts}`}>
+                          <td className="py-2.5 pr-3 font-bold text-slate-900">
+                            <div>{guestName}</div>
+                            {selectedOutlet === 'ALL' && (
+                              <div className="text-[11px] font-normal text-slate-400">
+                                {rec.outlet}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-2 py-2.5 text-center font-mono font-bold text-sky-700 tabular-nums whitespace-nowrap">
+                            {pax} Pax
+                          </td>
+                          <td className="px-2 py-2.5 font-semibold text-slate-700 whitespace-nowrap">
+                            {waktuDisp}
+                          </td>
+                          <td className="px-2 py-2.5 font-semibold text-slate-800 whitespace-nowrap">
+                            {tableNo}
+                          </td>
+                          <td className="py-2.5 pl-2 text-slate-700 whitespace-nowrap">
+                            {area}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
 
       {/* TABEL REKAP HARIAN DI TANDA MATA (Klik Mata masuk ke halamannya) */}
       <SpecialMenuRecapSection

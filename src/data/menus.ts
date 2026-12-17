@@ -195,13 +195,15 @@ export const MENUS: MenuDefinition[] = [
       { label: 'Table', placeholder: 'Nomor / Nama Table' },
       {
         label: 'Waktu Reservasi',
-        placeholder: 'Lunch (10.00 - 15.59) / Dinner (16.00 - 22.00)',
+        placeholder: 'Lunch / Dinner',
       },
       { label: 'Cover (Pax)', placeholder: '0 Pax', inputMode: 'numeric' },
       { label: 'Area', placeholder: 'Smoking / Non Smoking' },
       { label: 'Guest Request', placeholder: 'Guest Request', multiline: true },
       { label: 'Penerima Reservasi', placeholder: 'Pilih Staff Man Power' },
       { label: 'Jam Kedatangan', placeholder: 'HH:MM' },
+      { label: 'Nomor Telepon', placeholder: '08xx-xxxx-xxxx', inputMode: 'numeric' },
+      { label: 'Pilihan Menu', placeholder: 'On the spot / Menu di awal' },
     ],
   },
   {

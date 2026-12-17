@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   CalendarDays,
   Clock,
   MapPin,
   MessageSquareText,
+  Phone,
   UserCheck,
   Users,
   Utensils,
+  UtensilsCrossed,
 } from 'lucide-react';
+import type { SubmissionRecord } from '../types/report';
+import { loadAllSubmissions, parseNumericInput } from '../utils/analytics';
 import {
   getManpowerStaffOptions,
   type ManpowerStaffOption,
@@ -17,11 +22,14 @@ interface ReservasiFormFieldsProps {
   values: string[];
   outlet: string;
   date: string;
+  editingRecord?: SubmissionRecord | null;
   onChange: (idx: number, val: string) => void;
 }
 
-export const RESERVASI_WAKTU_LUNCH = 'Lunch (10.00 - 15.59)';
-export const RESERVASI_WAKTU_DINNER = 'Dinner (16.00 - 22.00)';
+export const RESERVASI_WAKTU_LUNCH = 'Lunch';
+export const RESERVASI_WAKTU_DINNER = 'Dinner';
+export const RESERVASI_MENU_OTS = 'On the spot';
+export const RESERVASI_MENU_AWAL = 'Menu di awal';
 
 const QUICK_TABLES = [
   'T1',
@@ -76,6 +84,38 @@ export function formatReservasiDateLabel(isoDate: string): {
   };
 }
 
+export function parse24hTime(raw?: string): {
+  valid: boolean;
+  hh: number;
+  mm: number;
+  formatted: string;
+} {
+  const cleaned = (raw ?? '').trim().replace(':', '.');
+  const m = /^(\d{1,2})\.(\d{2})$/.exec(cleaned);
+  if (!m) {
+    return { valid: false, hh: -1, mm: -1, formatted: '' };
+  }
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (
+    !Number.isInteger(hh) ||
+    !Number.isInteger(mm) ||
+    hh < 0 ||
+    hh > 23 ||
+    mm < 0 ||
+    mm > 59 ||
+    (hh === 0 && mm === 0)
+  ) {
+    return { valid: false, hh: -1, mm: -1, formatted: '' };
+  }
+  return {
+    valid: true,
+    hh,
+    mm,
+    formatted: `${String(hh).padStart(2, '0')}.${String(mm).padStart(2, '0')}`,
+  };
+}
+
 export function classifyWaktuReservasi(
   waktuVal?: string,
   jamVal?: string,
@@ -83,33 +123,247 @@ export function classifyWaktuReservasi(
   const w = (waktuVal ?? '').trim().toLowerCase();
   if (w.includes('lunch')) return 'lunch';
   if (w.includes('dinner')) return 'dinner';
-  const timeMatch = /^(\d{1,2}):(\d{2})$/.exec((jamVal ?? '').trim());
-  if (timeMatch) {
-    const hh = Number(timeMatch[1]);
-    if (hh >= 10 && hh < 16) return 'lunch';
-    if (hh >= 16 && hh <= 23) return 'dinner';
+  const parsed = parse24hTime(jamVal);
+  if (parsed.valid) {
+    if (parsed.hh >= 10 && parsed.hh < 16) return 'lunch';
+    if (parsed.hh >= 16 && parsed.hh <= 23) return 'dinner';
   }
   return 'other';
+}
+
+export function formatWaktuReservasiDisplay(
+  waktuVal?: string,
+  jamVal?: string,
+): string {
+  const kind = classifyWaktuReservasi(waktuVal, jamVal);
+  const parsed = parse24hTime(jamVal);
+  const cleanJam = parsed.valid
+    ? parsed.formatted
+    : (jamVal ?? '').trim().replace(':', '.');
+  const baseLabel =
+    kind === 'lunch'
+      ? 'Lunch'
+      : kind === 'dinner'
+        ? 'Dinner'
+        : (waktuVal ?? '').replace(/\([^)]*\)/g, '').trim();
+
+  if (baseLabel && cleanJam) return `${baseLabel} · ${cleanJam}`;
+  if (baseLabel) return baseLabel;
+  if (cleanJam) return cleanJam;
+  return '-';
+}
+
+function formatWaDateDay(isoDate: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((isoDate || '').trim());
+  if (!m) return isoDate || '-';
+  const yr = Number(m[1]);
+  const mo = Number(m[2]);
+  const day = Number(m[3]);
+  const dt = new Date(yr, mo - 1, day);
+  if (Number.isNaN(dt.getTime())) return isoDate;
+  const datePart = dt.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+  const dayEn = dt.toLocaleDateString('en-US', { weekday: 'long' });
+  return `${datePart}, ${dayEn}`;
+}
+
+export function buildWaReservasiText(params: {
+  todayISO: string;
+  tomorrowISO: string;
+  todayList: SubmissionRecord[];
+  tomorrowList: SubmissionRecord[];
+}): string {
+  const buildSection = (
+    heading: string,
+    totalHeading: string,
+    isoDate: string,
+    list: SubmissionRecord[],
+  ) => {
+    let lunchGroup = 0;
+    let lunchCover = 0;
+    let dinnerGroup = 0;
+    let dinnerCover = 0;
+    let totalCover = 0;
+
+    const entries = list.map((rec, idx) => {
+      const vals = rec.vals ?? [];
+      const guestName = (vals[0] ?? '').trim() || '-';
+      const pax = parseNumericInput(vals[3]);
+      const timeDisplay = formatWaktuReservasiDisplay(vals[2], vals[7]);
+      const phone = (vals[8] ?? '').trim() || '-';
+      const req = (vals[5] ?? '').trim() || '-';
+      const slot = classifyWaktuReservasi(vals[2], vals[7]);
+
+      totalCover += pax;
+      if (slot === 'lunch') {
+        lunchGroup += 1;
+        lunchCover += pax;
+      } else if (slot === 'dinner') {
+        dinnerGroup += 1;
+        dinnerCover += pax;
+      }
+
+      return [
+        `${idx + 1}. `,
+        `* Guest Name : ${guestName}`,
+        `* Cover : ${pax} Pax`,
+        `* Time  : ${timeDisplay}`,
+        `* Phone Number : ${phone}`,
+        `* Guest Request : ${req}`,
+      ].join('\n');
+    });
+
+    const bodyText =
+      entries.length > 0 ? entries.join('\n\n') : '- Belum ada reservasi';
+
+    return [
+      heading,
+      `*_Date,day_* : ${formatWaDateDay(isoDate)}`,
+      bodyText,
+      '',
+      '',
+      '*_Total Reservasi Lunch_*',
+      `* Group : ${lunchGroup} Group`,
+      `* Cover : ${lunchCover} Pax`,
+      '',
+      '*_Total Reservasi Dinner_*',
+      `* Total Group : ${dinnerGroup} Group`,
+      `* Total Cover : ${dinnerCover} Pax`,
+      '',
+      `${totalHeading} : `,
+      `* Total Group : ${list.length} Group`,
+      `* Total Cover : ${totalCover} Pax`,
+    ].join('\n');
+  };
+
+  return [
+    buildSection(
+      '*RESERVASI TODAY*',
+      '*_Total Reservasi Today_*',
+      params.todayISO,
+      params.todayList,
+    ),
+    '',
+    '',
+    buildSection(
+      '*RESERVASI TOMORROW*',
+      '*_Total Reservasi Tomorrow_*',
+      params.tomorrowISO,
+      params.tomorrowList,
+    ),
+  ].join('\n');
+}
+
+function extractTableTokens(rawTable: string): string[] {
+  return rawTable
+    .split(/[,/&+]+/)
+    .map((part) => {
+      const cleaned = part.trim().toLowerCase().replace(/\s+/g, '');
+      const m = /^table(\d+)$/.exec(cleaned);
+      return m ? `t${m[1]}` : cleaned;
+    })
+    .filter(Boolean);
+}
+
+export interface ReservasiConflict {
+  record: SubmissionRecord;
+  guestName: string;
+  table: string;
+  waktuDisplay: string;
+  pax: number;
+  staff: string;
+}
+
+export function findReservasiConflicts(params: {
+  records: SubmissionRecord[];
+  outlet: string;
+  date: string;
+  table: string;
+  waktu: string;
+  jam?: string;
+  excludeTs?: number;
+  excludeId?: string;
+}): ReservasiConflict[] {
+  const targetOutlet = params.outlet.trim().toLowerCase();
+  const targetDate = params.date.trim();
+  const targetTokens = extractTableTokens(params.table);
+  if (!targetOutlet || !targetDate || targetTokens.length === 0) return [];
+
+  const targetSlot = classifyWaktuReservasi(params.waktu, params.jam);
+  const targetWaktuClean = params.waktu.trim().toLowerCase();
+  const targetJam = (params.jam ?? '').trim();
+  if (targetSlot === 'other' && !targetWaktuClean && !targetJam) return [];
+
+  const matches: ReservasiConflict[] = [];
+  for (const r of params.records) {
+    if (r.menu !== 'reservasi') continue;
+    if (params.excludeId && r.id && r.id === params.excludeId) continue;
+    if (params.excludeTs && r.ts === params.excludeTs) continue;
+    if ((r.outlet ?? '').trim().toLowerCase() !== targetOutlet) continue;
+    if ((r.date ?? '').trim() !== targetDate) continue;
+
+    const vals = r.vals ?? [];
+    const recTable = (vals[1] ?? '').trim();
+    const recTokens = extractTableTokens(recTable);
+    const hasTableOverlap = recTokens.some((tok) => targetTokens.includes(tok));
+    if (!hasTableOverlap) continue;
+
+    const recWaktu = (vals[2] ?? '').trim();
+    const recJam = (vals[7] ?? '').trim();
+    const recSlot = classifyWaktuReservasi(recWaktu, recJam);
+
+    let sameWaktu = false;
+    if (targetSlot !== 'other' && recSlot !== 'other') {
+      sameWaktu = targetSlot === recSlot;
+    } else if (targetJam && recJam) {
+      sameWaktu = targetJam === recJam;
+    } else if (targetWaktuClean && recWaktu.toLowerCase()) {
+      sameWaktu = targetWaktuClean === recWaktu.toLowerCase();
+    }
+
+    if (sameWaktu) {
+      matches.push({
+        record: r,
+        guestName: (vals[0] ?? '').trim() || 'Tamu',
+        table: recTable,
+        waktuDisplay: formatWaktuReservasiDisplay(recWaktu, recJam),
+        pax: parseNumericInput(vals[3]),
+        staff: (vals[6] ?? r.submittedByName ?? '').trim() || '-',
+      });
+    }
+  }
+  return matches;
 }
 
 export function ReservasiFormFields({
   values,
   outlet,
   date,
+  editingRecord,
   onChange,
 }: ReservasiFormFieldsProps) {
   const [staffOptions, setStaffOptions] = useState<ManpowerStaffOption[]>(() =>
     getManpowerStaffOptions(outlet),
   );
+  const [allRecords, setAllRecords] = useState<SubmissionRecord[]>(() =>
+    loadAllSubmissions(),
+  );
 
   useEffect(() => {
-    const reload = () => setStaffOptions(getManpowerStaffOptions(outlet));
-    reload();
-    window.addEventListener('manpower-updated', reload);
-    window.addEventListener('storage', reload);
+    const reloadStaff = () => setStaffOptions(getManpowerStaffOptions(outlet));
+    const reloadRecords = () => setAllRecords(loadAllSubmissions());
+    reloadStaff();
+    reloadRecords();
+    window.addEventListener('manpower-updated', reloadStaff);
+    window.addEventListener('storage', reloadStaff);
+    window.addEventListener('storage', reloadRecords);
     return () => {
-      window.removeEventListener('manpower-updated', reload);
-      window.removeEventListener('storage', reload);
+      window.removeEventListener('manpower-updated', reloadStaff);
+      window.removeEventListener('storage', reloadStaff);
+      window.removeEventListener('storage', reloadRecords);
     };
   }, [outlet]);
 
@@ -131,13 +385,33 @@ export function ReservasiFormFields({
   const guestRequestVal = values[5] ?? '';
   const penerimaVal = values[6] ?? '';
   const jamVal = values[7] ?? '';
+  const phoneVal = values[8] ?? '';
+  const pilihanMenuVal = values[9] ?? '';
 
   const dateFormatted = useMemo(() => formatReservasiDateLabel(date), [date]);
+  const waktuKind = classifyWaktuReservasi(waktuVal, jamVal);
   const isLunch = waktuVal.toLowerCase().includes('lunch');
   const isDinner = waktuVal.toLowerCase().includes('dinner');
   const areaLower = areaVal.trim().toLowerCase();
   const isNonSmoking = areaLower.includes('non');
   const isSmoking = areaLower !== '' && !isNonSmoking && areaLower.includes('smoking');
+  const isMenuOts = pilihanMenuVal.trim().toLowerCase() === 'on the spot';
+  const isMenuAwal = pilihanMenuVal.trim().toLowerCase() === 'menu di awal';
+
+  const tableConflicts = useMemo(
+    () =>
+      findReservasiConflicts({
+        records: allRecords,
+        outlet,
+        date,
+        table: tableVal,
+        waktu: waktuVal,
+        jam: jamVal,
+        excludeTs: editingRecord?.ts,
+        excludeId: editingRecord?.id,
+      }),
+    [allRecords, outlet, date, tableVal, waktuVal, jamVal, editingRecord],
+  );
 
   const hasCurrentPenerimaInList = useMemo(() => {
     if (!penerimaVal.trim()) return true;
@@ -146,15 +420,70 @@ export function ReservasiFormFields({
     );
   }, [penerimaVal, staffOptions]);
 
-  const handleJamChange = (nextJam: string) => {
-    onChange(7, nextJam);
-    const match = /^(\d{1,2}):(\d{2})$/.exec(nextJam.trim());
-    if (match) {
-      const hh = Number(match[1]);
-      if (hh >= 10 && hh <= 15) {
+  const parsedJam = useMemo(() => parse24hTime(jamVal), [jamVal]);
+  const jamSelectHour = parsedJam.valid
+    ? String(parsedJam.hh).padStart(2, '0')
+    : '';
+  const jamSelectMin = parsedJam.valid
+    ? String(parsedJam.mm).padStart(2, '0')
+    : '';
+  const isJamInvalid = jamVal.trim() !== '' && !parsedJam.valid;
+
+  const applyTimeAndClassify = (formattedOrRaw: string) => {
+    onChange(7, formattedOrRaw);
+    const parsed = parse24hTime(formattedOrRaw);
+    if (parsed.valid) {
+      if (parsed.hh >= 10 && parsed.hh <= 15) {
         onChange(2, RESERVASI_WAKTU_LUNCH);
-      } else if (hh >= 16 && hh <= 22) {
+      } else if (parsed.hh >= 16 && parsed.hh <= 23) {
         onChange(2, RESERVASI_WAKTU_DINNER);
+      }
+    }
+  };
+
+  const handleJamTextChange = (rawInput: string) => {
+    let cleaned = rawInput.replace(/:/g, '.').replace(/[^\d.]/g, '');
+    if (/^\d{4}$/.test(cleaned)) {
+      cleaned = `${cleaned.slice(0, 2)}.${cleaned.slice(2, 4)}`;
+    }
+    const parts = cleaned.split('.');
+    if (parts.length > 2) {
+      cleaned = `${parts[0]}.${parts.slice(1).join('')}`;
+    }
+    if (cleaned.length > 5) cleaned = cleaned.slice(0, 5);
+    applyTimeAndClassify(cleaned);
+  };
+
+  const handleJamSelectChange = (nextHour: string, nextMin: string) => {
+    if (!nextHour && !nextMin) {
+      onChange(7, '');
+      return;
+    }
+    const h = nextHour || '12';
+    let m = nextMin || (h === '00' ? '01' : '00');
+    if (h === '00' && m === '00') {
+      m = '01';
+    }
+    applyTimeAndClassify(`${h}.${m}`);
+  };
+
+  const handlePhonePrefix = (prefix: string) => {
+    const trimmed = phoneVal.trim();
+    if (!trimmed) {
+      onChange(8, prefix);
+      return;
+    }
+    if (prefix === '+62') {
+      if (trimmed.startsWith('0')) {
+        onChange(8, `+62${trimmed.slice(1)}`);
+      } else if (!trimmed.startsWith('+62')) {
+        onChange(8, `+62${trimmed}`);
+      }
+    } else if (prefix === '08') {
+      if (trimmed.startsWith('+62')) {
+        onChange(8, `0${trimmed.slice(3)}`);
+      } else if (!trimmed.startsWith('0')) {
+        onChange(8, `08${trimmed}`);
       }
     }
   };
@@ -194,10 +523,32 @@ export function ReservasiFormFields({
             </p>
           </div>
         </div>
-        <span className="rounded-lg border border-sky-200 bg-white px-3 py-1 font-mono text-xs font-bold text-sky-900 tabular-nums">
+        <span className="font-mono text-xs font-bold text-sky-900 tabular-nums">
           {dateFormatted.idFull}
         </span>
       </div>
+
+      {/* Live Conflict Alert */}
+      {tableConflicts.length > 0 && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-2xl border border-red-300 bg-red-50 px-4 py-3 text-red-950"
+        >
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
+          <div className="text-xs leading-relaxed">
+            <p className="font-extrabold text-red-900">
+              Peringatan: Table {tableVal.trim()} sudah direservasi di waktu yang sama!
+            </p>
+            <ul className="mt-1 space-y-0.5 font-medium text-red-800">
+              {tableConflicts.map((c, idx) => (
+                <li key={`conflict-${c.record.ts}-${idx}`}>
+                  · {c.guestName} ({c.pax} Pax) · Table {c.table} · {c.waktuDisplay} · Penerima: {c.staff}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {/* Nama */}
@@ -219,8 +570,48 @@ export function ReservasiFormFields({
           />
         </div>
 
-        {/* Cover (Pax) */}
+        {/* Nomor Telepon */}
         <div>
+          <label
+            htmlFor="res-phone"
+            className="mb-1.5 flex items-center justify-between gap-2 text-xs font-semibold tracking-wide text-slate-600"
+          >
+            <span className="flex items-center gap-1.5">
+              <Phone className="h-3.5 w-3.5 text-sky-600" />
+              Nomor Telepon
+            </span>
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              id="res-phone"
+              type="tel"
+              inputMode="tel"
+              value={phoneVal}
+              onChange={(e) =>
+                onChange(8, e.target.value.replace(/[^\d+\-\s]/g, ''))
+              }
+              placeholder="08xx-xxxx-xxxx"
+              className="min-h-[46px] flex-1 rounded-xl border border-slate-200 bg-[#F4F5F9] px-4 py-3 font-mono text-sm font-semibold text-slate-900 tabular-nums placeholder-slate-400 transition-colors focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => handlePhonePrefix('08')}
+              className="min-h-[46px] rounded-xl border border-slate-200 bg-white px-3 font-mono text-xs font-bold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0"
+            >
+              08
+            </button>
+            <button
+              type="button"
+              onClick={() => handlePhonePrefix('+62')}
+              className="min-h-[46px] rounded-xl border border-slate-200 bg-white px-3 font-mono text-xs font-bold text-slate-700 transition-colors hover:bg-slate-100 whitespace-nowrap shrink-0"
+            >
+              +62
+            </button>
+          </div>
+        </div>
+
+        {/* Cover (Pax) */}
+        <div className="sm:col-span-2">
           <label
             htmlFor="res-cover"
             className="mb-1.5 flex items-center justify-between gap-2 text-xs font-semibold tracking-wide text-slate-600"
@@ -286,7 +677,11 @@ export function ReservasiFormFields({
             value={tableVal}
             onChange={(e) => onChange(1, e.target.value)}
             placeholder="Nomor atau nama table (contoh: T4, VIP 1)"
-            className="min-h-[46px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-4 py-3 text-sm font-medium text-slate-900 placeholder-slate-400 transition-colors focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
+            className={`min-h-[46px] w-full rounded-xl border px-4 py-3 text-sm font-medium text-slate-900 placeholder-slate-400 transition-colors focus:bg-white focus:outline-none ${
+              tableConflicts.length > 0
+                ? 'border-red-400 bg-red-50/40 focus:border-red-500'
+                : 'border-slate-200 bg-[#F4F5F9] focus:border-[#6C3BFF]'
+            }`}
           />
           <div className="mt-2 flex flex-wrap gap-1.5">
             {QUICK_TABLES.map((tbl) => {
@@ -311,10 +706,17 @@ export function ReservasiFormFields({
 
         {/* Waktu Reservasi */}
         <div className="rounded-xl border border-slate-200/80 bg-[#F4F5F9]/60 p-3.5">
-          <span className="mb-2 flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-600">
-            <Clock className="h-3.5 w-3.5 text-sky-600" />
-            Waktu Reservasi
-          </span>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-600">
+              <Clock className="h-3.5 w-3.5 text-sky-600" />
+              Waktu Reservasi
+            </span>
+            {(waktuVal || jamVal) && (
+              <span className="font-mono text-[11px] font-bold text-[#1E2A8A] tabular-nums">
+                {formatWaktuReservasiDisplay(waktuVal, jamVal)}
+              </span>
+            )}
+          </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <button
               type="button"
@@ -329,8 +731,8 @@ export function ReservasiFormFields({
               }`}
             >
               <span className="text-xs font-extrabold">Lunch</span>
-              <span className="font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
-                Pukul 10.00 - 15.59
+              <span className="font-mono text-[10px] font-medium text-slate-500 tabular-nums">
+                Acuan 10.00 - 15.59
               </span>
             </button>
 
@@ -347,26 +749,96 @@ export function ReservasiFormFields({
               }`}
             >
               <span className="text-xs font-extrabold">Dinner</span>
-              <span className="font-mono text-[11px] font-semibold text-slate-500 tabular-nums">
-                Pukul 16.00 - 22.00
+              <span className="font-mono text-[10px] font-medium text-slate-500 tabular-nums">
+                Acuan 16.00 - 22.00
               </span>
             </button>
           </div>
 
-          <div className="mt-2.5 flex items-center gap-2">
-            <label
-              htmlFor="res-jam"
-              className="text-[11px] font-semibold text-slate-500 whitespace-nowrap"
-            >
-              Jam Spesifik (Opsional):
-            </label>
-            <input
-              id="res-jam"
-              type="time"
-              value={jamVal}
-              onChange={(e) => handleJamChange(e.target.value)}
-              className="min-h-[38px] flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs font-semibold text-slate-900 tabular-nums focus:border-[#6C3BFF] focus:outline-none"
-            />
+          <div className="mt-2.5 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <label
+                htmlFor="res-jam"
+                className="text-[11px] font-semibold text-slate-500 whitespace-nowrap"
+              >
+                Jam Spesifik (24 Jam):
+              </label>
+              <input
+                id="res-jam"
+                type="text"
+                inputMode="numeric"
+                maxLength={5}
+                value={jamVal}
+                onChange={(e) => handleJamTextChange(e.target.value)}
+                onBlur={() => {
+                  if (parsedJam.valid && jamVal !== parsedJam.formatted) {
+                    applyTimeAndClassify(parsedJam.formatted);
+                  }
+                }}
+                placeholder="00.01 - 23.59"
+                className={`min-h-[38px] w-[112px] rounded-lg border bg-white px-2.5 py-1 text-center font-mono text-xs font-bold text-slate-900 tabular-nums focus:outline-none ${
+                  isJamInvalid
+                    ? 'border-red-400 focus:border-red-500'
+                    : 'border-slate-200 focus:border-[#6C3BFF]'
+                }`}
+              />
+              <div className="flex items-center gap-1">
+                <select
+                  aria-label="Pilih Jam (00-23)"
+                  value={jamSelectHour}
+                  onChange={(e) =>
+                    handleJamSelectChange(e.target.value, jamSelectMin)
+                  }
+                  className="min-h-[38px] rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-xs font-semibold text-slate-800 tabular-nums focus:border-[#6C3BFF] focus:outline-none"
+                >
+                  <option value="">Jam</option>
+                  {Array.from({ length: 24 }, (_, h) => {
+                    const hh = String(h).padStart(2, '0');
+                    return (
+                      <option key={`hr-${hh}`} value={hh}>
+                        {hh}
+                      </option>
+                    );
+                  })}
+                </select>
+                <span className="font-mono text-xs font-bold text-slate-500">.</span>
+                <select
+                  aria-label="Pilih Menit (00-59)"
+                  value={jamSelectMin}
+                  onChange={(e) =>
+                    handleJamSelectChange(jamSelectHour, e.target.value)
+                  }
+                  className="min-h-[38px] rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-xs font-semibold text-slate-800 tabular-nums focus:border-[#6C3BFF] focus:outline-none"
+                >
+                  <option value="">Menit</option>
+                  {Array.from({ length: 60 }, (_, m) => {
+                    const mm = String(m).padStart(2, '0');
+                    const disabled = jamSelectHour === '00' && mm === '00';
+                    return (
+                      <option key={`min-${mm}`} value={mm} disabled={disabled}>
+                        {mm}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            </div>
+            {isJamInvalid ? (
+              <p className="text-[11px] font-semibold text-red-600">
+                Gunakan format 24 jam antara 00.01 - 23.59 (tanpa AM/PM).
+              </p>
+            ) : waktuKind !== 'other' ? (
+              <p className="text-[11px] text-slate-500">
+                Ditampilkan:{' '}
+                <span className="font-bold text-slate-800">
+                  {formatWaktuReservasiDisplay(waktuVal, jamVal)}
+                </span>
+              </p>
+            ) : (
+              <p className="text-[11px] text-slate-400">
+                Format 24 jam: 00.01 - 23.59 (tanpa AM/PM)
+              </p>
+            )}
           </div>
         </div>
 
@@ -409,6 +881,50 @@ export function ReservasiFormFields({
               {areaVal.trim() || '-'}
             </span>
           </p>
+        </div>
+
+        {/* Pilihan Menu */}
+        <div className="rounded-xl border border-slate-200/80 bg-[#F4F5F9]/60 p-3.5 sm:col-span-2">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-600">
+              <UtensilsCrossed className="h-3.5 w-3.5 text-sky-600" />
+              Pilihan Menu
+            </span>
+            <span className="text-[11px] font-bold text-slate-700">
+              {pilihanMenuVal.trim() || '-'}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() =>
+                onChange(9, isMenuOts ? '' : RESERVASI_MENU_OTS)
+              }
+              aria-pressed={isMenuOts}
+              className={`min-h-[46px] rounded-xl border px-4 py-2 text-xs font-extrabold transition-colors ${
+                isMenuOts
+                  ? 'border-sky-600 bg-sky-50 text-sky-950 ring-2 ring-sky-400/50'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              On the spot
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onChange(9, isMenuAwal ? '' : RESERVASI_MENU_AWAL)
+              }
+              aria-pressed={isMenuAwal}
+              className={`min-h-[46px] rounded-xl border px-4 py-2 text-xs font-extrabold transition-colors ${
+                isMenuAwal
+                  ? 'border-[#6C3BFF] bg-[#EEF2FF] text-[#1E2A8A] ring-2 ring-[#6C3BFF]/40'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              Menu di awal
+            </button>
+          </div>
         </div>
 
         {/* Penerima Reservasi (Staff Man Power) */}

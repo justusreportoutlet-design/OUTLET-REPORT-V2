@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   Eye,
@@ -27,7 +28,9 @@ import { ManpowerTableSection } from './ManpowerTableSection';
 import { MtdBudgetMenuFields } from './MtdBudgetMenuFields';
 import {
   ReservasiFormFields,
+  findReservasiConflicts,
   formatReservasiDateLabel,
+  type ReservasiConflict,
 } from './ReservasiFormFields';
 import { WeeklyOvertimeSection } from './WeeklyOvertimeSection';
 import {
@@ -127,6 +130,9 @@ export function FormDetailView({
     date: string;
     time: string;
   } | null>(null);
+  const [reservasiConflictWarning, setReservasiConflictWarning] = useState<
+    ReservasiConflict[] | null
+  >(null);
 
   useEffect(() => {
     if (menu.id === 'mtdBudgetMenu') {
@@ -345,6 +351,7 @@ export function FormDetailView({
       return;
     }
     setOutlet(val);
+    setReservasiConflictWarning(null);
     if (outletError && val.trim()) {
       setOutletError('');
     }
@@ -364,6 +371,7 @@ export function FormDetailView({
 
   const handleDateChange = (val: string) => {
     setDate(val);
+    setReservasiConflictWarning(null);
     if (menu.id === 'dailyRevenue') {
       const next = recomputeDailyRevenueValues(values, val, outlet);
       setValues(next);
@@ -374,6 +382,7 @@ export function FormDetailView({
   };
 
   const handleFieldChange = (idx: number, val: string) => {
+    setReservasiConflictWarning(null);
     const draftNext = [...values];
     draftNext[idx] = val;
     const next =
@@ -480,6 +489,24 @@ export function FormDetailView({
       outletSelectRef.current?.focus();
       return;
     }
+
+    if (menu.id === 'reservasi' && !reservasiConflictWarning) {
+      const conflicts = findReservasiConflicts({
+        records: loadAllSubmissions(),
+        outlet: trimmedOutlet,
+        date,
+        table: values[1] ?? '',
+        waktu: values[2] ?? '',
+        jam: values[7] ?? '',
+        excludeTs: isEditing ? editingRecord?.ts : undefined,
+        excludeId: isEditing ? editingRecord?.id : undefined,
+      });
+      if (conflicts.length > 0) {
+        setReservasiConflictWarning(conflicts);
+        return;
+      }
+    }
+    setReservasiConflictWarning(null);
 
     const activeUser = getActiveSessionUser();
     const record: SubmissionRecord = {
@@ -1018,6 +1045,7 @@ export function FormDetailView({
             values={values}
             outlet={outlet || lockedOutlet}
             date={date}
+            editingRecord={isEditing ? editingRecord : null}
             onChange={handleFieldChange}
           />
         ) : (
@@ -1105,7 +1133,49 @@ export function FormDetailView({
         {menu.id !== 'manPower' &&
           menu.id !== 'overtime' &&
           menu.id !== 'googleReview' && (
-          <div className="mt-7 border-t border-slate-100 pt-5">
+          <div className="mt-7 space-y-4 border-t border-slate-100 pt-5">
+            {reservasiConflictWarning && reservasiConflictWarning.length > 0 && (
+              <div
+                role="alert"
+                className="rounded-2xl border border-red-300 bg-red-50 p-4 text-red-950"
+              >
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
+                  <div className="flex-1 text-xs leading-relaxed">
+                    <p className="text-sm font-extrabold text-red-900">
+                      Peringatan Bentrok Table &amp; Waktu Reservasi
+                    </p>
+                    <p className="mt-0.5 font-medium text-red-800">
+                      Table <b>{values[1]?.trim()}</b> di waktu yang sama pada tanggal{' '}
+                      <b>{date}</b> sudah terisi oleh:
+                    </p>
+                    <ul className="mt-1.5 space-y-0.5 font-semibold text-red-900">
+                      {reservasiConflictWarning.map((c, idx) => (
+                        <li key={`submit-conflict-${c.record.ts}-${idx}`}>
+                          · {c.guestName} ({c.pax} Pax) — Table {c.table} · {c.waktuDisplay}
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setReservasiConflictWarning(null)}
+                        className="min-h-[40px] rounded-xl border border-red-300 bg-white px-4 py-2 text-xs font-bold text-red-900 hover:bg-red-100"
+                      >
+                        Ubah Table / Waktu
+                      </button>
+                      <button
+                        type="submit"
+                        className="min-h-[40px] rounded-xl bg-red-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-red-700"
+                      >
+                        Tetap Simpan Reservasi
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             <button
               type="submit"
               className="flex min-h-[50px] w-full items-center justify-center gap-2.5 rounded-xl bg-gradient-to-r from-[#6C3BFF] to-[#3B82F6] px-6 py-3.5 text-sm font-extrabold tracking-wide text-white shadow-sm transition-transform hover:brightness-105 active:scale-[0.99] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6C3BFF]"

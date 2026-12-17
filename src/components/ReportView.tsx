@@ -86,6 +86,7 @@ import {
 import {
   classifyWaktuReservasi,
   formatReservasiDateLabel,
+  formatWaktuReservasiDisplay,
 } from './ReservasiFormFields';
 
 interface ReportViewProps {
@@ -4433,7 +4434,7 @@ export function ReportView({
 
                 <div className="rounded-xl border border-amber-200/80 bg-amber-50/60 p-3">
                   <p className="text-[10px] font-bold tracking-wider text-amber-800 uppercase">
-                    Lunch (10.00 - 15.59)
+                    Lunch
                   </p>
                   <p className="mt-1 font-mono text-sm font-extrabold text-amber-950 tabular-nums">
                     {reservasiSummaryData.lunchCount} Res · {reservasiSummaryData.lunchPax} Pax
@@ -4442,7 +4443,7 @@ export function ReportView({
 
                 <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/60 p-3">
                   <p className="text-[10px] font-bold tracking-wider text-indigo-800 uppercase">
-                    Dinner (16.00 - 22.00)
+                    Dinner
                   </p>
                   <p className="mt-1 font-mono text-sm font-extrabold text-indigo-950 tabular-nums">
                     {reservasiSummaryData.dinnerCount} Res · {reservasiSummaryData.dinnerPax} Pax
@@ -4526,17 +4527,19 @@ export function ReportView({
                           </p>
                         ) : (
                           <div className="overflow-x-auto rounded-xl border border-sky-200/80 bg-white">
-                            <table className="w-full min-w-[620px] border-collapse font-sans text-[11px]">
+                            <table className="w-full min-w-[760px] border-collapse font-sans text-[11px]">
                               <thead>
                                 <tr className="bg-sky-100/80 text-[10px] font-bold tracking-wider text-sky-950 uppercase">
                                   <th className="px-2.5 py-1.5 text-center">NO</th>
                                   <th className="px-2.5 py-1.5 text-left">NAMA TAMU</th>
+                                  <th className="px-2.5 py-1.5 text-left">NO. TELP</th>
                                   <th className="px-2.5 py-1.5 text-left">STAFF INPUT</th>
                                   <th className="px-2.5 py-1.5 text-left">PENERIMA RESERVASI</th>
                                   <th className="px-2.5 py-1.5 text-left">TABLE</th>
                                   <th className="px-2.5 py-1.5 text-left">WAKTU</th>
                                   <th className="px-2.5 py-1.5 text-center">COVER</th>
                                   <th className="px-2.5 py-1.5 text-left">AREA</th>
+                                  <th className="px-2.5 py-1.5 text-left">PILIHAN MENU</th>
                                   <th className="px-2.5 py-1.5 text-left">GUEST REQUEST</th>
                                   <th className="px-2.5 py-1.5 text-right">AKSI</th>
                                 </tr>
@@ -4544,6 +4547,7 @@ export function ReportView({
                               <tbody>
                                 {item.dayRecords.map((rec, rIdx) => {
                                   const guestName = rec.vals?.[0]?.trim() || '-';
+                                  const phoneNo = rec.vals?.[8]?.trim() || '-';
                                   const staffInput = rec.submittedByName?.trim() || '-';
                                   const inputTime = new Date(rec.ts).toLocaleTimeString(
                                     'id-ID',
@@ -4551,10 +4555,13 @@ export function ReportView({
                                   );
                                   const penerima = rec.vals?.[6]?.trim() || '-';
                                   const tableNo = rec.vals?.[1]?.trim() || '-';
-                                  const waktu = rec.vals?.[2]?.trim() || '-';
-                                  const jam = rec.vals?.[7]?.trim();
+                                  const waktuDisp = formatWaktuReservasiDisplay(
+                                    rec.vals?.[2],
+                                    rec.vals?.[7],
+                                  );
                                   const pax = parseNumericInput(rec.vals?.[3]);
                                   const area = rec.vals?.[4]?.trim() || '-';
+                                  const pilihanMenu = rec.vals?.[9]?.trim() || '-';
                                   const req = rec.vals?.[5]?.trim() || '-';
                                   return (
                                     <tr
@@ -4566,6 +4573,9 @@ export function ReportView({
                                       </td>
                                       <td className="px-2.5 py-2 font-bold text-[#1E2A8A]">
                                         {guestName}
+                                      </td>
+                                      <td className="px-2.5 py-2 font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                                        {phoneNo}
                                       </td>
                                       <td className="px-2.5 py-2 text-slate-800">
                                         <span className="font-semibold">{staffInput}</span>
@@ -4579,15 +4589,17 @@ export function ReportView({
                                       <td className="px-2.5 py-2 font-semibold text-slate-800">
                                         {tableNo}
                                       </td>
-                                      <td className="px-2.5 py-2 text-slate-700 whitespace-nowrap">
-                                        {waktu}
-                                        {jam ? ` (${jam})` : ''}
+                                      <td className="px-2.5 py-2 font-semibold text-slate-700 whitespace-nowrap">
+                                        {waktuDisp}
                                       </td>
                                       <td className="px-2.5 py-2 text-center font-mono font-bold text-sky-700 tabular-nums whitespace-nowrap">
                                         {pax} Pax
                                       </td>
                                       <td className="px-2.5 py-2 whitespace-nowrap">
                                         {area}
+                                      </td>
+                                      <td className="px-2.5 py-2 font-medium text-slate-700 whitespace-nowrap">
+                                        {pilihanMenu}
                                       </td>
                                       <td className="max-w-[200px] px-2.5 py-2 text-slate-600 break-words">
                                         {req}
@@ -5018,6 +5030,9 @@ export function ReportView({
                 const request = item.vals?.[5]?.trim() || '-';
                 const penerima = item.vals?.[6]?.trim() || '-';
                 const jam = item.vals?.[7]?.trim();
+                const phoneNo = item.vals?.[8]?.trim() || '-';
+                const pilihanMenu = item.vals?.[9]?.trim() || '-';
+                const waktuDisp = formatWaktuReservasiDisplay(waktu, jam);
                 const waktuKind = classifyWaktuReservasi(waktu, jam);
                 const areaLower = area.toLowerCase();
                 const isNonSmoking = areaLower.includes('non');
@@ -5045,8 +5060,7 @@ export function ReportView({
                                   : 'bg-slate-200 text-slate-700'
                             }`}
                           >
-                            {waktu}
-                            {jam ? ` (${jam})` : ''}
+                            {waktuDisp}
                           </span>
                           <span
                             className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
@@ -5093,7 +5107,7 @@ export function ReportView({
                       </div>
                     </div>
 
-                    <dl className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                    <dl className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
                       <div className="rounded-lg border border-slate-200/70 bg-white px-3 py-2">
                         <dt className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
                           Table
@@ -5104,13 +5118,29 @@ export function ReportView({
                       </div>
                       <div className="rounded-lg border border-slate-200/70 bg-white px-3 py-2">
                         <dt className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+                          Nomor Telepon
+                        </dt>
+                        <dd className="mt-0.5 font-mono text-sm font-bold text-slate-900 tabular-nums">
+                          {phoneNo}
+                        </dd>
+                      </div>
+                      <div className="rounded-lg border border-slate-200/70 bg-white px-3 py-2">
+                        <dt className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+                          Pilihan Menu
+                        </dt>
+                        <dd className="mt-0.5 text-sm font-bold text-slate-900">
+                          {pilihanMenu}
+                        </dd>
+                      </div>
+                      <div className="rounded-lg border border-slate-200/70 bg-white px-3 py-2">
+                        <dt className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
                           Penerima Reservasi
                         </dt>
                         <dd className="mt-0.5 text-sm font-bold text-slate-900">
                           {penerima}
                         </dd>
                       </div>
-                      <div className="rounded-lg border border-slate-200/70 bg-white px-3 py-2 sm:col-span-2">
+                      <div className="rounded-lg border border-slate-200/70 bg-white px-3 py-2 sm:col-span-2 lg:col-span-1">
                         <dt className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
                           Guest Request
                         </dt>
