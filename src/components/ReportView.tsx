@@ -1,8 +1,10 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
   BarChart3,
   Bike,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   FilePlus2,
@@ -16,6 +18,7 @@ import {
   Trash2,
   User,
   Users,
+  X,
 } from 'lucide-react';
 import {
   OUTLETS,
@@ -84,9 +87,16 @@ import {
   loadOvertimeSummary,
 } from './WeeklyOvertimeSection';
 import {
+  RESERVASI_CHECKIN_LOCK_MS,
+  RESERVASI_WAKTU_DINNER,
+  RESERVASI_WAKTU_LUNCH,
   classifyWaktuReservasi,
+  format24hFromEpoch,
+  formatLockRemaining,
   formatReservasiDateLabel,
   formatWaktuReservasiDisplay,
+  getReservasiStatus,
+  parse24hTime,
 } from './ReservasiFormFields';
 
 interface ReportViewProps {
@@ -283,6 +293,11 @@ export function ReportView({
   const [expandedReservasiKeys, setExpandedReservasiKeys] = useState<
     Record<string, boolean>
   >({});
+  const [resNowMs, setResNowMs] = useState<number>(() => Date.now());
+  const [rescheduleTargetTs, setRescheduleTargetTs] = useState<number | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState<string>('');
+  const [rescheduleJam, setRescheduleJam] = useState<string>('');
+  const [rescheduleError, setRescheduleError] = useState<string>('');
   const now = useCurrentDayDate();
 
   useEffect(() => {
@@ -294,6 +309,12 @@ export function ReportView({
       window.removeEventListener(REPORT_FILTER_EVENT, handler);
       window.removeEventListener(CLOUD_DATA_UPDATED_EVENT, onCloudUpdated);
     };
+  }, [menu.id]);
+
+  useEffect(() => {
+    if (menu.id !== 'reservasi') return;
+    const timer = window.setInterval(() => setResNowMs(Date.now()), 15000);
+    return () => window.clearInterval(timer);
   }, [menu.id]);
 
   const effectiveToday = useMemo(
@@ -400,6 +421,183 @@ export function ReportView({
     } catch {
       // Ignore storage write errors
     }
+  };
+
+  const handleUpdateReservasiStatus = (
+    rec: SubmissionRecord,
+    action: 'cancel' | 'reschedule' | 'checkin' | 'clear',
+    options?: { newDate?: string; newJam?: string },
+  ) => {
+    try {
+      const raw = localStorage.getItem('v2_data');
+      const all: SubmissionRecord[] = raw ? JSON.parse(raw) : [];
+      const actionMs = Date.now();
+      let targetOutlet = rec.outlet || outletFilter || defaultOutlet;
+
+      const updatedAll = all.map((item) => {
+        const isMatch =
+          item.menu === 'reservasi' &&
+          ((rec.id && item.id === rec.id) || item.ts === rec.ts);
+        if (!isMatch) return item;
+        targetOutlet = item.outlet || targetOutlet;
+        const nextVals = Array.from(
+          { length: Math.max(13, item.vals?.length ?? 0) },
+          (_, idx) => item.vals?.[idx] ?? '',
+        );
+        let nextDate = item.date;
+
+        if (action === 'checkin') {
+          nextVals[10] = 'checkin';
+          nextVals[11] = String(actionMs);
+          nextVals[12] = `Check in pukul ${format24hFromEpoch(actionMs)}`;
+        } else if (action === 'cancel') {
+          nextVals[10] = 'cancel';
+          nextVals[11] = '';
+          nextVals[12] = `Cancel pukul ${format24hFromEpoch(actionMs)}`;
+        } else if (action === 'reschedule') {
+          const prevDate = item.date;
+          const targetDate = options?.newDate?.trim() || item.date;
+          nextDate = targetDate;
+          const rawJam = options?.newJam?.trim() ?? '';
+          if (rawJam) {
+            const parsedJam = parse24hTime(rawJam);
+            if (parsedJam.valid) {
+              nextVals[7] = parsedJam.formatted;
+              if (parsedJam.hh >= 10 && parsedJam.hh < 16) {
+                nextVals[2] = RESERVASI_WAKTU_LUNCH;
+              } else if (parsedJam.hh >= 16 && parsedJam.hh <= 23) {
+                nextVals[2] = RESERVASI_WAKTU_DINNER;
+              }
+            }
+          }
+          nextVals[10] = 'reschedule';
+          nextVals[11] = '';
+          nextVals[12] =
+            prevDate && prevDate !== targetDate
+              ? `Reschedule dari ${prevDate} → ${targetDate}`
+              : `Reschedule (${targetDate})`;
+        } else {
+          nextVals[10] = '';
+          nextVals[11] = '';
+          nextVals[12] = '';
+        }
+
+        return {
+          ...item,
+          date: nextDate,
+          vals: nextVals,
+        };
+      });
+
+      localStorage.setItem('v2_data', JSON.stringify(updatedAll));
+      setRecords(
+        updatedAll
+          .filter((item) => item.menu === menu.id)
+          .sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.ts - b.ts),
+      );
+      setResNowMs(actionMs);
+      void syncLocalArrayStoreToCloud('v2_data', targetOutlet);
+      onDataChange?.();
+    } catch {
+      // Ignore storage write errors
+    }
+  };
+
+  const openRescheduleEditor = (rec: SubmissionRecord) => {
+    setRescheduleTargetTs(rec.ts);
+    setRescheduleDate(rec.date || getTodayDateISO(effectiveToday));
+    setRescheduleJam(rec.vals?.[7]?.trim() || '');
+    setRescheduleError('');
+  };
+
+  const submitRescheduleEditor = (rec: SubmissionRecord) => {
+    const trimmedDate = rescheduleDate.trim();
+    if (!trimmedDate) {
+      setRescheduleError('Pilih tanggal reschedule terlebih dahulu.');
+      return;
+    }
+    const trimmedJam = rescheduleJam.trim();
+    if (trimmedJam) {
+      const parsed = parse24hTime(trimmedJam);
+      if (!parsed.valid) {
+        setRescheduleError('Format jam harus 24 jam (00.01 - 23.59), misal 13.30.');
+        return;
+      }
+    }
+    handleUpdateReservasiStatus(rec, 'reschedule', {
+      newDate: trimmedDate,
+      newJam: trimmedJam,
+    });
+    setRescheduleTargetTs(null);
+    setRescheduleError('');
+  };
+
+  const renderReservasiRemark = (rec: SubmissionRecord) => {
+    const status = getReservasiStatus(rec);
+    const note = (rec.vals?.[12] ?? '').trim();
+    if (status === 'cancel') {
+      return (
+        <div className="inline-flex flex-col gap-0.5">
+          <span className="inline-flex items-center gap-1.5 font-bold text-red-700">
+            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-red-100 text-red-600">
+              <X className="h-3.5 w-3.5 stroke-[2.75]" />
+            </span>
+            <span>Cancel</span>
+          </span>
+          {note && (
+            <span className="text-[10px] font-medium text-red-600/90">{note}</span>
+          )}
+        </div>
+      );
+    }
+    if (status === 'reschedule') {
+      return (
+        <div className="inline-flex flex-col gap-0.5">
+          <span className="inline-flex items-center gap-1.5 font-bold text-amber-700">
+            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-amber-100 text-amber-600">
+              <ArrowRight className="h-3.5 w-3.5 stroke-[2.75]" />
+            </span>
+            <span>Reschedule</span>
+          </span>
+          {note && (
+            <span className="text-[10px] font-medium text-amber-700/90">{note}</span>
+          )}
+        </div>
+      );
+    }
+    if (status === 'checkin') {
+      const checkedInAtMs = Number(rec.vals?.[11] ?? 0);
+      const unlockAtMs = checkedInAtMs + RESERVASI_CHECKIN_LOCK_MS;
+      const isLocked =
+        Number.isFinite(checkedInAtMs) &&
+        checkedInAtMs > 0 &&
+        resNowMs < unlockAtMs;
+      return (
+        <div className="inline-flex flex-col gap-0.5">
+          <span className="inline-flex items-center gap-1.5 font-bold text-emerald-700">
+            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-emerald-100 text-emerald-600">
+              <CheckCircle2 className="h-3.5 w-3.5 stroke-[2.5]" />
+            </span>
+            <span>Check in</span>
+          </span>
+          {Number.isFinite(checkedInAtMs) && checkedInAtMs > 0 && (
+            <span
+              className={`text-[10px] font-semibold ${
+                isLocked ? 'text-amber-700' : 'text-emerald-700/90'
+              }`}
+            >
+              {isLocked
+                ? `Table terkunci s/d ${format24hFromEpoch(unlockAtMs)} (${formatLockRemaining(unlockAtMs - resNowMs)} lagi)`
+                : 'Table terbuka otomatis (>3 jam)'}
+            </span>
+          )}
+          {note && (
+            <span className="text-[10px] font-medium text-slate-500">{note}</span>
+          )}
+        </div>
+      );
+    }
+    return <span className="text-slate-400">-</span>;
   };
 
   const pattyGrandTotal = useMemo(() => {
@@ -1352,6 +1550,7 @@ export function ReportView({
     let nonSmokingPax = 0;
 
     for (const r of filteredRecords) {
+      if (getReservasiStatus(r) === 'cancel') continue;
       const vals = r.vals ?? [];
       const pax = parseNumericInput(vals[3]);
       const waktuKind = classifyWaktuReservasi(vals[2], vals[7]);
@@ -1411,6 +1610,7 @@ export function ReportView({
       let nonSmokingPax = 0;
 
       for (const r of list) {
+        if (getReservasiStatus(r) === 'cancel') continue;
         const vals = r.vals ?? [];
         const pax = parseNumericInput(vals[3]);
         const waktuKind = classifyWaktuReservasi(vals[2], vals[7]);
@@ -4527,7 +4727,7 @@ export function ReportView({
                           </p>
                         ) : (
                           <div className="overflow-x-auto rounded-xl border border-sky-200/80 bg-white">
-                            <table className="w-full min-w-[760px] border-collapse font-sans text-[11px]">
+                            <table className="w-full min-w-[1040px] border-collapse font-sans text-[11px]">
                               <thead>
                                 <tr className="bg-sky-100/80 text-[10px] font-bold tracking-wider text-sky-950 uppercase">
                                   <th className="px-2.5 py-1.5 text-center">NO</th>
@@ -4541,6 +4741,7 @@ export function ReportView({
                                   <th className="px-2.5 py-1.5 text-left">AREA</th>
                                   <th className="px-2.5 py-1.5 text-left">PILIHAN MENU</th>
                                   <th className="px-2.5 py-1.5 text-left">GUEST REQUEST</th>
+                                  <th className="px-2.5 py-1.5 text-left">REMARK</th>
                                   <th className="px-2.5 py-1.5 text-right">AKSI</th>
                                 </tr>
                               </thead>
@@ -4551,7 +4752,7 @@ export function ReportView({
                                   const staffInput = rec.submittedByName?.trim() || '-';
                                   const inputTime = new Date(rec.ts).toLocaleTimeString(
                                     'id-ID',
-                                    { hour: '2-digit', minute: '2-digit' },
+                                    { hour: '2-digit', minute: '2-digit', hour12: false },
                                   );
                                   const penerima = rec.vals?.[6]?.trim() || '-';
                                   const tableNo = rec.vals?.[1]?.trim() || '-';
@@ -4563,70 +4764,192 @@ export function ReportView({
                                   const area = rec.vals?.[4]?.trim() || '-';
                                   const pilihanMenu = rec.vals?.[9]?.trim() || '-';
                                   const req = rec.vals?.[5]?.trim() || '-';
+                                  const resStatus = getReservasiStatus(rec);
+                                  const isRescheduling = rescheduleTargetTs === rec.ts;
                                   return (
-                                    <tr
-                                      key={`res-sub-${rec.ts}-${rIdx}`}
-                                      className="border-t border-slate-100 hover:bg-slate-50/70"
-                                    >
-                                      <td className="px-2.5 py-2 text-center font-mono text-slate-500 tabular-nums">
-                                        {rIdx + 1}
-                                      </td>
-                                      <td className="px-2.5 py-2 font-bold text-[#1E2A8A]">
-                                        {guestName}
-                                      </td>
-                                      <td className="px-2.5 py-2 font-mono text-slate-700 tabular-nums whitespace-nowrap">
-                                        {phoneNo}
-                                      </td>
-                                      <td className="px-2.5 py-2 text-slate-800">
-                                        <span className="font-semibold">{staffInput}</span>
-                                        <span className="ml-1 font-mono text-[10px] text-slate-400 tabular-nums">
-                                          ({inputTime})
-                                        </span>
-                                      </td>
-                                      <td className="px-2.5 py-2 font-medium text-slate-700">
-                                        {penerima}
-                                      </td>
-                                      <td className="px-2.5 py-2 font-semibold text-slate-800">
-                                        {tableNo}
-                                      </td>
-                                      <td className="px-2.5 py-2 font-semibold text-slate-700 whitespace-nowrap">
-                                        {waktuDisp}
-                                      </td>
-                                      <td className="px-2.5 py-2 text-center font-mono font-bold text-sky-700 tabular-nums whitespace-nowrap">
-                                        {pax} Pax
-                                      </td>
-                                      <td className="px-2.5 py-2 whitespace-nowrap">
-                                        {area}
-                                      </td>
-                                      <td className="px-2.5 py-2 font-medium text-slate-700 whitespace-nowrap">
-                                        {pilihanMenu}
-                                      </td>
-                                      <td className="max-w-[200px] px-2.5 py-2 text-slate-600 break-words">
-                                        {req}
-                                      </td>
-                                      <td className="px-2.5 py-2 text-right whitespace-nowrap">
-                                        <div className="inline-flex items-center gap-1">
-                                          {onEditRecord && (
+                                    <Fragment key={`res-sub-${rec.ts}-${rIdx}`}>
+                                      <tr
+                                        className={`border-t border-slate-100 hover:bg-slate-50/70 ${
+                                          resStatus === 'cancel' ? 'bg-red-50/40 opacity-75' : ''
+                                        }`}
+                                      >
+                                        <td className="px-2.5 py-2 text-center font-mono text-slate-500 tabular-nums">
+                                          {rIdx + 1}
+                                        </td>
+                                        <td
+                                          className={`px-2.5 py-2 font-bold ${
+                                            resStatus === 'cancel'
+                                              ? 'text-red-700 line-through'
+                                              : 'text-[#1E2A8A]'
+                                          }`}
+                                        >
+                                          {guestName}
+                                        </td>
+                                        <td className="px-2.5 py-2 font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                                          {phoneNo}
+                                        </td>
+                                        <td className="px-2.5 py-2 text-slate-800">
+                                          <span className="font-semibold">{staffInput}</span>
+                                          <span className="ml-1 font-mono text-[10px] text-slate-400 tabular-nums">
+                                            ({inputTime})
+                                          </span>
+                                        </td>
+                                        <td className="px-2.5 py-2 font-medium text-slate-700">
+                                          {penerima}
+                                        </td>
+                                        <td className="px-2.5 py-2 font-semibold text-slate-800 whitespace-nowrap">
+                                          {tableNo}
+                                        </td>
+                                        <td className="px-2.5 py-2 font-semibold text-slate-700 whitespace-nowrap">
+                                          {waktuDisp}
+                                        </td>
+                                        <td className="px-2.5 py-2 text-center font-mono font-bold text-sky-700 tabular-nums whitespace-nowrap">
+                                          {pax} Pax
+                                        </td>
+                                        <td className="px-2.5 py-2 whitespace-nowrap">
+                                          {area}
+                                        </td>
+                                        <td className="px-2.5 py-2 font-medium text-slate-700 whitespace-nowrap">
+                                          {pilihanMenu}
+                                        </td>
+                                        <td className="max-w-[180px] px-2.5 py-2 text-slate-600 break-words">
+                                          {req}
+                                        </td>
+                                        <td className="px-2.5 py-2 whitespace-nowrap">
+                                          {renderReservasiRemark(rec)}
+                                        </td>
+                                        <td className="px-2.5 py-2 text-right whitespace-nowrap">
+                                          <div className="inline-flex flex-wrap items-center justify-end gap-1">
                                             <button
                                               type="button"
-                                              onClick={() => onEditRecord(rec)}
-                                              className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-white px-2 py-1 text-[10px] font-bold text-[#1E2A8A] hover:bg-[#EEF2FF]"
+                                              onClick={() =>
+                                                handleUpdateReservasiStatus(rec, 'checkin')
+                                              }
+                                              title="Tamu sudah datang (Check in · Table terkunci 3 jam)"
+                                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-bold transition-colors ${
+                                                resStatus === 'checkin'
+                                                  ? 'border-emerald-500 bg-emerald-600 text-white'
+                                                  : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                              }`}
                                             >
-                                              <Pencil className="h-3 w-3" />
-                                              Edit
+                                              <CheckCircle2 className="h-3 w-3" />
+                                              Check in
                                             </button>
-                                          )}
-                                          <button
-                                            type="button"
-                                            onClick={() => handleDelete(rec.ts)}
-                                            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-semibold text-slate-500 hover:bg-red-50 hover:text-red-600"
-                                          >
-                                            <Trash2 className="h-3 w-3" />
-                                            Hapus
-                                          </button>
-                                        </div>
-                                      </td>
-                                    </tr>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                isRescheduling
+                                                  ? setRescheduleTargetTs(null)
+                                                  : openRescheduleEditor(rec)
+                                              }
+                                              title="Reschedule tanggal reservasi"
+                                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-bold transition-colors ${
+                                                isRescheduling || resStatus === 'reschedule'
+                                                  ? 'border-amber-400 bg-amber-100 text-amber-900'
+                                                  : 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100'
+                                              }`}
+                                            >
+                                              <ArrowRight className="h-3 w-3" />
+                                              Reschedule
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                handleUpdateReservasiStatus(rec, 'cancel')
+                                              }
+                                              title="Tamu membatalkan reservasi (Cancel)"
+                                              className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-bold transition-colors ${
+                                                resStatus === 'cancel'
+                                                  ? 'border-red-500 bg-red-600 text-white'
+                                                  : 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+                                              }`}
+                                            >
+                                              <X className="h-3 w-3" />
+                                              Cancel
+                                            </button>
+                                            {onEditRecord && (
+                                              <button
+                                                type="button"
+                                                onClick={() => onEditRecord(rec)}
+                                                className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-white px-2 py-1 text-[10px] font-bold text-[#1E2A8A] hover:bg-[#EEF2FF]"
+                                              >
+                                                <Pencil className="h-3 w-3" />
+                                                Edit
+                                              </button>
+                                            )}
+                                            <button
+                                              type="button"
+                                              onClick={() => handleDelete(rec.ts)}
+                                              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-semibold text-slate-500 hover:bg-red-50 hover:text-red-600"
+                                            >
+                                              <Trash2 className="h-3 w-3" />
+                                              Hapus
+                                            </button>
+                                          </div>
+                                        </td>
+                                      </tr>
+                                      {isRescheduling && (
+                                        <tr className="border-t border-amber-200 bg-amber-50/80">
+                                          <td colSpan={13} className="px-3 py-2.5">
+                                            <div className="flex flex-wrap items-center gap-2.5">
+                                              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                                                <ArrowRight className="h-3.5 w-3.5 text-amber-600" />
+                                                Reschedule {guestName} (Table {tableNo}):
+                                              </span>
+                                              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                                                Tanggal Baru
+                                                <input
+                                                  type="date"
+                                                  value={rescheduleDate}
+                                                  onChange={(e) => {
+                                                    setRescheduleDate(e.target.value);
+                                                    setRescheduleError('');
+                                                  }}
+                                                  className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-900 focus:border-[#6C3BFF] focus:outline-none"
+                                                />
+                                              </label>
+                                              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
+                                                Jam (24j opsional)
+                                                <input
+                                                  type="text"
+                                                  inputMode="decimal"
+                                                  placeholder="13.00"
+                                                  maxLength={5}
+                                                  value={rescheduleJam}
+                                                  onChange={(e) => {
+                                                    setRescheduleJam(e.target.value);
+                                                    setRescheduleError('');
+                                                  }}
+                                                  className="w-24 rounded-lg border border-amber-300 bg-white px-2.5 py-1 font-mono text-xs font-semibold text-slate-900 focus:border-[#6C3BFF] focus:outline-none"
+                                                />
+                                              </label>
+                                              <button
+                                                type="button"
+                                                onClick={() => submitRescheduleEditor(rec)}
+                                                className="rounded-lg bg-amber-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-amber-700"
+                                              >
+                                                Simpan Reschedule
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setRescheduleTargetTs(null);
+                                                  setRescheduleError('');
+                                                }}
+                                                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                              >
+                                                Batal
+                                              </button>
+                                              {rescheduleError && (
+                                                <span className="text-[11px] font-semibold text-red-600">
+                                                  {rescheduleError}
+                                                </span>
+                                              )}
+                                            </div>
+                                          </td>
+                                        </tr>
+                                      )}
+                                    </Fragment>
                                   );
                                 })}
                               </tbody>
@@ -5036,16 +5359,28 @@ export function ReportView({
                 const waktuKind = classifyWaktuReservasi(waktu, jam);
                 const areaLower = area.toLowerCase();
                 const isNonSmoking = areaLower.includes('non');
+                const resStatus = getReservasiStatus(item);
+                const isRescheduling = rescheduleTargetTs === item.ts;
 
                 return (
                   <article
                     key={`${item.menu}-${item.ts}`}
-                    className="rounded-xl border border-slate-200/80 bg-[#F4F5F9]/50 p-4"
+                    className={`rounded-xl border p-4 ${
+                      resStatus === 'cancel'
+                        ? 'border-red-200/80 bg-red-50/30'
+                        : 'border-slate-200/80 bg-[#F4F5F9]/50'
+                    }`}
                   >
                     <div className="mb-3 flex flex-wrap items-start justify-between gap-3 border-b border-slate-200/70 pb-2.5">
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="text-sm font-extrabold text-[#1E2A8A]">
+                          <h2
+                            className={`text-sm font-extrabold ${
+                              resStatus === 'cancel'
+                                ? 'text-red-700 line-through'
+                                : 'text-[#1E2A8A]'
+                            }`}
+                          >
                             {guestName}
                           </h2>
                           <span className="rounded-md bg-sky-100 px-2 py-0.5 font-mono text-[11px] font-extrabold text-sky-900 tabular-nums">
@@ -5083,7 +5418,47 @@ export function ReportView({
                         </p>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateReservasiStatus(item, 'checkin')}
+                          className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                            resStatus === 'checkin'
+                              ? 'border-emerald-500 bg-emerald-600 text-white'
+                              : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                          }`}
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Check in
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isRescheduling
+                              ? setRescheduleTargetTs(null)
+                              : openRescheduleEditor(item)
+                          }
+                          className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                            isRescheduling || resStatus === 'reschedule'
+                              ? 'border-amber-400 bg-amber-100 text-amber-900'
+                              : 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100'
+                          }`}
+                        >
+                          <ArrowRight className="h-3.5 w-3.5" />
+                          Reschedule
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateReservasiStatus(item, 'cancel')}
+                          className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                            resStatus === 'cancel'
+                              ? 'border-red-500 bg-red-600 text-white'
+                              : 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+                          }`}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Cancel
+                        </button>
                         {onEditRecord && (
                           <button
                             type="button"
@@ -5107,7 +5482,61 @@ export function ReportView({
                       </div>
                     </div>
 
-                    <dl className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+                    {isRescheduling && (
+                      <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50/80 p-3">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900">
+                            <ArrowRight className="h-3.5 w-3.5 text-amber-600" />
+                            Reschedule Tanggal &amp; Waktu:
+                          </span>
+                          <input
+                            type="date"
+                            value={rescheduleDate}
+                            onChange={(e) => {
+                              setRescheduleDate(e.target.value);
+                              setRescheduleError('');
+                            }}
+                            className="rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-[#6C3BFF] focus:outline-none"
+                          />
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            placeholder="Jam 00.01 - 23.59"
+                            maxLength={5}
+                            value={rescheduleJam}
+                            onChange={(e) => {
+                              setRescheduleJam(e.target.value);
+                              setRescheduleError('');
+                            }}
+                            className="w-36 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-900 focus:border-[#6C3BFF] focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => submitRescheduleEditor(item)}
+                            className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
+                          >
+                            Simpan Reschedule
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRescheduleTargetTs(null);
+                              setRescheduleError('');
+                            }}
+                            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                        {rescheduleError && (
+                          <p className="mt-1.5 text-xs font-semibold text-red-600">
+                            {rescheduleError}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    <dl className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
                       <div className="rounded-lg border border-slate-200/70 bg-white px-3 py-2">
                         <dt className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
                           Table
@@ -5140,12 +5569,20 @@ export function ReportView({
                           {penerima}
                         </dd>
                       </div>
-                      <div className="rounded-lg border border-slate-200/70 bg-white px-3 py-2 sm:col-span-2 lg:col-span-1">
+                      <div className="rounded-lg border border-slate-200/70 bg-white px-3 py-2">
                         <dt className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
                           Guest Request
                         </dt>
                         <dd className="mt-0.5 text-sm font-semibold text-slate-900 break-words">
                           {request}
+                        </dd>
+                      </div>
+                      <div className="rounded-lg border border-slate-200/70 bg-white px-3 py-2">
+                        <dt className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+                          Remark
+                        </dt>
+                        <dd className="mt-0.5 text-xs">
+                          {renderReservasiRemark(item)}
                         </dd>
                       </div>
                     </dl>

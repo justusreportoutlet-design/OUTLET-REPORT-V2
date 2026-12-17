@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   BarChart3,
   CalendarCheck,
   CalendarDays,
@@ -16,6 +17,7 @@ import {
   Store,
   Target,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import { OUTLETS } from '../data/menus';
 import type { SubmissionRecord } from '../types/report';
@@ -34,10 +36,14 @@ import { getCurrentMtdPeriod } from '../utils/mtdBudgetPeriod';
 import { useCurrentDayDate } from '../utils/useCurrentDayDate';
 import { ReportDateFilterBar } from './ReportDateFilterBar';
 import {
+  RESERVASI_CHECKIN_LOCK_MS,
   buildWaReservasiText,
   classifyWaktuReservasi,
+  format24hFromEpoch,
+  formatLockRemaining,
   formatReservasiDateLabel,
   formatWaktuReservasiDisplay,
+  getReservasiStatus,
 } from './ReservasiFormFields';
 import { SpecialMenuRecapSection } from './SpecialMenuRecapSection';
 
@@ -107,7 +113,13 @@ export function AnalyticsDashboard({
     getReportDateFilter(),
   );
   const [copiedWaReservasi, setCopiedWaReservasi] = useState(false);
+  const [resNowMs, setResNowMs] = useState<number>(() => Date.now());
   const now = useCurrentDayDate();
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setResNowMs(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const nextDefault = inputOutlet.trim() || 'ALL';
@@ -263,6 +275,11 @@ export function AnalyticsDashboard({
       scoped.filter((r) => r.date === tomorrowISO),
     );
 
+    const activeToday = todayList.filter((r) => getReservasiStatus(r) !== 'cancel');
+    const activeTomorrow = tomorrowList.filter(
+      (r) => getReservasiStatus(r) !== 'cancel',
+    );
+
     const sumPax = (list: SubmissionRecord[]) =>
       list.reduce((s, r) => s + parseNumericInput(r.vals?.[3]), 0);
 
@@ -273,10 +290,58 @@ export function AnalyticsDashboard({
       tomorrowLabel: formatReservasiDateLabel(tomorrowISO).headline,
       todayList,
       tomorrowList,
-      todayPax: sumPax(todayList),
-      tomorrowPax: sumPax(tomorrowList),
+      todayActiveCount: activeToday.length,
+      tomorrowActiveCount: activeTomorrow.length,
+      todayPax: sumPax(activeToday),
+      tomorrowPax: sumPax(activeTomorrow),
     };
   }, [records, selectedOutlet, summary.effectiveTodayISO]);
+
+  const renderDashReservasiBadge = (rec: SubmissionRecord) => {
+    const status = getReservasiStatus(rec);
+    if (status === 'cancel') {
+      return (
+        <span className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-bold text-red-600">
+          <span className="inline-flex h-4 w-4 items-center justify-center rounded bg-red-100 text-red-600">
+            <X className="h-3 w-3 stroke-[2.75]" />
+          </span>
+          Cancel
+        </span>
+      );
+    }
+    if (status === 'reschedule') {
+      return (
+        <span className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-bold text-amber-700">
+          <span className="inline-flex h-4 w-4 items-center justify-center rounded bg-amber-100 text-amber-600">
+            <ArrowRight className="h-3 w-3 stroke-[2.75]" />
+          </span>
+          Reschedule
+        </span>
+      );
+    }
+    if (status === 'checkin') {
+      const checkedInAtMs = Number(rec.vals?.[11] ?? 0);
+      const unlockAtMs = checkedInAtMs + RESERVASI_CHECKIN_LOCK_MS;
+      const isLocked =
+        Number.isFinite(checkedInAtMs) &&
+        checkedInAtMs > 0 &&
+        resNowMs < unlockAtMs;
+      return (
+        <span className="mt-0.5 inline-flex flex-wrap items-center gap-1 text-[10px] font-bold text-emerald-700">
+          <span className="inline-flex h-4 w-4 items-center justify-center rounded bg-emerald-100 text-emerald-600">
+            <CheckCircle2 className="h-3 w-3 stroke-[2.5]" />
+          </span>
+          <span>Check in</span>
+          {isLocked && (
+            <span className="font-semibold text-amber-700">
+              · Terkunci s/d {format24hFromEpoch(unlockAtMs)} ({formatLockRemaining(unlockAtMs - resNowMs)})
+            </span>
+          )}
+        </span>
+      );
+    }
+    return null;
+  };
 
   const chartItems = useMemo(
     () => [
@@ -958,7 +1023,7 @@ export function AnalyticsDashboard({
               </h3>
               <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
                 {reservasiDashboardData.todayLabel} ·{' '}
-                {reservasiDashboardData.todayList.length} Res ·{' '}
+                {reservasiDashboardData.todayActiveCount} Res ·{' '}
                 {reservasiDashboardData.todayPax} Pax
               </span>
             </div>
@@ -989,10 +1054,17 @@ export function AnalyticsDashboard({
                       );
                       const tableNo = rec.vals?.[1]?.trim() || '-';
                       const area = rec.vals?.[4]?.trim() || '-';
+                      const isCancelled = getReservasiStatus(rec) === 'cancel';
                       return (
-                        <tr key={`dash-res-today-${rec.ts}`}>
+                        <tr
+                          key={`dash-res-today-${rec.ts}`}
+                          className={isCancelled ? 'bg-red-50/40 opacity-75' : ''}
+                        >
                           <td className="py-2.5 pr-3 font-bold text-slate-900">
-                            <div>{guestName}</div>
+                            <div className={isCancelled ? 'text-red-700 line-through' : ''}>
+                              {guestName}
+                            </div>
+                            {renderDashReservasiBadge(rec)}
                             {selectedOutlet === 'ALL' && (
                               <div className="text-[11px] font-normal text-slate-400">
                                 {rec.outlet}
@@ -1028,7 +1100,7 @@ export function AnalyticsDashboard({
               </h3>
               <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
                 {reservasiDashboardData.tomorrowLabel} ·{' '}
-                {reservasiDashboardData.tomorrowList.length} Res ·{' '}
+                {reservasiDashboardData.tomorrowActiveCount} Res ·{' '}
                 {reservasiDashboardData.tomorrowPax} Pax
               </span>
             </div>
@@ -1059,10 +1131,17 @@ export function AnalyticsDashboard({
                       );
                       const tableNo = rec.vals?.[1]?.trim() || '-';
                       const area = rec.vals?.[4]?.trim() || '-';
+                      const isCancelled = getReservasiStatus(rec) === 'cancel';
                       return (
-                        <tr key={`dash-res-tmr-${rec.ts}`}>
+                        <tr
+                          key={`dash-res-tmr-${rec.ts}`}
+                          className={isCancelled ? 'bg-red-50/40 opacity-75' : ''}
+                        >
                           <td className="py-2.5 pr-3 font-bold text-slate-900">
-                            <div>{guestName}</div>
+                            <div className={isCancelled ? 'text-red-700 line-through' : ''}>
+                              {guestName}
+                            </div>
+                            {renderDashReservasiBadge(rec)}
                             {selectedOutlet === 'ALL' && (
                               <div className="text-[11px] font-normal text-slate-400">
                                 {rec.outlet}

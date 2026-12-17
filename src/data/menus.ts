@@ -204,6 +204,9 @@ export const MENUS: MenuDefinition[] = [
       { label: 'Jam Kedatangan', placeholder: 'HH:MM' },
       { label: 'Nomor Telepon', placeholder: '08xx-xxxx-xxxx', inputMode: 'numeric' },
       { label: 'Pilihan Menu', placeholder: 'On the spot / Menu di awal' },
+      { label: 'Status / Remark', placeholder: 'Cancel / Reschedule / Check in' },
+      { label: 'Check-in Timestamp', placeholder: 'Timestamp' },
+      { label: 'Catatan Remark', placeholder: 'Keterangan status' },
     ],
   },
   {

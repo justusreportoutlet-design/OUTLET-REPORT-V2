@@ -30,20 +30,30 @@ export const RESERVASI_WAKTU_LUNCH = 'Lunch';
 export const RESERVASI_WAKTU_DINNER = 'Dinner';
 export const RESERVASI_MENU_OTS = 'On the spot';
 export const RESERVASI_MENU_AWAL = 'Menu di awal';
+export const RESERVASI_CHECKIN_LOCK_MS = 3 * 60 * 60 * 1000;
 
-const QUICK_TABLES = [
-  'T1',
-  'T2',
-  'T3',
-  'T4',
-  'T5',
-  'T6',
-  'T7',
-  'T8',
-  'VIP 1',
-  'VIP 2',
-  'Sofa',
+export const RESERVASI_TABLE_OPTIONS: string[] = [
+  ...Array.from({ length: 40 }, (_, i) => `T${i + 1}`),
+  'Vip Small',
+  'Vip Large',
 ];
+
+export type ReservasiStatus = '' | 'cancel' | 'reschedule' | 'checkin';
+
+export function getReservasiStatus(rec: SubmissionRecord): ReservasiStatus {
+  const s = (rec.vals?.[10] ?? '').trim().toLowerCase();
+  if (s === 'cancel') return 'cancel';
+  if (s === 'reschedule') return 'reschedule';
+  if (s === 'checkin') return 'checkin';
+  return '';
+}
+
+export function format24hFromEpoch(ms: number): string {
+  const dt = new Date(ms);
+  const hh = String(dt.getHours()).padStart(2, '0');
+  const mm = String(dt.getMinutes()).padStart(2, '0');
+  return `${hh}.${mm}`;
+}
 
 const QUICK_PAX = ['2', '4', '6', '8', '10', '12', '15', '20'];
 
@@ -188,7 +198,9 @@ export function buildWaReservasiText(params: {
     let dinnerCover = 0;
     let totalCover = 0;
 
-    const entries = list.map((rec, idx) => {
+    const activeList = list.filter((rec) => getReservasiStatus(rec) !== 'cancel');
+
+    const entries = activeList.map((rec, idx) => {
       const vals = rec.vals ?? [];
       const guestName = (vals[0] ?? '').trim() || '-';
       const pax = parseNumericInput(vals[3]);
@@ -234,7 +246,7 @@ export function buildWaReservasiText(params: {
       `* Total Cover : ${dinnerCover} Pax`,
       '',
       `${totalHeading} : `,
-      `* Total Group : ${list.length} Group`,
+      `* Total Group : ${activeList.length} Group`,
       `* Total Cover : ${totalCover} Pax`,
     ].join('\n');
   };
@@ -268,6 +280,73 @@ function extractTableTokens(rawTable: string): string[] {
     .filter(Boolean);
 }
 
+export interface ActiveCheckinTableLock {
+  record: SubmissionRecord;
+  table: string;
+  guestName: string;
+  checkedInAtMs: number;
+  unlockAtMs: number;
+  unlockTimeLabel: string;
+  remainingText: string;
+}
+
+export function formatLockRemaining(remainingMs: number): string {
+  const minsTotal = Math.max(1, Math.ceil(remainingMs / 60000));
+  const hrs = Math.floor(minsTotal / 60);
+  const mins = minsTotal % 60;
+  if (hrs > 0 && mins > 0) return `${hrs}j ${mins}m`;
+  if (hrs > 0) return `${hrs}j`;
+  return `${mins}m`;
+}
+
+export function getActiveCheckinTableLocks(params: {
+  records: SubmissionRecord[];
+  outlet: string;
+  date: string;
+  nowMs?: number;
+  excludeTs?: number;
+  excludeId?: string;
+}): Map<string, ActiveCheckinTableLock> {
+  const map = new Map<string, ActiveCheckinTableLock>();
+  const targetOutlet = params.outlet.trim().toLowerCase();
+  const targetDate = params.date.trim();
+  const nowMs = params.nowMs ?? Date.now();
+  if (!targetOutlet || !targetDate) return map;
+
+  for (const r of params.records) {
+    if (r.menu !== 'reservasi') continue;
+    if (params.excludeId && r.id && r.id === params.excludeId) continue;
+    if (params.excludeTs && r.ts === params.excludeTs) continue;
+    if ((r.outlet ?? '').trim().toLowerCase() !== targetOutlet) continue;
+    if ((r.date ?? '').trim() !== targetDate) continue;
+    if (getReservasiStatus(r) !== 'checkin') continue;
+
+    const checkedInAtMs = Number(r.vals?.[11] ?? 0);
+    if (!Number.isFinite(checkedInAtMs) || checkedInAtMs <= 0) continue;
+    const unlockAtMs = checkedInAtMs + RESERVASI_CHECKIN_LOCK_MS;
+    if (nowMs >= unlockAtMs) continue;
+
+    const recTable = (r.vals?.[1] ?? '').trim();
+    const tokens = extractTableTokens(recTable);
+    const lockInfo: ActiveCheckinTableLock = {
+      record: r,
+      table: recTable,
+      guestName: (r.vals?.[0] ?? '').trim() || 'Tamu',
+      checkedInAtMs,
+      unlockAtMs,
+      unlockTimeLabel: format24hFromEpoch(unlockAtMs),
+      remainingText: formatLockRemaining(unlockAtMs - nowMs),
+    };
+    for (const tok of tokens) {
+      const prev = map.get(tok);
+      if (!prev || lockInfo.unlockAtMs > prev.unlockAtMs) {
+        map.set(tok, lockInfo);
+      }
+    }
+  }
+  return map;
+}
+
 export interface ReservasiConflict {
   record: SubmissionRecord;
   guestName: string;
@@ -275,6 +354,9 @@ export interface ReservasiConflict {
   waktuDisplay: string;
   pax: number;
   staff: string;
+  isCheckinLock?: boolean;
+  unlockTimeLabel?: string;
+  remainingText?: string;
 }
 
 export function findReservasiConflicts(params: {
@@ -284,6 +366,7 @@ export function findReservasiConflicts(params: {
   table: string;
   waktu: string;
   jam?: string;
+  nowMs?: number;
   excludeTs?: number;
   excludeId?: string;
 }): ReservasiConflict[] {
@@ -292,10 +375,10 @@ export function findReservasiConflicts(params: {
   const targetTokens = extractTableTokens(params.table);
   if (!targetOutlet || !targetDate || targetTokens.length === 0) return [];
 
+  const nowMs = params.nowMs ?? Date.now();
   const targetSlot = classifyWaktuReservasi(params.waktu, params.jam);
   const targetWaktuClean = params.waktu.trim().toLowerCase();
   const targetJam = (params.jam ?? '').trim();
-  if (targetSlot === 'other' && !targetWaktuClean && !targetJam) return [];
 
   const matches: ReservasiConflict[] = [];
   for (const r of params.records) {
@@ -305,6 +388,9 @@ export function findReservasiConflicts(params: {
     if ((r.outlet ?? '').trim().toLowerCase() !== targetOutlet) continue;
     if ((r.date ?? '').trim() !== targetDate) continue;
 
+    const status = getReservasiStatus(r);
+    if (status === 'cancel') continue;
+
     const vals = r.vals ?? [];
     const recTable = (vals[1] ?? '').trim();
     const recTokens = extractTableTokens(recTable);
@@ -313,8 +399,32 @@ export function findReservasiConflicts(params: {
 
     const recWaktu = (vals[2] ?? '').trim();
     const recJam = (vals[7] ?? '').trim();
-    const recSlot = classifyWaktuReservasi(recWaktu, recJam);
+    const checkedInAtMs = Number(vals[11] ?? 0);
+    const isCheckinLocked =
+      status === 'checkin' &&
+      Number.isFinite(checkedInAtMs) &&
+      checkedInAtMs > 0 &&
+      nowMs < checkedInAtMs + RESERVASI_CHECKIN_LOCK_MS;
 
+    if (isCheckinLocked) {
+      const unlockAtMs = checkedInAtMs + RESERVASI_CHECKIN_LOCK_MS;
+      matches.push({
+        record: r,
+        guestName: (vals[0] ?? '').trim() || 'Tamu',
+        table: recTable,
+        waktuDisplay: formatWaktuReservasiDisplay(recWaktu, recJam),
+        pax: parseNumericInput(vals[3]),
+        staff: (vals[6] ?? r.submittedByName ?? '').trim() || '-',
+        isCheckinLock: true,
+        unlockTimeLabel: format24hFromEpoch(unlockAtMs),
+        remainingText: formatLockRemaining(unlockAtMs - nowMs),
+      });
+      continue;
+    }
+
+    if (targetSlot === 'other' && !targetWaktuClean && !targetJam) continue;
+
+    const recSlot = classifyWaktuReservasi(recWaktu, recJam);
     let sameWaktu = false;
     if (targetSlot !== 'other' && recSlot !== 'other') {
       sameWaktu = targetSlot === recSlot;
@@ -351,6 +461,12 @@ export function ReservasiFormFields({
   const [allRecords, setAllRecords] = useState<SubmissionRecord[]>(() =>
     loadAllSubmissions(),
   );
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     const reloadStaff = () => setStaffOptions(getManpowerStaffOptions(outlet));
@@ -398,6 +514,19 @@ export function ReservasiFormFields({
   const isMenuOts = pilihanMenuVal.trim().toLowerCase() === 'on the spot';
   const isMenuAwal = pilihanMenuVal.trim().toLowerCase() === 'menu di awal';
 
+  const lockedTableMap = useMemo(
+    () =>
+      getActiveCheckinTableLocks({
+        records: allRecords,
+        outlet,
+        date,
+        nowMs,
+        excludeTs: editingRecord?.ts,
+        excludeId: editingRecord?.id,
+      }),
+    [allRecords, outlet, date, nowMs, editingRecord],
+  );
+
   const tableConflicts = useMemo(
     () =>
       findReservasiConflicts({
@@ -407,11 +536,19 @@ export function ReservasiFormFields({
         table: tableVal,
         waktu: waktuVal,
         jam: jamVal,
+        nowMs,
         excludeTs: editingRecord?.ts,
         excludeId: editingRecord?.id,
       }),
-    [allRecords, outlet, date, tableVal, waktuVal, jamVal, editingRecord],
+    [allRecords, outlet, date, tableVal, waktuVal, jamVal, nowMs, editingRecord],
   );
+
+  const hasCurrentTableInOptions = useMemo(() => {
+    if (!tableVal.trim()) return true;
+    return RESERVASI_TABLE_OPTIONS.some(
+      (opt) => opt.toLowerCase() === tableVal.trim().toLowerCase(),
+    );
+  }, [tableVal]);
 
   const hasCurrentPenerimaInList = useMemo(() => {
     if (!penerimaVal.trim()) return true;
@@ -537,12 +674,17 @@ export function ReservasiFormFields({
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
           <div className="text-xs leading-relaxed">
             <p className="font-extrabold text-red-900">
-              Peringatan: Table {tableVal.trim()} sudah direservasi di waktu yang sama!
+              {tableConflicts.some((c) => c.isCheckinLock)
+                ? `Table ${tableVal.trim()} sedang terkunci selama 3 jam setelah tamu Check in!`
+                : `Peringatan: Table ${tableVal.trim()} sudah direservasi di waktu yang sama!`}
             </p>
             <ul className="mt-1 space-y-0.5 font-medium text-red-800">
               {tableConflicts.map((c, idx) => (
                 <li key={`conflict-${c.record.ts}-${idx}`}>
-                  · {c.guestName} ({c.pax} Pax) · Table {c.table} · {c.waktuDisplay} · Penerima: {c.staff}
+                  · {c.guestName} ({c.pax} Pax) · Table {c.table} · {c.waktuDisplay}
+                  {c.isCheckinLock
+                    ? ` — Terkunci s/d ${c.unlockTimeLabel} (sisa ${c.remainingText})`
+                    : ` · Penerima: ${c.staff}`}
                 </li>
               ))}
             </ul>
@@ -662,46 +804,57 @@ export function ReservasiFormFields({
           </div>
         </div>
 
-        {/* Table */}
+        {/* Table Dropdown (T1 - T40, Vip Small, Vip Large) */}
         <div className="sm:col-span-2">
-          <label
-            htmlFor="res-table"
-            className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-600"
-          >
-            <Utensils className="h-3.5 w-3.5 text-sky-600" />
-            Table
-          </label>
-          <input
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor="res-table"
+              className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-600"
+            >
+              <Utensils className="h-3.5 w-3.5 text-sky-600" />
+              Nomor Table (T1 - T40, Vip Small, Vip Large)
+            </label>
+            {lockedTableMap.size > 0 && (
+              <span className="text-[11px] font-bold text-amber-700">
+                {lockedTableMap.size} table terkunci Check-in (3 jam)
+              </span>
+            )}
+          </div>
+          <select
             id="res-table"
-            type="text"
             value={tableVal}
             onChange={(e) => onChange(1, e.target.value)}
-            placeholder="Nomor atau nama table (contoh: T4, VIP 1)"
-            className={`min-h-[46px] w-full rounded-xl border px-4 py-3 text-sm font-medium text-slate-900 placeholder-slate-400 transition-colors focus:bg-white focus:outline-none ${
+            className={`min-h-[46px] w-full rounded-xl border px-4 py-3 text-sm font-semibold text-slate-900 transition-colors focus:bg-white focus:outline-none ${
               tableConflicts.length > 0
                 ? 'border-red-400 bg-red-50/40 focus:border-red-500'
                 : 'border-slate-200 bg-[#F4F5F9] focus:border-[#6C3BFF]'
             }`}
-          />
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {QUICK_TABLES.map((tbl) => {
-              const active = tableVal.trim().toLowerCase() === tbl.toLowerCase();
+          >
+            <option value="">-- Pilih Nomor Table --</option>
+            {!hasCurrentTableInOptions && tableVal.trim() && (
+              <option value={tableVal}>{tableVal}</option>
+            )}
+            {RESERVASI_TABLE_OPTIONS.map((tbl) => {
+              const token = extractTableTokens(tbl)[0] ?? tbl.toLowerCase();
+              const activeLock = lockedTableMap.get(token);
               return (
-                <button
+                <option
                   key={tbl}
-                  type="button"
-                  onClick={() => onChange(1, active ? '' : tbl)}
-                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
-                    active
-                      ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                  }`}
+                  value={tbl}
+                  disabled={Boolean(activeLock)}
                 >
-                  {tbl}
-                </button>
+                  {activeLock
+                    ? `${tbl} — Terkunci Check-in s/d ${activeLock.unlockTimeLabel} (${activeLock.remainingText} · ${activeLock.guestName})`
+                    : tbl}
+                </option>
               );
             })}
-          </div>
+          </select>
+          {lockedTableMap.size > 0 && (
+            <p className="mt-1.5 text-[11px] text-slate-500">
+              Table yang sedang dipakai tamu Check-in terkunci otomatis selama 3 jam dan akan terbuka kembali setelah 3 jam.
+            </p>
+          )}
         </div>
 
         {/* Waktu Reservasi */}
@@ -766,7 +919,7 @@ export function ReservasiFormFields({
               <input
                 id="res-jam"
                 type="text"
-                inputMode="numeric"
+                inputMode="decimal"
                 maxLength={5}
                 value={jamVal}
                 onChange={(e) => handleJamTextChange(e.target.value)}

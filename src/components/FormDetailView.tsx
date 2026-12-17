@@ -116,6 +116,8 @@ export function FormDetailView({
         )
       : (menu.fields ?? []).map(() => ''),
   );
+  const valuesRef = useRef<string[]>(values);
+  valuesRef.current = values;
   const [matrixValues, setMatrixValues] = useState<string[][]>(() =>
     createEmptyMatrix(menu),
   );
@@ -383,12 +385,13 @@ export function FormDetailView({
 
   const handleFieldChange = (idx: number, val: string) => {
     setReservasiConflictWarning(null);
-    const draftNext = [...values];
+    const draftNext = [...valuesRef.current];
     draftNext[idx] = val;
     const next =
       menu.id === 'dailyRevenue'
         ? recomputeDailyRevenueValues(draftNext, date, outlet)
         : draftNext;
+    valuesRef.current = next;
     setValues(next);
     persistDraft(outlet, date, next, matrixValues);
   };
@@ -490,7 +493,7 @@ export function FormDetailView({
       return;
     }
 
-    if (menu.id === 'reservasi' && !reservasiConflictWarning) {
+    if (menu.id === 'reservasi') {
       const conflicts = findReservasiConflicts({
         records: loadAllSubmissions(),
         outlet: trimmedOutlet,
@@ -498,10 +501,12 @@ export function FormDetailView({
         table: values[1] ?? '',
         waktu: values[2] ?? '',
         jam: values[7] ?? '',
+        nowMs: Date.now(),
         excludeTs: isEditing ? editingRecord?.ts : undefined,
         excludeId: isEditing ? editingRecord?.id : undefined,
       });
-      if (conflicts.length > 0) {
+      const hasCheckinLock = conflicts.some((c) => c.isCheckinLock);
+      if (hasCheckinLock || (conflicts.length > 0 && !reservasiConflictWarning)) {
         setReservasiConflictWarning(conflicts);
         return;
       }
@@ -1134,47 +1139,65 @@ export function FormDetailView({
           menu.id !== 'overtime' &&
           menu.id !== 'googleReview' && (
           <div className="mt-7 space-y-4 border-t border-slate-100 pt-5">
-            {reservasiConflictWarning && reservasiConflictWarning.length > 0 && (
-              <div
-                role="alert"
-                className="rounded-2xl border border-red-300 bg-red-50 p-4 text-red-950"
-              >
-                <div className="flex items-start gap-3">
-                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
-                  <div className="flex-1 text-xs leading-relaxed">
-                    <p className="text-sm font-extrabold text-red-900">
-                      Peringatan Bentrok Table &amp; Waktu Reservasi
-                    </p>
-                    <p className="mt-0.5 font-medium text-red-800">
-                      Table <b>{values[1]?.trim()}</b> di waktu yang sama pada tanggal{' '}
-                      <b>{date}</b> sudah terisi oleh:
-                    </p>
-                    <ul className="mt-1.5 space-y-0.5 font-semibold text-red-900">
-                      {reservasiConflictWarning.map((c, idx) => (
-                        <li key={`submit-conflict-${c.record.ts}-${idx}`}>
-                          · {c.guestName} ({c.pax} Pax) — Table {c.table} · {c.waktuDisplay}
-                        </li>
-                      ))}
-                    </ul>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setReservasiConflictWarning(null)}
-                        className="min-h-[40px] rounded-xl border border-red-300 bg-white px-4 py-2 text-xs font-bold text-red-900 hover:bg-red-100"
-                      >
-                        Ubah Table / Waktu
-                      </button>
-                      <button
-                        type="submit"
-                        className="min-h-[40px] rounded-xl bg-red-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-red-700"
-                      >
-                        Tetap Simpan Reservasi
-                      </button>
+            {reservasiConflictWarning && reservasiConflictWarning.length > 0 && (() => {
+              const hasLockConflict = reservasiConflictWarning.some((c) => c.isCheckinLock);
+              return (
+                <div
+                  role="alert"
+                  className="rounded-2xl border border-red-300 bg-red-50 p-4 text-red-950"
+                >
+                  <div className="flex items-start gap-3">
+                    <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
+                    <div className="flex-1 text-xs leading-relaxed">
+                      <p className="text-sm font-extrabold text-red-900">
+                        {hasLockConflict
+                          ? 'Table Terkunci (Check-in 3 Jam)'
+                          : 'Peringatan Bentrok Table & Waktu Reservasi'}
+                      </p>
+                      <p className="mt-0.5 font-medium text-red-800">
+                        {hasLockConflict ? (
+                          <>
+                            Table <b>{values[1]?.trim()}</b> pada tanggal <b>{date}</b> sedang digunakan (Check-in) dan otomatis terbuka setelah 3 jam:
+                          </>
+                        ) : (
+                          <>
+                            Table <b>{values[1]?.trim()}</b> di waktu yang sama pada tanggal{' '}
+                            <b>{date}</b> sudah terisi oleh:
+                          </>
+                        )}
+                      </p>
+                      <ul className="mt-1.5 space-y-0.5 font-semibold text-red-900">
+                        {reservasiConflictWarning.map((c, idx) => (
+                          <li key={`submit-conflict-${c.record.ts}-${idx}`}>
+                            · {c.guestName} ({c.pax} Pax) — Table {c.table} · {c.waktuDisplay}
+                            {c.isCheckinLock && c.unlockTimeLabel
+                              ? ` — Terkunci s/d ${c.unlockTimeLabel} (${c.remainingText} lagi)`
+                              : ''}
+                          </li>
+                        ))}
+                      </ul>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setReservasiConflictWarning(null)}
+                          className="min-h-[40px] rounded-xl border border-red-300 bg-white px-4 py-2 text-xs font-bold text-red-900 hover:bg-red-100"
+                        >
+                          {hasLockConflict ? 'Pilih Table Lain' : 'Ubah Table / Waktu'}
+                        </button>
+                        {!hasLockConflict && (
+                          <button
+                            type="submit"
+                            className="min-h-[40px] rounded-xl bg-red-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-red-700"
+                          >
+                            Tetap Simpan Reservasi
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             <button
               type="submit"
