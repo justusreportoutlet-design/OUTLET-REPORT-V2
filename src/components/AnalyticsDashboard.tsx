@@ -88,12 +88,27 @@ export function AnalyticsDashboard({
   onOpenDrawer,
   onOpenMenuReport,
 }: AnalyticsDashboardProps) {
-  const [selectedOutlet, setSelectedOutlet] = useState<string>('ALL');
+  const [selectedOutlet, setSelectedOutlet] = useState<string>(
+    () => inputOutlet.trim() || 'ALL',
+  );
   const [budgetVersion, setBudgetVersion] = useState(0);
   const [dateRange, setDateRange] = useState<ReportDateRange | null>(() =>
     getReportDateFilter(),
   );
   const now = useCurrentDayDate();
+
+  useEffect(() => {
+    const nextDefault = inputOutlet.trim() || 'ALL';
+    setSelectedOutlet(nextDefault);
+    try {
+      localStorage.setItem(
+        'viewOutlet',
+        nextDefault === 'ALL' ? 'Semua Outlet' : nextDefault,
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [inputOutlet]);
 
   useEffect(() => {
     const refreshBudget = () => {
@@ -298,7 +313,7 @@ export function AnalyticsDashboard({
             DASHBOARD: <b id="viewOutletLabel">{activeOutletLabel}</b>
           </span>
           <span className="text-[11px] font-medium text-slate-600">
-            - Dashboard menampilkan seluruh outlet; laporan di menu hanya menampilkan outlet {inputOutlet.trim()}
+            - Default menampilkan outlet login ({inputOutlet.trim()}); gunakan filter outlet untuk melihat outlet lain atau semua outlet
           </span>
         </div>
       )}
