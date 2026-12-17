@@ -178,7 +178,7 @@ function getStorageKey(outlet?: string): string {
   }
 }
 
-function loadManpowerData(outlet?: string): ManpowerDataPayload {
+export function loadManpowerData(outlet?: string): ManpowerDataPayload {
   try {
     const raw = localStorage.getItem(getStorageKey(outlet));
     if (raw) {
@@ -204,6 +204,34 @@ function loadManpowerData(outlet?: string): ManpowerDataPayload {
       staff: dep.staff.map((s) => [...s] as [string, string]),
     })),
   };
+}
+
+export interface ManpowerStaffOption {
+  department: string;
+  name: string;
+  role: string;
+}
+
+export function getManpowerStaffOptions(outlet?: string): ManpowerStaffOption[] {
+  const payload = loadManpowerData(outlet);
+  const result: ManpowerStaffOption[] = [];
+  const seen = new Set<string>();
+  for (const dept of payload.departments ?? []) {
+    for (const row of dept.staff ?? []) {
+      const name = (row[0] ?? '').trim();
+      const role = (row[1] ?? '').trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push({
+        department: dept.name,
+        name,
+        role,
+      });
+    }
+  }
+  return result;
 }
 
 export function getManpowerTotalStaff(outlet?: string): number {

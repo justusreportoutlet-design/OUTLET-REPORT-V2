@@ -25,6 +25,10 @@ import {
 } from './GoogleReviewInputBox';
 import { ManpowerTableSection } from './ManpowerTableSection';
 import { MtdBudgetMenuFields } from './MtdBudgetMenuFields';
+import {
+  ReservasiFormFields,
+  formatReservasiDateLabel,
+} from './ReservasiFormFields';
 import { WeeklyOvertimeSection } from './WeeklyOvertimeSection';
 import {
   applyAllDailyTargets,
@@ -876,7 +880,7 @@ export function FormDetailView({
                 htmlFor="date-input"
                 className="mb-1.5 block text-xs font-semibold tracking-wide text-slate-600"
               >
-                Tanggal
+                {menu.id === 'reservasi' ? 'Tanggal Reservasi' : 'Tanggal'}
               </label>
               <input
                 id="date-input"
@@ -885,6 +889,11 @@ export function FormDetailView({
                 onChange={(e) => handleDateChange(e.target.value)}
                 className="min-h-[46px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-4 py-3 font-mono text-sm text-slate-900 tabular-nums transition-colors focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
               />
+              {menu.id === 'reservasi' && date && (
+                <p className="mt-1 text-[11px] font-semibold text-sky-700">
+                  {formatReservasiDateLabel(date).headline}
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -1004,6 +1013,13 @@ export function FormDetailView({
           <ManpowerTableSection outlet={outlet || lockedOutlet} editable />
         ) : menu.id === 'overtime' ? (
           <WeeklyOvertimeSection outlet={outlet || lockedOutlet} editable />
+        ) : menu.id === 'reservasi' ? (
+          <ReservasiFormFields
+            values={values}
+            outlet={outlet || lockedOutlet}
+            date={date}
+            onChange={handleFieldChange}
+          />
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {(menu.fields ?? []).map((field, idx) => {

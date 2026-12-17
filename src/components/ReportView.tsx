@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
   BarChart3,
   Bike,
+  ChevronDown,
+  ChevronRight,
   FilePlus2,
   Gem,
   Landmark,
@@ -81,6 +83,10 @@ import {
   WeeklyOvertimeSection,
   loadOvertimeSummary,
 } from './WeeklyOvertimeSection';
+import {
+  classifyWaktuReservasi,
+  formatReservasiDateLabel,
+} from './ReservasiFormFields';
 
 interface ReportViewProps {
   menu: MenuDefinition;
@@ -121,17 +127,30 @@ function ReportPeriodTable({
   headers,
   rows,
   footer,
+  headerAction,
 }: {
   title: string;
   headers: Array<{ label: string; align?: 'left' | 'right' | 'center' }>;
-  rows: Array<{ key: string; cells: Array<string | number>; highlightFirst?: boolean }>;
+  rows: Array<{
+    key: string;
+    cells: Array<ReactNode>;
+    highlightFirst?: boolean;
+    expandable?: boolean;
+    expanded?: boolean;
+    onToggleExpand?: () => void;
+    expandedContent?: ReactNode;
+  }>;
   footer: Array<string | number>;
+  headerAction?: ReactNode;
 }) {
   return (
     <div className="overflow-x-auto rounded-[18px] border border-slate-200/80 bg-white p-3.5 shadow-xs">
-      <h4 className="mb-2.5 text-xs font-extrabold tracking-wide text-[#1E2A8A] uppercase">
-        {title}
-      </h4>
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-xs font-extrabold tracking-wide text-[#1E2A8A] uppercase">
+          {title}
+        </h4>
+        {headerAction}
+      </div>
       <table className="w-full min-w-[540px] border-collapse text-[11px]">
         <thead>
           <tr className="bg-[#1E2A8A] text-[10px] font-bold tracking-wider text-white">
@@ -153,32 +172,59 @@ function ReportPeriodTable({
         </thead>
         <tbody className="font-mono tabular-nums text-slate-900">
           {rows.map((row, idx) => (
-            <tr
-              key={row.key}
-              className={`${idx % 2 === 1 ? 'bg-[#F4F5F9]' : 'bg-white'} border-b border-slate-100`}
-            >
-              {row.cells.map((cell, ci) => {
-                const align = headers[ci]?.align;
-                const alignCls =
-                  align === 'left'
-                    ? 'text-left font-sans'
-                    : align === 'center'
-                      ? 'text-center'
-                      : 'text-right';
-                return (
-                  <td
-                    key={`${row.key}-${ci}`}
-                    className={`px-2.5 py-2 whitespace-nowrap ${alignCls} ${
-                      ci === 0 && row.highlightFirst !== false
-                        ? 'font-bold text-[#1E2A8A]'
-                        : ''
-                    }`}
-                  >
-                    {cell}
+            <Fragment key={row.key}>
+              <tr
+                className={`${idx % 2 === 1 ? 'bg-[#F4F5F9]' : 'bg-white'} border-b border-slate-100`}
+              >
+                {row.cells.map((cell, ci) => {
+                  const align = headers[ci]?.align;
+                  const alignCls =
+                    align === 'left'
+                      ? 'text-left font-sans'
+                      : align === 'center'
+                        ? 'text-center'
+                        : 'text-right';
+                  const isArrowFirstCol = ci === 0 && row.expandable;
+                  return (
+                    <td
+                      key={`${row.key}-${ci}`}
+                      className={`px-2.5 py-2 whitespace-nowrap ${alignCls} ${
+                        ci === 0 && row.highlightFirst !== false
+                          ? 'font-bold text-[#1E2A8A]'
+                          : ''
+                      }`}
+                    >
+                      {isArrowFirstCol ? (
+                        <button
+                          type="button"
+                          onClick={row.onToggleExpand}
+                          aria-expanded={Boolean(row.expanded)}
+                          className="inline-flex items-center gap-1.5 text-left font-bold text-[#1E2A8A] transition-colors hover:text-[#6C3BFF]"
+                        >
+                          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 shadow-2xs">
+                            {row.expanded ? (
+                              <ChevronDown className="h-3.5 w-3.5 text-[#6C3BFF]" />
+                            ) : (
+                              <ChevronRight className="h-3.5 w-3.5" />
+                            )}
+                          </span>
+                          <span>{cell}</span>
+                        </button>
+                      ) : (
+                        cell
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+              {row.expandable && row.expanded && row.expandedContent && (
+                <tr className="border-b border-slate-200 bg-sky-50/40">
+                  <td colSpan={headers.length} className="px-3 py-2.5">
+                    {row.expandedContent}
                   </td>
-                );
-              })}
-            </tr>
+                </tr>
+              )}
+            </Fragment>
           ))}
         </tbody>
         <tfoot className="font-mono tabular-nums text-[#1E2A8A]">
@@ -233,6 +279,9 @@ export function ReportView({
   const [dateRange, setDateRange] = useState<ReportDateRange | null>(() =>
     getReportDateFilter(),
   );
+  const [expandedReservasiKeys, setExpandedReservasiKeys] = useState<
+    Record<string, boolean>
+  >({});
   const now = useCurrentDayDate();
 
   useEffect(() => {
@@ -259,6 +308,7 @@ export function ReportView({
   const isGoogleReview = menu.id === 'googleReview';
   const isManPower = menu.id === 'manPower';
   const isOvertime = menu.id === 'overtime';
+  const isReservasi = menu.id === 'reservasi';
 
   const scopedMenuRecords = useMemo(() => {
     if (!outletFilter) return records;
@@ -266,6 +316,7 @@ export function ReportView({
   }, [records, outletFilter]);
 
   const filteredRecords = useMemo(() => {
+    const monthPrefix = getTodayDateISO(effectiveToday).slice(0, 7);
     return scopedMenuRecords
       .filter((r) => {
         const matchDate = dateRange
@@ -274,12 +325,14 @@ export function ReportView({
             ? r.date === dateFilter
             : isSpecialMenu
               ? true
-              : matchesReportPeriod(r.date, period, effectiveToday);
+              : isReservasi && period === 'harian'
+                ? Boolean(r.date?.startsWith(monthPrefix))
+                : matchesReportPeriod(r.date, period, effectiveToday);
         return matchDate;
       })
       .slice()
       .sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.ts - b.ts);
-  }, [scopedMenuRecords, dateFilter, dateRange, isSpecialMenu, period, effectiveToday]);
+  }, [scopedMenuRecords, dateFilter, dateRange, isSpecialMenu, isReservasi, period, effectiveToday]);
 
   const allRecordsForPeriod = useMemo(() => {
     void records;
@@ -1284,6 +1337,232 @@ export function ReportView({
     };
   }, [isOvertime, outletFilter, effectiveToday, dateRange, dateFilter, period, filteredRecords]);
 
+  const reservasiSummaryData = useMemo(() => {
+    if (!isReservasi) return null;
+    let totalCount = 0;
+    let totalPax = 0;
+    let lunchCount = 0;
+    let lunchPax = 0;
+    let dinnerCount = 0;
+    let dinnerPax = 0;
+    let smokingCount = 0;
+    let smokingPax = 0;
+    let nonSmokingCount = 0;
+    let nonSmokingPax = 0;
+
+    for (const r of filteredRecords) {
+      const vals = r.vals ?? [];
+      const pax = parseNumericInput(vals[3]);
+      const waktuKind = classifyWaktuReservasi(vals[2], vals[7]);
+      const areaStr = (vals[4] ?? '').trim().toLowerCase();
+      const isNonSmoking = areaStr.includes('non');
+      const isSmoking = areaStr !== '' && !isNonSmoking && areaStr.includes('smoking');
+
+      totalCount += 1;
+      totalPax += pax;
+      if (waktuKind === 'lunch') {
+        lunchCount += 1;
+        lunchPax += pax;
+      } else if (waktuKind === 'dinner') {
+        dinnerCount += 1;
+        dinnerPax += pax;
+      }
+      if (isSmoking) {
+        smokingCount += 1;
+        smokingPax += pax;
+      } else if (isNonSmoking) {
+        nonSmokingCount += 1;
+        nonSmokingPax += pax;
+      }
+    }
+
+    return {
+      totalCount,
+      totalPax,
+      lunchCount,
+      lunchPax,
+      dinnerCount,
+      dinnerPax,
+      smokingCount,
+      smokingPax,
+      nonSmokingCount,
+      nonSmokingPax,
+    };
+  }, [isReservasi, filteredRecords]);
+
+  const reservasiRecapTable = useMemo(() => {
+    if (!isReservasi) return null;
+    const yr = effectiveToday.getFullYear();
+    const mo = effectiveToday.getMonth();
+    const monthPrefix = `${yr}-${String(mo + 1).padStart(2, '0')}`;
+    const daysInMonth = new Date(yr, mo + 1, 0).getDate();
+    const mShort = effectiveToday.toLocaleString('id-ID', { month: 'short' });
+    const mLong = effectiveToday.toLocaleString('id-ID', { month: 'long' }).toUpperCase();
+
+    const calcResMetrics = (list: SubmissionRecord[]) => {
+      let count = 0;
+      let totalPax = 0;
+      let lunchCount = 0;
+      let lunchPax = 0;
+      let dinnerCount = 0;
+      let dinnerPax = 0;
+      let smokingPax = 0;
+      let nonSmokingPax = 0;
+
+      for (const r of list) {
+        const vals = r.vals ?? [];
+        const pax = parseNumericInput(vals[3]);
+        const waktuKind = classifyWaktuReservasi(vals[2], vals[7]);
+        const areaStr = (vals[4] ?? '').trim().toLowerCase();
+        const isNonSmoking = areaStr.includes('non');
+        const isSmoking = areaStr !== '' && !isNonSmoking && areaStr.includes('smoking');
+
+        count += 1;
+        totalPax += pax;
+        if (waktuKind === 'lunch') {
+          lunchCount += 1;
+          lunchPax += pax;
+        } else if (waktuKind === 'dinner') {
+          dinnerCount += 1;
+          dinnerPax += pax;
+        }
+        if (isSmoking) smokingPax += pax;
+        else if (isNonSmoking) nonSmokingPax += pax;
+      }
+
+      return {
+        count,
+        totalPax,
+        lunchCount,
+        lunchPax,
+        dinnerCount,
+        dinnerPax,
+        smokingPax,
+        nonSmokingPax,
+        cells: [
+          count,
+          lunchCount > 0 || lunchPax > 0 ? `${lunchCount} / ${lunchPax} Pax` : '-',
+          dinnerCount > 0 || dinnerPax > 0 ? `${dinnerCount} / ${dinnerPax} Pax` : '-',
+          smokingPax > 0 ? `${smokingPax} Pax` : '-',
+          nonSmokingPax > 0 ? `${nonSmokingPax} Pax` : '-',
+          totalPax > 0 ? `${totalPax} Pax` : '-',
+        ],
+      };
+    };
+
+    const metricHeaders = [
+      { label: 'JML RESERVASI', align: 'center' as const },
+      { label: 'LUNCH (RES / PAX)', align: 'center' as const },
+      { label: 'DINNER (RES / PAX)', align: 'center' as const },
+      { label: 'SMOKING (PAX)', align: 'center' as const },
+      { label: 'NON SMOKING (PAX)', align: 'center' as const },
+      { label: 'TOTAL COVER', align: 'center' as const },
+    ];
+
+    const buildFooter = (
+      label: string,
+      items: Array<ReturnType<typeof calcResMetrics>>,
+    ) => {
+      const sum = (fn: (i: ReturnType<typeof calcResMetrics>) => number) =>
+        items.reduce((s, it) => s + fn(it), 0);
+      const totCnt = sum((i) => i.count);
+      const totLC = sum((i) => i.lunchCount);
+      const totLP = sum((i) => i.lunchPax);
+      const totDC = sum((i) => i.dinnerCount);
+      const totDP = sum((i) => i.dinnerPax);
+      const totSm = sum((i) => i.smokingPax);
+      const totNs = sum((i) => i.nonSmokingPax);
+      const totPx = sum((i) => i.totalPax);
+      return [
+        label,
+        totCnt,
+        `${totLC} / ${totLP} Pax`,
+        `${totDC} / ${totDP} Pax`,
+        `${totSm} Pax`,
+        `${totNs} Pax`,
+        `${totPx} Pax`,
+      ];
+    };
+
+    if (!dateRange && !dateFilter && period === 'tahunan') {
+      const items = MONTH_NAMES_ID.map((monthName, mIdx) => {
+        const prefix = `${yr}-${String(mIdx + 1).padStart(2, '0')}`;
+        const dayRecords = filteredRecords.filter((r) =>
+          r.date?.startsWith(prefix),
+        );
+        const m = calcResMetrics(dayRecords);
+        return {
+          key: `res-yr-${mIdx}`,
+          label: monthName,
+          dayRecords,
+          ...m,
+        };
+      });
+      return {
+        title: `REKAP RESERVASI TAHUNAN (${yr})`,
+        headers: [{ label: 'BULAN', align: 'left' as const }, ...metricHeaders],
+        items,
+        footer: buildFooter(`TOTAL ${yr}`, items),
+      };
+    }
+
+    if (!dateRange && !dateFilter && period === 'mingguan') {
+      const items = getMonthWeekRanges(effectiveToday).map((wk) => {
+        const dayRecords = filteredRecords.filter(
+          (r) => getMonthWeekNumber(r.date) === wk.weekNum,
+        );
+        const m = calcResMetrics(dayRecords);
+        return {
+          key: `res-wk-${wk.weekNum}`,
+          label: `${wk.label} (${wk.rangeLabel})`,
+          dayRecords,
+          ...m,
+        };
+      });
+      return {
+        title: `REKAP RESERVASI WEEKLY (WEEK 1 – WEEK 4 · ${mLong})`,
+        headers: [{ label: 'WEEK', align: 'left' as const }, ...metricHeaders],
+        items,
+        footer: buildFooter('TOTAL WEEKLY', items),
+      };
+    }
+
+    const items: Array<
+      {
+        key: string;
+        label: string;
+        dayRecords: SubmissionRecord[];
+      } & ReturnType<typeof calcResMetrics>
+    > = [];
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${monthPrefix}-${String(d).padStart(2, '0')}`;
+      if (dateRange && !matchesReportDateRange(iso, dateRange)) continue;
+      if (dateFilter && iso !== dateFilter) continue;
+      const dt = new Date(yr, mo, d);
+      const dayEn = dt.toLocaleDateString('en-US', { weekday: 'short' });
+      const dayRecords = filteredRecords.filter((r) => r.date === iso);
+      const m = calcResMetrics(dayRecords);
+      items.push({
+        key: `res-day-${iso}`,
+        label: `${String(d).padStart(2, '0')} ${mShort} (${dayEn})`,
+        dayRecords,
+        ...m,
+      });
+    }
+    return {
+      title:
+        period === 'harian'
+          ? `REKAP RESERVASI HARIAN (${mLong} ${yr})`
+          : `REKAP RESERVASI BULANAN (${mLong} ${yr})`,
+      headers: [{ label: 'TANGGAL', align: 'left' as const }, ...metricHeaders],
+      items,
+      footer: buildFooter(
+        period === 'harian' ? 'TOTAL HARIAN' : 'TOTAL BULANAN',
+        items,
+      ),
+    };
+  }, [isReservasi, effectiveToday, dateRange, dateFilter, period, filteredRecords]);
+
   const genericPeriodRecap = useMemo(() => {
     if (
       isPattyCash ||
@@ -1293,7 +1572,8 @@ export function ReportView({
       isGoogleReview ||
       isManPower ||
       isOvertime ||
-      isMtdBudgetMenu
+      isMtdBudgetMenu ||
+      isReservasi
     ) {
       return null;
     }
@@ -1445,6 +1725,7 @@ export function ReportView({
     isManPower,
     isOvertime,
     isMtdBudgetMenu,
+    isReservasi,
     effectiveToday,
     dateRange,
     dateFilter,
@@ -2633,7 +2914,7 @@ export function ReportView({
                         : 'border border-slate-200 bg-white text-[#1E2A8A] hover:bg-indigo-50'
                     }`}
                   >
-                    {p.label}
+                    {isReservasi && p.id === 'mingguan' ? 'Weekly' : p.label}
                   </button>
                 );
               })}
@@ -4107,6 +4388,248 @@ export function ReportView({
           </div>
         )}
 
+        {isReservasi && reservasiSummaryData && (
+          <div className="mb-5 space-y-4">
+            <div className="rounded-[18px] border border-sky-200/90 bg-gradient-to-br from-sky-50/80 to-white p-4 shadow-xs">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-extrabold tracking-wide text-[#1E2A8A] uppercase">
+                  Summary Reservasi
+                </h3>
+                <span className="font-mono text-[11px] font-bold text-sky-700 tabular-nums">
+                  {outletFilter || 'Semua Outlet'} ·{' '}
+                  {dateRange
+                    ? formatDateRangeLabelID(dateRange)
+                    : dateFilter
+                      ? formatReservasiDateLabel(dateFilter).headline
+                      : period === 'tahunan'
+                        ? `Tahun ${effectiveToday.getFullYear()}`
+                        : period === 'mingguan'
+                          ? 'Weekly'
+                          : effectiveToday.toLocaleString('id-ID', {
+                              month: 'long',
+                              year: 'numeric',
+                            })}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                <div className="rounded-xl border border-slate-200/80 bg-white p-3">
+                  <p className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                    Total Reservasi
+                  </p>
+                  <p className="mt-1 font-mono text-lg font-black text-[#1E2A8A] tabular-nums">
+                    {reservasiSummaryData.totalCount}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200/80 bg-white p-3">
+                  <p className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                    Total Cover
+                  </p>
+                  <p className="mt-1 font-mono text-lg font-black text-sky-600 tabular-nums">
+                    {reservasiSummaryData.totalPax} Pax
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-amber-200/80 bg-amber-50/60 p-3">
+                  <p className="text-[10px] font-bold tracking-wider text-amber-800 uppercase">
+                    Lunch (10.00 - 15.59)
+                  </p>
+                  <p className="mt-1 font-mono text-sm font-extrabold text-amber-950 tabular-nums">
+                    {reservasiSummaryData.lunchCount} Res · {reservasiSummaryData.lunchPax} Pax
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/60 p-3">
+                  <p className="text-[10px] font-bold tracking-wider text-indigo-800 uppercase">
+                    Dinner (16.00 - 22.00)
+                  </p>
+                  <p className="mt-1 font-mono text-sm font-extrabold text-indigo-950 tabular-nums">
+                    {reservasiSummaryData.dinnerCount} Res · {reservasiSummaryData.dinnerPax} Pax
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-orange-200/80 bg-orange-50/60 p-3">
+                  <p className="text-[10px] font-bold tracking-wider text-orange-800 uppercase">
+                    Area Smoking
+                  </p>
+                  <p className="mt-1 font-mono text-sm font-extrabold text-orange-950 tabular-nums">
+                    {reservasiSummaryData.smokingCount} Res · {reservasiSummaryData.smokingPax} Pax
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/60 p-3">
+                  <p className="text-[10px] font-bold tracking-wider text-emerald-800 uppercase">
+                    Area Non Smoking
+                  </p>
+                  <p className="mt-1 font-mono text-sm font-extrabold text-emerald-950 tabular-nums">
+                    {reservasiSummaryData.nonSmokingCount} Res · {reservasiSummaryData.nonSmokingPax} Pax
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {reservasiRecapTable && (() => {
+              const populatedItems = reservasiRecapTable.items.filter(
+                (i) => i.dayRecords.length > 0,
+              );
+              const allPopulatedOpen =
+                populatedItems.length > 0 &&
+                populatedItems.every((i) => expandedReservasiKeys[i.key]);
+
+              return (
+                <ReportPeriodTable
+                  title={reservasiRecapTable.title}
+                  headers={reservasiRecapTable.headers}
+                  headerAction={
+                    populatedItems.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExpandedReservasiKeys((prev) => {
+                            const next = { ...prev };
+                            for (const it of populatedItems) {
+                              next[it.key] = !allPopulatedOpen;
+                            }
+                            return next;
+                          });
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-bold text-[#1E2A8A] transition-colors hover:bg-indigo-100"
+                      >
+                        {allPopulatedOpen ? (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        )}
+                        {allPopulatedOpen
+                          ? 'Tutup Semua List'
+                          : `Buka Semua List (${populatedItems.length})`}
+                      </button>
+                    ) : null
+                  }
+                  rows={reservasiRecapTable.items.map((item) => {
+                    const isExpanded = Boolean(expandedReservasiKeys[item.key]);
+                    return {
+                      key: item.key,
+                      cells: [item.label, ...item.cells],
+                      expandable: true,
+                      expanded: isExpanded,
+                      onToggleExpand: () =>
+                        setExpandedReservasiKeys((prev) => ({
+                          ...prev,
+                          [item.key]: !prev[item.key],
+                        })),
+                      expandedContent:
+                        item.dayRecords.length === 0 ? (
+                          <p className="py-1 font-sans text-xs text-slate-500">
+                            Belum ada data reservasi pada periode ini.
+                          </p>
+                        ) : (
+                          <div className="overflow-x-auto rounded-xl border border-sky-200/80 bg-white">
+                            <table className="w-full min-w-[620px] border-collapse font-sans text-[11px]">
+                              <thead>
+                                <tr className="bg-sky-100/80 text-[10px] font-bold tracking-wider text-sky-950 uppercase">
+                                  <th className="px-2.5 py-1.5 text-center">NO</th>
+                                  <th className="px-2.5 py-1.5 text-left">NAMA TAMU</th>
+                                  <th className="px-2.5 py-1.5 text-left">STAFF INPUT</th>
+                                  <th className="px-2.5 py-1.5 text-left">PENERIMA RESERVASI</th>
+                                  <th className="px-2.5 py-1.5 text-left">TABLE</th>
+                                  <th className="px-2.5 py-1.5 text-left">WAKTU</th>
+                                  <th className="px-2.5 py-1.5 text-center">COVER</th>
+                                  <th className="px-2.5 py-1.5 text-left">AREA</th>
+                                  <th className="px-2.5 py-1.5 text-left">GUEST REQUEST</th>
+                                  <th className="px-2.5 py-1.5 text-right">AKSI</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {item.dayRecords.map((rec, rIdx) => {
+                                  const guestName = rec.vals?.[0]?.trim() || '-';
+                                  const staffInput = rec.submittedByName?.trim() || '-';
+                                  const inputTime = new Date(rec.ts).toLocaleTimeString(
+                                    'id-ID',
+                                    { hour: '2-digit', minute: '2-digit' },
+                                  );
+                                  const penerima = rec.vals?.[6]?.trim() || '-';
+                                  const tableNo = rec.vals?.[1]?.trim() || '-';
+                                  const waktu = rec.vals?.[2]?.trim() || '-';
+                                  const jam = rec.vals?.[7]?.trim();
+                                  const pax = parseNumericInput(rec.vals?.[3]);
+                                  const area = rec.vals?.[4]?.trim() || '-';
+                                  const req = rec.vals?.[5]?.trim() || '-';
+                                  return (
+                                    <tr
+                                      key={`res-sub-${rec.ts}-${rIdx}`}
+                                      className="border-t border-slate-100 hover:bg-slate-50/70"
+                                    >
+                                      <td className="px-2.5 py-2 text-center font-mono text-slate-500 tabular-nums">
+                                        {rIdx + 1}
+                                      </td>
+                                      <td className="px-2.5 py-2 font-bold text-[#1E2A8A]">
+                                        {guestName}
+                                      </td>
+                                      <td className="px-2.5 py-2 text-slate-800">
+                                        <span className="font-semibold">{staffInput}</span>
+                                        <span className="ml-1 font-mono text-[10px] text-slate-400 tabular-nums">
+                                          ({inputTime})
+                                        </span>
+                                      </td>
+                                      <td className="px-2.5 py-2 font-medium text-slate-700">
+                                        {penerima}
+                                      </td>
+                                      <td className="px-2.5 py-2 font-semibold text-slate-800">
+                                        {tableNo}
+                                      </td>
+                                      <td className="px-2.5 py-2 text-slate-700 whitespace-nowrap">
+                                        {waktu}
+                                        {jam ? ` (${jam})` : ''}
+                                      </td>
+                                      <td className="px-2.5 py-2 text-center font-mono font-bold text-sky-700 tabular-nums whitespace-nowrap">
+                                        {pax} Pax
+                                      </td>
+                                      <td className="px-2.5 py-2 whitespace-nowrap">
+                                        {area}
+                                      </td>
+                                      <td className="max-w-[200px] px-2.5 py-2 text-slate-600 break-words">
+                                        {req}
+                                      </td>
+                                      <td className="px-2.5 py-2 text-right whitespace-nowrap">
+                                        <div className="inline-flex items-center gap-1">
+                                          {onEditRecord && (
+                                            <button
+                                              type="button"
+                                              onClick={() => onEditRecord(rec)}
+                                              className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-white px-2 py-1 text-[10px] font-bold text-[#1E2A8A] hover:bg-[#EEF2FF]"
+                                            >
+                                              <Pencil className="h-3 w-3" />
+                                              Edit
+                                            </button>
+                                          )}
+                                          <button
+                                            type="button"
+                                            onClick={() => handleDelete(rec.ts)}
+                                            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-semibold text-slate-500 hover:bg-red-50 hover:text-red-600"
+                                          >
+                                            <Trash2 className="h-3 w-3" />
+                                            Hapus
+                                          </button>
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        ),
+                    };
+                  })}
+                  footer={reservasiRecapTable.footer}
+                />
+              );
+            })()}
+          </div>
+        )}
+
         {genericPeriodRecap && (
           <div className="mb-5 space-y-4">
             <ReportPeriodTable
@@ -4481,6 +5004,121 @@ export function ReportView({
                         Hapus
                       </button>
                     </div>
+                  </article>
+                );
+              }
+
+              if (isReservasi) {
+                const resDateFmt = formatReservasiDateLabel(item.date);
+                const guestName = item.vals?.[0]?.trim() || '-';
+                const tableNo = item.vals?.[1]?.trim() || '-';
+                const waktu = item.vals?.[2]?.trim() || '-';
+                const pax = parseNumericInput(item.vals?.[3]);
+                const area = item.vals?.[4]?.trim() || '-';
+                const request = item.vals?.[5]?.trim() || '-';
+                const penerima = item.vals?.[6]?.trim() || '-';
+                const jam = item.vals?.[7]?.trim();
+                const waktuKind = classifyWaktuReservasi(waktu, jam);
+                const areaLower = area.toLowerCase();
+                const isNonSmoking = areaLower.includes('non');
+
+                return (
+                  <article
+                    key={`${item.menu}-${item.ts}`}
+                    className="rounded-xl border border-slate-200/80 bg-[#F4F5F9]/50 p-4"
+                  >
+                    <div className="mb-3 flex flex-wrap items-start justify-between gap-3 border-b border-slate-200/70 pb-2.5">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2 className="text-sm font-extrabold text-[#1E2A8A]">
+                            {guestName}
+                          </h2>
+                          <span className="rounded-md bg-sky-100 px-2 py-0.5 font-mono text-[11px] font-extrabold text-sky-900 tabular-nums">
+                            {pax > 0 ? `${pax} Pax` : '0 Pax'}
+                          </span>
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                              waktuKind === 'lunch'
+                                ? 'bg-amber-100 text-amber-900'
+                                : waktuKind === 'dinner'
+                                  ? 'bg-indigo-100 text-indigo-900'
+                                  : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            {waktu}
+                            {jam ? ` (${jam})` : ''}
+                          </span>
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                              isNonSmoking
+                                ? 'bg-emerald-100 text-emerald-900'
+                                : 'bg-orange-100 text-orange-900'
+                            }`}
+                          >
+                            {area}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs font-semibold text-slate-700">
+                          {resDateFmt.headline} ({resDateFmt.idFull}) · {item.outlet}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-500 tabular-nums">
+                          Diinput {submittedTime} · Oleh:{' '}
+                          <span className="font-semibold text-slate-700">
+                            {item.submittedByName?.trim() || '-'}
+                          </span>
+                        </p>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {onEditRecord && (
+                          <button
+                            type="button"
+                            onClick={() => onEditRecord(item)}
+                            aria-label={`Edit reservasi ${guestName}`}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-bold text-[#1E2A8A] transition-colors hover:bg-[#EEF2FF] whitespace-nowrap shrink-0"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            Edit
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(item.ts)}
+                          aria-label={`Hapus reservasi ${guestName}`}
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600 whitespace-nowrap shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Hapus
+                        </button>
+                      </div>
+                    </div>
+
+                    <dl className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="rounded-lg border border-slate-200/70 bg-white px-3 py-2">
+                        <dt className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+                          Table
+                        </dt>
+                        <dd className="mt-0.5 text-sm font-bold text-slate-900">
+                          {tableNo}
+                        </dd>
+                      </div>
+                      <div className="rounded-lg border border-slate-200/70 bg-white px-3 py-2">
+                        <dt className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+                          Penerima Reservasi
+                        </dt>
+                        <dd className="mt-0.5 text-sm font-bold text-slate-900">
+                          {penerima}
+                        </dd>
+                      </div>
+                      <div className="rounded-lg border border-slate-200/70 bg-white px-3 py-2 sm:col-span-2">
+                        <dt className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+                          Guest Request
+                        </dt>
+                        <dd className="mt-0.5 text-sm font-semibold text-slate-900 break-words">
+                          {request}
+                        </dd>
+                      </div>
+                    </dl>
                   </article>
                 );
               }

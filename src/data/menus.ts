@@ -16,7 +16,8 @@ export type MenuIconName =
   | 'gift'
   | 'zap'
   | 'alert'
-  | 'target';
+  | 'target'
+  | 'calendar';
 
 export interface FormFieldConfig {
   label: string;
@@ -181,6 +182,26 @@ export const MENUS: MenuDefinition[] = [
     fields: [
       { label: 'MTD Budget Revenue', placeholder: 'Rp 0', inputMode: 'numeric' },
       { label: 'Target Revenue Harian', placeholder: 'Rp 0', inputMode: 'numeric' },
+    ],
+  },
+  {
+    id: 'reservasi',
+    label: 'RESERVASI',
+    icon: 'calendar',
+    accentColor: '#0EA5E9',
+    type: 'fields',
+    fields: [
+      { label: 'Nama', placeholder: 'Nama Tamu / Pemesan' },
+      { label: 'Table', placeholder: 'Nomor / Nama Table' },
+      {
+        label: 'Waktu Reservasi',
+        placeholder: 'Lunch (10.00 - 15.59) / Dinner (16.00 - 22.00)',
+      },
+      { label: 'Cover (Pax)', placeholder: '0 Pax', inputMode: 'numeric' },
+      { label: 'Area', placeholder: 'Smoking / Non Smoking' },
+      { label: 'Guest Request', placeholder: 'Guest Request', multiline: true },
+      { label: 'Penerima Reservasi', placeholder: 'Pilih Staff Man Power' },
+      { label: 'Jam Kedatangan', placeholder: 'HH:MM' },
     ],
   },
   {

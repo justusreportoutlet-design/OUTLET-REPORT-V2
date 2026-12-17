@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   Ban,
   Building2,
+  CalendarCheck,
   ClipboardList,
   Clock,
   FlaskConical,
@@ -63,5 +64,7 @@ export function MenuIcon({ name, className = 'w-6 h-6' }: MenuIconProps) {
       return <AlertTriangle className={className} />;
     case 'target':
       return <Target className={className} />;
+    case 'calendar':
+      return <CalendarCheck className={className} />;
   }
 }
