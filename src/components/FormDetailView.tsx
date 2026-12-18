@@ -396,6 +396,31 @@ export function FormDetailView({
     persistDraft(outlet, date, next, matrixValues);
   };
 
+  const handleReservasiAutoFill = (payload: {
+    date?: string;
+    updates: Record<number, string>;
+  }) => {
+    setReservasiConflictWarning(null);
+    const draftNext = [...valuesRef.current];
+    const targetLen = Math.max(draftNext.length, (menu.fields ?? []).length);
+    while (draftNext.length < targetLen) {
+      draftNext.push('');
+    }
+    for (const [idxStr, val] of Object.entries(payload.updates)) {
+      const idx = Number(idxStr);
+      if (Number.isInteger(idx) && idx >= 0 && typeof val === 'string' && val.trim() !== '') {
+        draftNext[idx] = val;
+      }
+    }
+    const nextDate = payload.date?.trim() ? payload.date.trim() : date;
+    if (payload.date?.trim()) {
+      setDate(nextDate);
+    }
+    valuesRef.current = draftNext;
+    setValues(draftNext);
+    persistDraft(outlet, nextDate, draftNext, matrixValues);
+  };
+
   const handleMatrixChange = (ri: number, ci: number, val: string) => {
     const next = matrixValues.map((row, rIdx) =>
       rIdx === ri ? row.map((cell, cIdx) => (cIdx === ci ? val : cell)) : row,
@@ -1052,6 +1077,7 @@ export function FormDetailView({
             date={date}
             editingRecord={isEditing ? editingRecord : null}
             onChange={handleFieldChange}
+            onAutoFill={handleReservasiAutoFill}
           />
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

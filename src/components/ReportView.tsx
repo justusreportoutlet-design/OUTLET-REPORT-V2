@@ -7,7 +7,9 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  FileDown,
   FilePlus2,
+  Files,
   Gem,
   Landmark,
   Lock,
@@ -98,6 +100,10 @@ import {
   getReservasiStatus,
   parse24hTime,
 } from './ReservasiFormFields';
+import {
+  downloadAllMenusReportPdf,
+  downloadMenuReportPdf,
+} from '../utils/pdfReport';
 
 interface ReportViewProps {
   menu: MenuDefinition;
@@ -2999,14 +3005,54 @@ export function ReportView({
           Kembali
         </button>
 
-        <button
-          type="button"
-          onClick={onOpenInput}
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#6C3BFF] px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#5B2BE8] whitespace-nowrap shrink-0"
-        >
-          <FilePlus2 className="h-4 w-4" />
-          Input Data Baru
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              downloadMenuReportPdf({
+                menu,
+                allRecords: loadAllSubmissions(),
+                outletFilter,
+                effectiveToday,
+                period,
+                dateFilter,
+                dateRange,
+              })
+            }
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-extrabold text-rose-700 shadow-xs transition-colors hover:bg-rose-100 whitespace-nowrap shrink-0"
+          >
+            <FileDown className="h-4 w-4" />
+            {isReservasi
+              ? 'PDF Reservasi (Hari Ini + 7 Hari)'
+              : 'Download PDF Laporan'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() =>
+              downloadAllMenusReportPdf({
+                allRecords: loadAllSubmissions(),
+                outletFilter,
+                effectiveToday,
+                period,
+                dateRange,
+              })
+            }
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-indigo-200 bg-[#EEF2FF] px-3.5 py-2 text-xs font-extrabold text-[#1E2A8A] shadow-xs transition-colors hover:bg-indigo-100 whitespace-nowrap shrink-0"
+          >
+            <Files className="h-4 w-4" />
+            PDF Semua Laporan
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenInput}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#6C3BFF] px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#5B2BE8] whitespace-nowrap shrink-0"
+          >
+            <FilePlus2 className="h-4 w-4" />
+            Input Data Baru
+          </button>
+        </div>
       </div>
 
       <div className="report-card-main rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs sm:p-8">

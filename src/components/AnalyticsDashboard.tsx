@@ -10,6 +10,8 @@ import {
   Copy,
   CreditCard,
   Eye,
+  FileDown,
+  Files,
   Lock,
   Menu,
   Smile,
@@ -19,7 +21,7 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react';
-import { OUTLETS } from '../data/menus';
+import { MENUS, OUTLETS } from '../data/menus';
 import type { SubmissionRecord } from '../types/report';
 import {
   REPORT_FILTER_EVENT,
@@ -30,6 +32,7 @@ import {
   getReportDateFilter,
   getTodayDateISO,
   parseNumericInput,
+  resolveEffectiveTodayDate,
   type ReportDateRange,
 } from '../utils/analytics';
 import { getCurrentMtdPeriod } from '../utils/mtdBudgetPeriod';
@@ -46,6 +49,10 @@ import {
   getReservasiStatus,
 } from './ReservasiFormFields';
 import { SpecialMenuRecapSection } from './SpecialMenuRecapSection';
+import {
+  downloadAllMenusReportPdf,
+  downloadMenuReportPdf,
+} from '../utils/pdfReport';
 
 interface AnalyticsDashboardProps {
   records: SubmissionRecord[];
@@ -384,7 +391,7 @@ export function AnalyticsDashboard({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <select
             aria-label="Filter outlet"
             value={selectedOutlet}
@@ -409,6 +416,23 @@ export function AnalyticsDashboard({
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={() =>
+              downloadAllMenusReportPdf({
+                allRecords: records,
+                outletFilter: selectedOutlet === 'ALL' ? '' : selectedOutlet,
+                effectiveToday: resolveEffectiveTodayDate(now, dateRange, ''),
+                period: 'bulanan',
+                dateRange,
+              })
+            }
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-extrabold text-rose-700 shadow-xs transition-colors hover:bg-rose-100 whitespace-nowrap shrink-0"
+          >
+            <Files className="h-3.5 w-3.5" />
+            PDF Semua Laporan
+          </button>
 
           <button
             type="button"
@@ -974,6 +998,25 @@ export function AnalyticsDashboard({
             <span className="text-xs font-medium text-slate-500 tabular-nums">
               {activeOutletLabel}
             </span>
+            <button
+              type="button"
+              onClick={() => {
+                const reservasiMenu = MENUS.find((m) => m.id === 'reservasi');
+                if (!reservasiMenu) return;
+                downloadMenuReportPdf({
+                  menu: reservasiMenu,
+                  allRecords: records,
+                  outletFilter: selectedOutlet === 'ALL' ? '' : selectedOutlet,
+                  effectiveToday: resolveEffectiveTodayDate(now, dateRange, ''),
+                  period: 'harian',
+                  dateRange,
+                });
+              }}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-100 whitespace-nowrap shrink-0"
+            >
+              <FileDown className="h-3.5 w-3.5" />
+              PDF Reservasi (Hari Ini + 7 Hari)
+            </button>
             <button
               type="button"
               onClick={async () => {
