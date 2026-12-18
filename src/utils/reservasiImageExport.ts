@@ -155,14 +155,35 @@ function wrapText(
   ctx: CanvasRenderingContext2D,
   text: string,
   maxWidth: number,
-  maxLines = 3,
+  maxLines = 25,
 ): string[] {
   const clean = (text || '-').replace(/\s+/g, ' ').trim() || '-';
   const words = clean.split(' ');
   const lines: string[] = [];
   let current = '';
 
+  const pushWrappedWord = (word: string) => {
+    let remaining = word;
+    while (remaining.length > 0) {
+      if (ctx.measureText(remaining).width <= maxWidth) {
+        current = remaining;
+        return;
+      }
+      let take = remaining.length;
+      while (take > 1 && ctx.measureText(remaining.slice(0, take)).width > maxWidth) {
+        take -= 1;
+      }
+      lines.push(remaining.slice(0, take));
+      remaining = remaining.slice(take);
+      if (lines.length >= maxLines) {
+        current = '';
+        return;
+      }
+    }
+  };
+
   for (const word of words) {
+    if (lines.length >= maxLines) break;
     const candidate = current ? `${current} ${word}` : word;
     if (ctx.measureText(candidate).width <= maxWidth) {
       current = candidate;
@@ -171,20 +192,17 @@ function wrapText(
     if (current) {
       lines.push(current);
       if (lines.length >= maxLines) {
-        const last = lines[lines.length - 1];
-        lines[lines.length - 1] =
-          last.length > 3 ? `${last.slice(0, last.length - 1)}…` : last;
-        return lines;
+        current = '';
+        break;
       }
-      current = word;
-    } else {
-      let clipped = word;
-      while (clipped.length > 1 && ctx.measureText(`${clipped}…`).width > maxWidth) {
-        clipped = clipped.slice(0, -1);
-      }
-      lines.push(`${clipped}…`);
-      if (lines.length >= maxLines) return lines;
       current = '';
+      if (ctx.measureText(word).width <= maxWidth) {
+        current = word;
+      } else {
+        pushWrappedWord(word);
+      }
+    } else {
+      pushWrappedWord(word);
     }
   }
 
@@ -220,6 +238,58 @@ export interface ReservasiImageExportResult {
   dataUrl: string;
   fileName: string;
   waUrl: string;
+  waText: string;
+}
+
+export function copyPlainTextSyncOrAsync(text: string): void {
+  if (!text) return;
+  try {
+    if (navigator.clipboard && 'writeText' in navigator.clipboard) {
+      void navigator.clipboard.writeText(text).catch(() => {
+        fallbackExecCopy(text);
+      });
+      return;
+    }
+  } catch {
+    // Fallback below
+  }
+  fallbackExecCopy(text);
+}
+
+function fallbackExecCopy(text: string): void {
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    document.execCommand('copy');
+    document.body.removeChild(textarea);
+  } catch {
+    // Ignore clipboard restriction
+  }
+}
+
+export async function copyReservasiImageToClipboard(dataUrl: string): Promise<boolean> {
+  try {
+    if (
+      typeof ClipboardItem === 'undefined' ||
+      !navigator.clipboard ||
+      !('write' in navigator.clipboard)
+    ) {
+      return false;
+    }
+    const resp = await fetch(dataUrl);
+    const blob = await resp.blob();
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function exportReservasiRecapImageAndShare(params: {
@@ -262,37 +332,37 @@ export function exportReservasiRecapImageAndShare(params: {
     });
   }
 
-  const width = 1280;
+  const width = 1440;
   const marginX = 32;
   const innerWidth = width - marginX * 2;
   const scale = 2;
 
   const colDefs = isAllOutlets
     ? [
-        { label: 'NO', w: 42, align: 'center' as const },
-        { label: 'OUTLET', w: 120, align: 'left' as const },
-        { label: 'NAMA TAMU', w: 150, align: 'left' as const },
-        { label: 'KATEGORI', w: 110, align: 'left' as const },
-        { label: 'COVER', w: 72, align: 'center' as const },
-        { label: 'WAKTU / JAM', w: 116, align: 'left' as const },
-        { label: 'TABLE', w: 72, align: 'left' as const },
-        { label: 'AREA', w: 94, align: 'left' as const },
-        { label: 'NO. TELP', w: 108, align: 'left' as const },
-        { label: 'REQUEST', w: 162, align: 'left' as const },
-        { label: 'REMARK', w: 170, align: 'left' as const },
+        { label: 'NO', w: 44, align: 'center' as const },
+        { label: 'OUTLET', w: 130, align: 'left' as const },
+        { label: 'NAMA TAMU', w: 170, align: 'left' as const },
+        { label: 'KATEGORI', w: 120, align: 'left' as const },
+        { label: 'COVER', w: 78, align: 'center' as const },
+        { label: 'WAKTU / JAM', w: 124, align: 'left' as const },
+        { label: 'TABLE', w: 80, align: 'left' as const },
+        { label: 'AREA', w: 102, align: 'left' as const },
+        { label: 'NO. TELP', w: 122, align: 'left' as const },
+        { label: 'REQUEST', w: 210, align: 'left' as const },
+        { label: 'REMARK', w: 196, align: 'left' as const },
       ]
     : [
         { label: 'NO', w: 44, align: 'center' as const },
-        { label: 'NAMA TAMU', w: 175, align: 'left' as const },
-        { label: 'KATEGORI', w: 120, align: 'left' as const },
-        { label: 'COVER', w: 76, align: 'center' as const },
-        { label: 'WAKTU / JAM', w: 128, align: 'left' as const },
-        { label: 'TABLE', w: 82, align: 'left' as const },
-        { label: 'AREA', w: 106, align: 'left' as const },
-        { label: 'NO. TELP', w: 118, align: 'left' as const },
-        { label: 'MENU', w: 105, align: 'left' as const },
-        { label: 'REQUEST', w: 132, align: 'left' as const },
-        { label: 'REMARK', w: 130, align: 'left' as const },
+        { label: 'NAMA TAMU', w: 190, align: 'left' as const },
+        { label: 'KATEGORI', w: 124, align: 'left' as const },
+        { label: 'COVER', w: 78, align: 'center' as const },
+        { label: 'WAKTU / JAM', w: 132, align: 'left' as const },
+        { label: 'TABLE', w: 86, align: 'left' as const },
+        { label: 'AREA', w: 112, align: 'left' as const },
+        { label: 'NO. TELP', w: 126, align: 'left' as const },
+        { label: 'MENU', w: 124, align: 'left' as const },
+        { label: 'REQUEST', w: 188, align: 'left' as const },
+        { label: 'REMARK', w: 172, align: 'left' as const },
       ];
 
   const measureCanvas = document.createElement('canvas');
@@ -360,7 +430,7 @@ export function exportReservasiRecapImageAndShare(params: {
           ];
 
       const wrapped = rawCells.map((val, cIdx) =>
-        wrapText(mCtx, val, colDefs[cIdx].w - 14, 3),
+        wrapText(mCtx, val, colDefs[cIdx].w - 14, 25),
       );
       const maxLineCount = Math.max(1, ...wrapped.map((lines) => lines.length));
       const rowHeight = Math.max(32, maxLineCount * 15 + 14);
@@ -690,30 +760,11 @@ export function exportReservasiRecapImageAndShare(params: {
   dlLink.click();
   document.body.removeChild(dlLink);
 
-  // 2. Also copy PNG image (or text fallback) to clipboard in background so user can paste directly into WhatsApp
-  canvas.toBlob((blob) => {
-    if (!blob) return;
-    try {
-      if (
-        typeof ClipboardItem !== 'undefined' &&
-        navigator.clipboard &&
-        'write' in navigator.clipboard
-      ) {
-        void navigator.clipboard
-          .write([new ClipboardItem({ 'image/png': blob })])
-          .catch(() => navigator.clipboard.writeText(waText).catch(() => {}));
-      } else {
-        void navigator.clipboard?.writeText(waText).catch(() => {});
-      }
-    } catch {
-      // Ignore clipboard permissions
-    }
-  }, 'image/png');
+  // 2. Copy FULL untruncated WA text synchronously inside the user gesture so paste in WhatsApp never loses lines
+  copyPlainTextSyncOrAsync(waText);
 
-  // 3. Direct directly to connected WhatsApp with reservation recap message (no window.open)
-  const trimmedWaText =
-    waText.length > 1800 ? `${waText.slice(0, 1780)}\n...` : waText;
-  const waUrl = `https://wa.me/?text=${encodeURIComponent(trimmedWaText)}`;
+  // 3. Direct directly to connected WhatsApp with FULL untruncated reservation recap message (no window.open, no character cutoff)
+  const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(waText)}`;
   const waLink = document.createElement('a');
   waLink.href = waUrl;
   waLink.target = '_blank';
@@ -723,5 +774,5 @@ export function exportReservasiRecapImageAndShare(params: {
   waLink.click();
   document.body.removeChild(waLink);
 
-  return { dataUrl, fileName, waUrl };
+  return { dataUrl, fileName, waUrl, waText };
 }

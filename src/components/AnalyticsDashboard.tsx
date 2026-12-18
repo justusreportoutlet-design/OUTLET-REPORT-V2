@@ -61,6 +61,8 @@ import {
   loadDashboardOutletData,
 } from '../utils/cloudSync';
 import {
+  copyPlainTextSyncOrAsync,
+  copyReservasiImageToClipboard,
   exportReservasiRecapImageAndShare,
   type ReservasiImageExportResult,
 } from '../utils/reservasiImageExport';
@@ -134,6 +136,7 @@ export function AnalyticsDashboard({
     getReportDateFilter(),
   );
   const [copiedWaReservasi, setCopiedWaReservasi] = useState(false);
+  const [copiedHtmlImg, setCopiedHtmlImg] = useState(false);
   const [htmlImageExport, setHtmlImageExport] =
     useState<ReservasiImageExportResult | null>(null);
   const [showAiReservasiModal, setShowAiReservasiModal] = useState(false);
@@ -1162,7 +1165,7 @@ export function AnalyticsDashboard({
             <div className="flex items-center gap-2 font-semibold">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
               <span>
-                Gambar layout rekapan reservasi (<b>{htmlImageExport.fileName}</b>) berhasil di-download &amp; siap dikirim ke WhatsApp.
+                Gambar layout rekapan reservasi (<b>{htmlImageExport.fileName}</b>) berhasil di-download &amp; teks WA lengkap sudah disalin (tanpa terpotong).
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1175,6 +1178,42 @@ export function AnalyticsDashboard({
                 <ExternalLink className="h-3.5 w-3.5" />
                 Buka WhatsApp
               </a>
+              <button
+                type="button"
+                onClick={() => {
+                  copyPlainTextSyncOrAsync(htmlImageExport.waText);
+                  setCopiedWaReservasi(true);
+                  window.setTimeout(() => setCopiedWaReservasi(false), 2500);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+              >
+                {copiedWaReservasi ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                {copiedWaReservasi ? 'Teks WA Tersalin' : 'Copy Teks WA Lengkap'}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = await copyReservasiImageToClipboard(
+                    htmlImageExport.dataUrl,
+                  );
+                  if (ok) {
+                    setCopiedHtmlImg(true);
+                    window.setTimeout(() => setCopiedHtmlImg(false), 2500);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-bold text-[#1E2A8A] hover:bg-indigo-50"
+              >
+                {copiedHtmlImg ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                {copiedHtmlImg ? 'Gambar Tersalin' : 'Copy Gambar'}
+              </button>
               <a
                 href={htmlImageExport.dataUrl}
                 download={htmlImageExport.fileName}
