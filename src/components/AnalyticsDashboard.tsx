@@ -10,8 +10,10 @@ import {
   Copy,
   CreditCard,
   Eye,
+  ExternalLink,
   FileDown,
   Files,
+  ImageDown,
   Lock,
   Menu,
   Smile,
@@ -58,6 +60,10 @@ import {
   loadAllOutletsDashboardData,
   loadDashboardOutletData,
 } from '../utils/cloudSync';
+import {
+  exportReservasiRecapImageAndShare,
+  type ReservasiImageExportResult,
+} from '../utils/reservasiImageExport';
 import { ReservasiAiUploadModal } from './ReservasiAiUploadModal';
 
 interface AnalyticsDashboardProps {
@@ -128,6 +134,8 @@ export function AnalyticsDashboard({
     getReportDateFilter(),
   );
   const [copiedWaReservasi, setCopiedWaReservasi] = useState(false);
+  const [htmlImageExport, setHtmlImageExport] =
+    useState<ReservasiImageExportResult | null>(null);
   const [showAiReservasiModal, setShowAiReservasiModal] = useState(false);
   const [resNowMs, setResNowMs] = useState<number>(() => Date.now());
   const now = useCurrentDayDate();
@@ -1088,6 +1096,29 @@ export function AnalyticsDashboard({
             </button>
             <button
               type="button"
+              onClick={() => {
+                const waText = buildWaReservasiText({
+                  todayISO: reservasiDashboardData.todayISO,
+                  tomorrowISO: reservasiDashboardData.tomorrowISO,
+                  todayList: reservasiDashboardData.todayList,
+                  tomorrowList: reservasiDashboardData.tomorrowList,
+                });
+                const res = exportReservasiRecapImageAndShare({
+                  records,
+                  selectedOutlet,
+                  effectiveTodayISO: reservasiDashboardData.todayISO,
+                  waText,
+                });
+                setHtmlImageExport(res);
+              }}
+              title="Download gambar layout seluruh rekapan reservasi & arahkan ke WhatsApp"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-indigo-200 bg-[#EEF2FF] px-3 py-1.5 text-xs font-extrabold text-[#1E2A8A] transition-colors hover:bg-indigo-100 whitespace-nowrap shrink-0"
+            >
+              <ImageDown className="h-3.5 w-3.5" />
+              HTML Gambar &rarr; WA
+            </button>
+            <button
+              type="button"
               onClick={async () => {
                 const txt = buildWaReservasiText({
                   todayISO: reservasiDashboardData.todayISO,
@@ -1125,6 +1156,44 @@ export function AnalyticsDashboard({
             </button>
           </div>
         </div>
+
+        {htmlImageExport && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/90 px-3.5 py-2.5 text-xs text-emerald-900">
+            <div className="flex items-center gap-2 font-semibold">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+              <span>
+                Gambar layout rekapan reservasi (<b>{htmlImageExport.fileName}</b>) berhasil di-download &amp; siap dikirim ke WhatsApp.
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={htmlImageExport.waUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white transition-colors hover:bg-emerald-700"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Buka WhatsApp
+              </a>
+              <a
+                href={htmlImageExport.dataUrl}
+                download={htmlImageExport.fileName}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-bold text-[#1E2A8A] hover:bg-indigo-50"
+              >
+                <ImageDown className="h-3.5 w-3.5" />
+                Download Ulang Gambar
+              </a>
+              <button
+                type="button"
+                onClick={() => setHtmlImageExport(null)}
+                aria-label="Tutup info download gambar"
+                className="rounded-lg p-1 text-emerald-700 hover:bg-emerald-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           {/* 1. Reservasi Today */}

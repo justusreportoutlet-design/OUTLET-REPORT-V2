@@ -1,5 +1,5 @@
 import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import autoTable, { type RowInput } from 'jspdf-autotable';
 import { MENUS, OUTLETS, type MenuDefinition } from '../data/menus';
 import type { SubmissionRecord } from '../types/report';
 import {
@@ -181,9 +181,9 @@ function addSummaryLine(state: PdfDocState, text: string): void {
 function renderAutoTable(
   state: PdfDocState,
   head: string[][],
-  body: Array<Array<string | number>>,
+  body: RowInput[],
   options?: {
-    foot?: Array<Array<string | number>>;
+    foot?: RowInput[];
     columnStyles?: Record<number, { halign?: 'left' | 'center' | 'right'; cellWidth?: number }>;
     fontSize?: number;
     cellPadding?: number;
@@ -373,7 +373,6 @@ function appendReservasiSection(
   const nowMs = Date.now();
   const todayISO = getTodayDateISO(effectiveToday);
   const weekEndISO = addDaysISO(effectiveToday, 7);
-  const nextWeekStartISO = addDaysISO(effectiveToday, 1);
 
   const scoped = allRecords.filter(
     (r) =>
@@ -381,18 +380,10 @@ function appendReservasiSection(
       (!outletFilter || (r.outlet ?? '').trim() === outletFilter),
   );
 
-  const todayList = sortReservasiList(scoped.filter((r) => r.date === todayISO));
-  const nextWeekList = sortReservasiList(
-    scoped.filter((r) => r.date >= nextWeekStartISO && r.date <= weekEndISO),
-  );
   const combinedWeekList = sortReservasiList(
     scoped.filter((r) => r.date >= todayISO && r.date <= weekEndISO),
   );
-
-  const todayStats = summarizeReservasi(todayList);
-  const weekStats = summarizeReservasi(nextWeekList);
   const combinedStats = summarizeReservasi(combinedWeekList);
-
   const includeOutletCol = !outletFilter;
 
   const buildReservasiHeadCols = (): string[][] => {
@@ -414,7 +405,7 @@ function appendReservasiSection(
     return [headCols];
   };
 
-  const buildReservasiRows = (list: SubmissionRecord[]) =>
+  const buildReservasiRows = (list: SubmissionRecord[]): RowInput[] =>
     list.map((rec, idx) => {
       const vals = rec.vals ?? [];
       const row: Array<string | number> = [idx + 1];
@@ -438,7 +429,7 @@ function appendReservasiSection(
   const formatStatsLine = (st: ReturnType<typeof summarizeReservasi>) =>
     `Lunch: ${st.lunchCount} Group (${st.lunchPax} Pax)  |  Dinner: ${st.dinnerCount} Group (${st.dinnerPax} Pax)  |  Sales Manager: ${st.salesManagerCount} Group (${st.salesManagerPax} Pax)  |  Regular: ${st.regularCount} Group (${st.regularPax} Pax)  |  Total Aktif: ${st.activeCount} Group (${st.totalPax} Pax)${st.cancelCount > 0 ? `  |  Cancel: ${st.cancelCount}` : ''}`;
 
-  // 0. Ringkasan Kategori Reservasi (Sales Manager & Regular)
+  // Ringkasan Kategori Reservasi (Sales Manager & Regular)
   addSectionHeading(
     state,
     `RINGKASAN KATEGORI RESERVASI (${formatShortDateID(todayISO)} - ${formatShortDateID(weekEndISO)})`,
@@ -476,48 +467,40 @@ function appendReservasiSection(
     },
   );
 
-  // 1. Reservasi Hari Ini (Tabel Khusus Tanggal Hari Ini)
-  addSectionHeading(
-    state,
-    `RESERVASI HARI INI · ${formatShortDateID(todayISO).toUpperCase()}`,
-    `${todayStats.activeCount} Aktif · ${todayStats.totalPax} Pax`,
-  );
-  addSummaryLine(state, formatStatsLine(todayStats));
-  if (todayList.length === 0) {
-    addSummaryLine(state, 'Belum ada data reservasi untuk hari ini.');
-    state.y += 2;
-  } else {
-    renderAutoTable(state, buildReservasiHeadCols(), buildReservasiRows(todayList));
-  }
-
-  // 2. Reservasi Seminggu Ke Depan (Dipisah Per Tanggal, Setiap Tanggal Tabel Berbeda)
-  addSectionHeading(
-    state,
-    `RESERVASI SEMINGGU KE DEPAN PER TANGGAL (${formatShortDateID(nextWeekStartISO)} - ${formatShortDateID(weekEndISO)})`,
-    `${weekStats.activeCount} Aktif · ${weekStats.totalPax} Pax`,
-  );
-  addSummaryLine(state, formatStatsLine(weekStats));
-
-  for (let offset = 1; offset <= 7; offset += 1) {
+  // Tabel terpisah untuk setiap tanggal (Hari Ini s/d 7 hari ke depan)
+  const headCols = buildReservasiHeadCols();
+  for (let offset = 0; offset <= 7; offset += 1) {
     const dayISO = addDaysISO(effectiveToday, offset);
-    const dayList = sortReservasiList(nextWeekList.filter((r) => r.date === dayISO));
+    const dayList = sortReservasiList(scoped.filter((r) => r.date === dayISO));
     const dayStats = summarizeReservasi(dayList);
+    const dateTitle =
+      offset === 0
+        ? `HARI INI · ${formatShortDateID(dayISO).toUpperCase()}`
+        : `TANGGAL: ${formatShortDateID(dayISO).toUpperCase()}`;
 
     addSectionHeading(
       state,
-      `TANGGAL: ${formatShortDateID(dayISO).toUpperCase()}`,
+      dateTitle,
       `${dayStats.activeCount} Aktif · ${dayStats.totalPax} Pax`,
     );
     addSummaryLine(state, formatStatsLine(dayStats));
 
     if (dayList.length === 0) {
-      addSummaryLine(
-        state,
-        `Belum ada data reservasi untuk tanggal ${formatShortDateID(dayISO)}.`,
-      );
-      state.y += 1.5;
+      renderAutoTable(state, headCols, [
+        [
+          {
+            content: `Belum ada data reservasi untuk tanggal ${formatShortDateID(dayISO)}.`,
+            colSpan: headCols[0].length,
+            styles: {
+              halign: 'center',
+              textColor: [100, 116, 139],
+              fontStyle: 'italic',
+            },
+          },
+        ],
+      ]);
     } else {
-      renderAutoTable(state, buildReservasiHeadCols(), buildReservasiRows(dayList));
+      renderAutoTable(state, headCols, buildReservasiRows(dayList));
     }
   }
 }
