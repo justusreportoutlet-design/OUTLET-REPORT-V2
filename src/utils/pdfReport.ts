@@ -287,6 +287,15 @@ function sortReservasiList(list: SubmissionRecord[]): SubmissionRecord[] {
   });
 }
 
+function normalizeKategoriReservasiLabel(raw?: string): string {
+  const trimmed = (raw ?? '').trim();
+  const lower = trimmed.toLowerCase();
+  if (!lower) return '-';
+  if (lower.includes('sales')) return 'Sales Manager';
+  if (lower.includes('regular') || lower === 'reguler') return 'Regular';
+  return trimmed;
+}
+
 function summarizeReservasi(list: SubmissionRecord[]) {
   let activeCount = 0;
   let cancelCount = 0;
@@ -295,6 +304,14 @@ function summarizeReservasi(list: SubmissionRecord[]) {
   let lunchPax = 0;
   let dinnerCount = 0;
   let dinnerPax = 0;
+  let salesManagerCount = 0;
+  let salesManagerPax = 0;
+  let salesLunchCount = 0;
+  let salesDinnerCount = 0;
+  let regularCount = 0;
+  let regularPax = 0;
+  let regularLunchCount = 0;
+  let regularDinnerCount = 0;
 
   for (const r of list) {
     if (getReservasiStatus(r) === 'cancel') {
@@ -304,6 +321,8 @@ function summarizeReservasi(list: SubmissionRecord[]) {
     const vals = r.vals ?? [];
     const pax = parseNumericInput(vals[3]);
     const slot = classifyWaktuReservasi(vals[2], vals[7]);
+    const kategori = normalizeKategoriReservasiLabel(vals[13]);
+
     activeCount += 1;
     totalPax += pax;
     if (slot === 'lunch') {
@@ -312,6 +331,18 @@ function summarizeReservasi(list: SubmissionRecord[]) {
     } else if (slot === 'dinner') {
       dinnerCount += 1;
       dinnerPax += pax;
+    }
+
+    if (kategori === 'Sales Manager') {
+      salesManagerCount += 1;
+      salesManagerPax += pax;
+      if (slot === 'lunch') salesLunchCount += 1;
+      else if (slot === 'dinner') salesDinnerCount += 1;
+    } else if (kategori === 'Regular') {
+      regularCount += 1;
+      regularPax += pax;
+      if (slot === 'lunch') regularLunchCount += 1;
+      else if (slot === 'dinner') regularDinnerCount += 1;
     }
   }
   return {
@@ -322,6 +353,14 @@ function summarizeReservasi(list: SubmissionRecord[]) {
     lunchPax,
     dinnerCount,
     dinnerPax,
+    salesManagerCount,
+    salesManagerPax,
+    salesLunchCount,
+    salesDinnerCount,
+    regularCount,
+    regularPax,
+    regularLunchCount,
+    regularDinnerCount,
   };
 }
 
@@ -346,21 +385,43 @@ function appendReservasiSection(
   const nextWeekList = sortReservasiList(
     scoped.filter((r) => r.date >= nextWeekStartISO && r.date <= weekEndISO),
   );
+  const combinedWeekList = sortReservasiList(
+    scoped.filter((r) => r.date >= todayISO && r.date <= weekEndISO),
+  );
 
   const todayStats = summarizeReservasi(todayList);
   const weekStats = summarizeReservasi(nextWeekList);
+  const combinedStats = summarizeReservasi(combinedWeekList);
 
   const includeOutletCol = !outletFilter;
 
-  const buildRows = (list: SubmissionRecord[], includeDateCol: boolean) =>
+  const buildReservasiHeadCols = (): string[][] => {
+    const headCols = ['No'];
+    if (includeOutletCol) headCols.push('Outlet');
+    headCols.push(
+      'Nama Tamu',
+      'Kategori Reservasi',
+      'No. Telp',
+      'Cover',
+      'Table',
+      'Waktu / Jam',
+      'Area',
+      'Menu',
+      'Penerima',
+      'Guest Request',
+      'Remark',
+    );
+    return [headCols];
+  };
+
+  const buildReservasiRows = (list: SubmissionRecord[]) =>
     list.map((rec, idx) => {
       const vals = rec.vals ?? [];
       const row: Array<string | number> = [idx + 1];
-      if (includeDateCol) row.push(formatShortDateID(rec.date));
       if (includeOutletCol) row.push(rec.outlet || '-');
       row.push(
         vals[0]?.trim() || '-',
-        vals[13]?.trim() || '-',
+        normalizeKategoriReservasiLabel(vals[13]),
         vals[8]?.trim() || '-',
         `${parseNumericInput(vals[3])} Pax`,
         vals[1]?.trim() || '-',
@@ -374,71 +435,90 @@ function appendReservasiSection(
       return row;
     });
 
-  // 1. Reservasi Hari Ini
+  const formatStatsLine = (st: ReturnType<typeof summarizeReservasi>) =>
+    `Lunch: ${st.lunchCount} Group (${st.lunchPax} Pax)  |  Dinner: ${st.dinnerCount} Group (${st.dinnerPax} Pax)  |  Sales Manager: ${st.salesManagerCount} Group (${st.salesManagerPax} Pax)  |  Regular: ${st.regularCount} Group (${st.regularPax} Pax)  |  Total Aktif: ${st.activeCount} Group (${st.totalPax} Pax)${st.cancelCount > 0 ? `  |  Cancel: ${st.cancelCount}` : ''}`;
+
+  // 0. Ringkasan Kategori Reservasi (Sales Manager & Regular)
   addSectionHeading(
     state,
-    `RESERVASI HARI INI (${formatShortDateID(todayISO)})`,
+    `RINGKASAN KATEGORI RESERVASI (${formatShortDateID(todayISO)} - ${formatShortDateID(weekEndISO)})`,
+    `${combinedStats.activeCount} Aktif · ${combinedStats.totalPax} Pax`,
+  );
+  renderAutoTable(
+    state,
+    [['Kategori Reservasi', 'Jumlah Group', 'Total Cover', 'Lunch', 'Dinner']],
+    [
+      [
+        'Sales Manager',
+        `${combinedStats.salesManagerCount} Group`,
+        `${combinedStats.salesManagerPax} Pax`,
+        `${combinedStats.salesLunchCount} Group`,
+        `${combinedStats.salesDinnerCount} Group`,
+      ],
+      [
+        'Regular',
+        `${combinedStats.regularCount} Group`,
+        `${combinedStats.regularPax} Pax`,
+        `${combinedStats.regularLunchCount} Group`,
+        `${combinedStats.regularDinnerCount} Group`,
+      ],
+    ],
+    {
+      foot: [
+        [
+          'TOTAL RESERVASI AKTIF',
+          `${combinedStats.activeCount} Group`,
+          `${combinedStats.totalPax} Pax`,
+          `${combinedStats.lunchCount} Group`,
+          `${combinedStats.dinnerCount} Group`,
+        ],
+      ],
+    },
+  );
+
+  // 1. Reservasi Hari Ini (Tabel Khusus Tanggal Hari Ini)
+  addSectionHeading(
+    state,
+    `RESERVASI HARI INI · ${formatShortDateID(todayISO).toUpperCase()}`,
     `${todayStats.activeCount} Aktif · ${todayStats.totalPax} Pax`,
   );
-  addSummaryLine(
-    state,
-    `Lunch: ${todayStats.lunchCount} Group (${todayStats.lunchPax} Pax)  |  Dinner: ${todayStats.dinnerCount} Group (${todayStats.dinnerPax} Pax)  |  Total Aktif: ${todayStats.activeCount} Group (${todayStats.totalPax} Pax)${todayStats.cancelCount > 0 ? `  |  Cancel: ${todayStats.cancelCount}` : ''}`,
-  );
+  addSummaryLine(state, formatStatsLine(todayStats));
   if (todayList.length === 0) {
     addSummaryLine(state, 'Belum ada data reservasi untuk hari ini.');
     state.y += 2;
   } else {
-    const headCols = ['No'];
-    if (includeOutletCol) headCols.push('Outlet');
-    headCols.push(
-      'Nama Tamu',
-      'Kategori',
-      'No. Telp',
-      'Cover',
-      'Table',
-      'Waktu / Jam',
-      'Area',
-      'Menu',
-      'Penerima',
-      'Guest Request',
-      'Remark',
-    );
-    renderAutoTable(state, [headCols], buildRows(todayList, false));
+    renderAutoTable(state, buildReservasiHeadCols(), buildReservasiRows(todayList));
   }
 
-  // 2. Reservasi Seminggu Ke Depan
+  // 2. Reservasi Seminggu Ke Depan (Dipisah Per Tanggal, Setiap Tanggal Tabel Berbeda)
   addSectionHeading(
     state,
-    `RESERVASI SEMINGGU KE DEPAN (${formatShortDateID(nextWeekStartISO)} - ${formatShortDateID(weekEndISO)})`,
+    `RESERVASI SEMINGGU KE DEPAN PER TANGGAL (${formatShortDateID(nextWeekStartISO)} - ${formatShortDateID(weekEndISO)})`,
     `${weekStats.activeCount} Aktif · ${weekStats.totalPax} Pax`,
   );
-  addSummaryLine(
-    state,
-    `Lunch: ${weekStats.lunchCount} Group (${weekStats.lunchPax} Pax)  |  Dinner: ${weekStats.dinnerCount} Group (${weekStats.dinnerPax} Pax)  |  Total Aktif: ${weekStats.activeCount} Group (${weekStats.totalPax} Pax)${weekStats.cancelCount > 0 ? `  |  Cancel: ${weekStats.cancelCount}` : ''}`,
-  );
-  if (nextWeekList.length === 0) {
-    addSummaryLine(
+  addSummaryLine(state, formatStatsLine(weekStats));
+
+  for (let offset = 1; offset <= 7; offset += 1) {
+    const dayISO = addDaysISO(effectiveToday, offset);
+    const dayList = sortReservasiList(nextWeekList.filter((r) => r.date === dayISO));
+    const dayStats = summarizeReservasi(dayList);
+
+    addSectionHeading(
       state,
-      `Belum ada data reservasi untuk 7 hari ke depan (${nextWeekStartISO} s/d ${weekEndISO}).`,
+      `TANGGAL: ${formatShortDateID(dayISO).toUpperCase()}`,
+      `${dayStats.activeCount} Aktif · ${dayStats.totalPax} Pax`,
     );
-    state.y += 2;
-  } else {
-    const headCols = ['No', 'Tanggal'];
-    if (includeOutletCol) headCols.push('Outlet');
-    headCols.push(
-      'Nama Tamu',
-      'Kategori',
-      'No. Telp',
-      'Cover',
-      'Table',
-      'Waktu / Jam',
-      'Area',
-      'Menu',
-      'Penerima',
-      'Guest Request',
-      'Remark',
-    );
-    renderAutoTable(state, [headCols], buildRows(nextWeekList, true));
+    addSummaryLine(state, formatStatsLine(dayStats));
+
+    if (dayList.length === 0) {
+      addSummaryLine(
+        state,
+        `Belum ada data reservasi untuk tanggal ${formatShortDateID(dayISO)}.`,
+      );
+      state.y += 1.5;
+    } else {
+      renderAutoTable(state, buildReservasiHeadCols(), buildReservasiRows(dayList));
+    }
   }
 }
 
@@ -1246,12 +1326,12 @@ export function downloadAllMenusReportPdf(ctx: AllMenusPdfExportContext): void {
           r.date <= nextWeekEnd &&
           getReservasiStatus(r) !== 'cancel',
       );
-      const pax = resRecs.reduce((s, r) => s + parseNumericInput(r.vals?.[3]), 0);
+      const resSum = summarizeReservasi(resRecs);
       return [
         idx + 1,
         m.label,
-        `${resRecs.length} Reservasi (${pax} Pax)`,
-        'Hari Ini + 7 Hari Ke Depan',
+        `${resSum.activeCount} Res (${resSum.totalPax} Pax) · SM: ${resSum.salesManagerCount} · Reg: ${resSum.regularCount}`,
+        'Hari Ini + 7 Hari Ke Depan (Per Tanggal)',
       ];
     }
     if (m.id === 'manPower') {

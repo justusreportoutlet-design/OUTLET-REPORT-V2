@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Sparkles, X } from 'lucide-react';
+import { AlertCircle, Sparkles, X } from 'lucide-react';
 import type { SubmissionRecord } from '../types/report';
 import { getTodayDateISO, loadAllSubmissions } from '../utils/analytics';
 import type { ExtractedReservasiPayload } from '../utils/reservasiJson';
@@ -29,6 +29,7 @@ export function ReservasiAiUploadModal({
     loadAllSubmissions(),
   );
   const [batchFeedback, setBatchFeedback] = useState<string | null>(null);
+  const [showModalInfo, setShowModalInfo] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -101,12 +102,30 @@ export function ReservasiAiUploadModal({
               <Sparkles className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
-                AI Upload Data Reservasi
-              </h2>
-              <p className="text-[11px] text-slate-500">
-                Upload foto, kamera, PDF jadwal, atau tempel chat WA lalu simpan langsung ke data reservasi.
-              </p>
+              <div className="flex items-center gap-1.5">
+                <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
+                  AI Upload Data Reservasi
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setShowModalInfo((prev) => !prev)}
+                  aria-expanded={showModalInfo}
+                  aria-label="Baca keterangan AI Upload Data Reservasi"
+                  title="Baca keterangan AI Upload Data Reservasi"
+                  className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                    showModalInfo
+                      ? 'border-[#6C3BFF] bg-[#6C3BFF] text-white'
+                      : 'border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100'
+                  }`}
+                >
+                  <AlertCircle className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {showModalInfo && (
+                <p className="mt-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-600">
+                  Upload foto, kamera, PDF jadwal, atau tempel chat WA lalu simpan langsung ke data reservasi sesuai tanggal masing-masing.
+                </p>
+              )}
             </div>
           </div>
           <button

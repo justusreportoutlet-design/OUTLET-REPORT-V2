@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
+  AlertCircle,
   AlertTriangle,
   Braces,
   Camera,
@@ -133,6 +134,7 @@ export function ReservasiAiUploadCore({
 
   const [showTextPanel, setShowTextPanel] = useState(false);
   const [pastedText, setPastedText] = useState('');
+  const [showKeterangan, setShowKeterangan] = useState(false);
 
   const [showOcrPanel, setShowOcrPanel] = useState(false);
   const [ocrText, setOcrText] = useState('');
@@ -660,13 +662,31 @@ export function ReservasiAiUploadCore({
               <ScanText className="h-5 w-5" />
             )}
           </div>
-          <div>
-            <p className="text-xs font-extrabold tracking-wide text-[#1E2A8A] uppercase">
-              OCR &amp; AI Khusus Upload Data Reservasi
-            </p>
-            <p className="mt-0.5 text-xs text-slate-600">
-              Upload foto catatan/WA, kamera, atau PDF — OCR otomatis membaca semua kategori (Nama, Telp, Pax, Table, Jam, Lunch/Dinner, Area, Menu, PIC, Request) dan langsung mengisi sesuai tanggal reservasi.
-            </p>
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <p className="text-xs font-extrabold tracking-wide text-[#1E2A8A] uppercase">
+                OCR &amp; AI Khusus Upload Data Reservasi
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowKeterangan((prev) => !prev)}
+                aria-expanded={showKeterangan}
+                aria-label="Baca keterangan AI OCR"
+                title="Baca keterangan AI OCR"
+                className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                  showKeterangan
+                    ? 'border-[#6C3BFF] bg-[#6C3BFF] text-white'
+                    : 'border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100'
+                }`}
+              >
+                <AlertCircle className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {showKeterangan && (
+              <div className="mt-1.5 rounded-xl border border-indigo-200/80 bg-white/95 px-3 py-2 text-xs leading-relaxed text-slate-600 shadow-2xs">
+                Upload foto catatan/WA, kamera, atau PDF — OCR otomatis membaca semua kategori (Nama, Telp, Pax, Table, Jam, Lunch/Dinner, Area, Menu, Kategori Sales Manager / Regular, PIC, Request) dan langsung mengisi sesuai tanggal reservasi.
+              </div>
+            )}
           </div>
         </div>
 
