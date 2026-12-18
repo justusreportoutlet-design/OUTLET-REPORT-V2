@@ -3,15 +3,14 @@ import express, { type Request, type Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { GoogleGenAI } from '@google/genai';
+import {
+  RESERVASI_JSON_SCHEMA,
+  extractJsonFromModelText,
+  normalizeReservasiJsonInput,
+} from './src/utils/reservasiJson.ts';
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
-
-const VALID_TABLES = [
-  ...Array.from({ length: 40 }, (_, i) => `T${i + 1}`),
-  'Vip Small',
-  'Vip Large',
-];
 
 function createGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -24,125 +23,26 @@ function createGeminiClient(): GoogleGenAI {
   });
 }
 
-function normalizeTableChoice(raw: string): string {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return '';
-  const lower = trimmed.toLowerCase().replace(/\s+/g, ' ');
-  if (lower.includes('vip')) {
-    if (lower.includes('small') || lower.includes('kecil')) return 'Vip Small';
-    if (lower.includes('large') || lower.includes('besar') || lower.includes('big')) {
-      return 'Vip Large';
+function extractInteractionOutputText(interaction: {
+  output_text?: string;
+  steps?: Array<{
+    type?: string;
+    content?: Array<{ type?: string; text?: string }>;
+  }>;
+}): string {
+  const direct = interaction.output_text?.trim();
+  if (direct) return direct;
+  const parts: string[] = [];
+  for (const step of interaction.steps ?? []) {
+    if (step?.type === 'model_output' && Array.isArray(step.content)) {
+      for (const block of step.content) {
+        if (block?.type === 'text' && typeof block.text === 'string') {
+          parts.push(block.text);
+        }
+      }
     }
   }
-  const numMatch = /(?:table|meja|tbl|t)?\s*#?\s*(\d{1,2})\b/i.exec(lower);
-  if (numMatch) {
-    const n = Number(numMatch[1]);
-    if (Number.isInteger(n) && n >= 1 && n <= 40) {
-      return `T${n}`;
-    }
-  }
-  const exact = VALID_TABLES.find((t) => t.toLowerCase() === lower);
-  return exact ?? '';
-}
-
-function normalizeJam24h(raw: string): string {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return '';
-  const lower = trimmed.toLowerCase();
-  const isPm = lower.includes('pm') || lower.includes('malam') || lower.includes('sore');
-  const isAm = lower.includes('am') || lower.includes('pagi');
-  const match = /(\d{1,2})[:.](\d{2})/.exec(lower);
-  if (!match) {
-    const hourOnly = /\b(\d{1,2})\s*(?:pm|am)\b/i.exec(lower);
-    if (!hourOnly) return '';
-    let hh = Number(hourOnly[1]);
-    if (isPm && hh < 12) hh += 12;
-    if (isAm && hh === 12) hh = 0;
-    if (hh < 0 || hh > 23) return '';
-    return hh === 0 ? '00.01' : `${String(hh).padStart(2, '0')}.00`;
-  }
-  let hh = Number(match[1]);
-  const mm = Number(match[2]);
-  if (isPm && hh < 12) hh += 12;
-  if (isAm && hh === 12) hh = 0;
-  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
-    return '';
-  }
-  if (hh === 0 && mm === 0) return '00.01';
-  return `${String(hh).padStart(2, '0')}.${String(mm).padStart(2, '0')}`;
-}
-
-function normalizeWaktu(rawWaktu: string, normalizedJam: string): '' | 'Lunch' | 'Dinner' {
-  if (normalizedJam) {
-    const hh = Number(normalizedJam.slice(0, 2));
-    if (Number.isInteger(hh)) {
-      if (hh >= 10 && hh <= 15) return 'Lunch';
-      if (hh >= 16 && hh <= 23) return 'Dinner';
-    }
-  }
-  const lower = (rawWaktu || '').trim().toLowerCase();
-  if (lower.includes('lunch') || lower.includes('siang')) return 'Lunch';
-  if (lower.includes('dinner') || lower.includes('malam')) return 'Dinner';
-  return '';
-}
-
-function normalizeArea(raw: string): '' | 'Smoking' | 'Non Smoking' {
-  const lower = (raw || '').trim().toLowerCase();
-  if (!lower) return '';
-  if (lower.includes('non') || lower.includes('no smok') || lower.includes('indoor') || lower.includes('ac')) {
-    return 'Non Smoking';
-  }
-  if (lower.includes('smok') || lower.includes('outdoor')) {
-    return 'Smoking';
-  }
-  return '';
-}
-
-function normalizeMenuChoice(raw: string): '' | 'On the spot' | 'Menu di awal' {
-  const lower = (raw || '').trim().toLowerCase();
-  if (!lower) return '';
-  if (lower.includes('spot') || lower.includes('ots') || lower.includes('di tempat')) {
-    return 'On the spot';
-  }
-  if (lower.includes('awal') || lower.includes('pre') || lower.includes('order')) {
-    return 'Menu di awal';
-  }
-  return '';
-}
-
-function normalizePhone(raw: string): string {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return '';
-  return trimmed.replace(/[^\d+\-\s]/g, '').replace(/\s+/g, ' ').trim();
-}
-
-function normalizeIsoDate(raw: string): string {
-  const trimmed = (raw || '').trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
-    return trimmed;
-  }
-  return '';
-}
-
-function normalizeCover(raw: string): string {
-  const digits = (raw || '').replace(/[^\d]/g, '');
-  if (!digits) return '';
-  const n = Number(digits);
-  return Number.isFinite(n) && n > 0 ? String(n) : '';
-}
-
-interface ExtractedReservasiPayload {
-  tanggal: string;
-  namaTamu: string;
-  nomorTelepon: string;
-  coverPax: string;
-  table: string;
-  jam: string;
-  waktu: '' | 'Lunch' | 'Dinner';
-  area: '' | 'Smoking' | 'Non Smoking';
-  pilihanMenu: '' | 'On the spot' | 'Menu di awal';
-  penerimaReservasi: string;
-  guestRequest: string;
+  return parts.join('').trim();
 }
 
 async function startServer() {
@@ -189,19 +89,19 @@ async function startServer() {
           : 'Jika tertulis nama staff penerima reservasi / PIC, ekstrak namanya.';
 
       const prompt = [
-        'Baca foto/screenshot data reservasi restoran ini secara teliti (bisa berupa chat WhatsApp, form reservasi, catatan tulisan tangan, atau struk booking).',
+        'Baca foto atau gambar kamera data reservasi restoran ini secara teliti (bisa berupa chat WhatsApp, form reservasi, catatan tulisan tangan, buku reservasi, atau struk booking) dan keluarkan hasilnya sebagai JSON sesuai skema.',
         `Tanggal referensi hari ini: ${currentDate}. ${outlet ? `Outlet: ${outlet}.` : ''}`,
-        'Isi setiap kategori hanya berdasarkan informasi yang terlihat di foto. Jika tidak ditemukan di foto, isi dengan string kosong "".',
-        'Aturan format wajib:',
-        '- tanggal: format YYYY-MM-DD. Jika di foto hanya ada tanggal & bulan tanpa tahun, gunakan tahun dari tanggal referensi.',
-        '- namaTamu: nama tamu/pemesan (bersih tanpa label "Nama:").',
+        'Isi setiap kategori hanya berdasarkan informasi yang terlihat di foto/gambar. Jika tidak ditemukan, isi dengan string kosong "".',
+        'Aturan mapping JSON wajib:',
+        '- tanggal: format YYYY-MM-DD. Jika di foto hanya ada tanggal & bulan tanpa tahun, gunakan tahun dari tanggal referensi. Jika tertulis "besok"/"tomorrow" hitung +1 hari dari tanggal referensi.',
+        '- namaTamu: nama tamu/pemesan bersih tanpa label seperti "Nama:", "Guest Name:", atau "An.".',
         '- nomorTelepon: nomor HP/WA tamu (misal 0812xxxx atau +62812xxxx).',
         '- coverPax: jumlah tamu / pax berupa angka bulat saja sebagai string (misal "6").',
         '- table: pilih salah satu yang paling cocok dari T1 sampai T40, "Vip Small", atau "Vip Large" (contoh: "Table 5" / "Meja 5" -> "T5", "VIP Kecil" -> "Vip Small", "VIP Besar" -> "Vip Large"). Kosongkan "" jika tidak ada nomor meja.',
-        '- jam: format 24 jam HH.MM antara 00.01 - 23.59 (tanpa AM/PM, contoh: "15.00", "19.30"; ubah 7 PM -> "19.00", 12:30 -> "12.30").',
+        '- jam: format 24 jam HH.MM antara 00.01 - 23.59 (tanpa AM/PM, contoh: "15.00", "19.30"; ubah 7 PM / 7 malam -> "19.00", 12:30 -> "12.30").',
         '- waktu: "Lunch" (jam 10.00-15.59 atau tertulis Lunch/Siang), "Dinner" (jam 16.00-23.59 atau tertulis Dinner/Malam), atau "".',
-        '- area: "Smoking" (atau outdoor/smoking) atau "Non Smoking" (atau indoor/AC/non smoking), atau "".',
-        '- pilihanMenu: "On the spot" atau "Menu di awal", atau "".',
+        '- area: "Smoking" (atau outdoor/smoking/teras) atau "Non Smoking" (atau indoor/AC/non smoking/NS), atau "".',
+        '- pilihanMenu: "On the spot" (atau OTS / pesan di tempat) atau "Menu di awal" (atau Pre-order / PO / sudah pesan menu), atau "".',
         `- penerimaReservasi: ${staffHint}`,
         '- guestRequest: permintaan khusus tamu (misal birthday cake, baby chair, dekorasi, alergi, request menu, dll).',
       ].join('\n');
@@ -220,7 +120,7 @@ async function startServer() {
           },
         ],
         system_instruction:
-          'You are an accurate restaurant reservation OCR and data extraction engine. Extract only facts visible in the image and follow the JSON schema strictly.',
+          'You are an accurate restaurant reservation OCR and JSON extraction engine. Read uploaded photos and camera images carefully (including Indonesian/English handwriting and WhatsApp chats) and output strict JSON matching the schema.',
         generation_config: {
           thinking_level: 'low',
         },
@@ -228,107 +128,29 @@ async function startServer() {
         response_format: {
           type: 'text',
           mime_type: 'application/json',
-          schema: {
-            type: 'object',
-            properties: {
-              tanggal: {
-                type: 'string',
-                description: 'Tanggal reservasi format YYYY-MM-DD atau kosong.',
-              },
-              namaTamu: {
-                type: 'string',
-                description: 'Nama tamu atau pemesan.',
-              },
-              nomorTelepon: {
-                type: 'string',
-                description: 'Nomor telepon/WA pemesan.',
-              },
-              coverPax: {
-                type: 'string',
-                description: 'Jumlah pax berupa angka saja, contoh "6".',
-              },
-              table: {
-                type: 'string',
-                description: 'Nomor table (T1-T40, Vip Small, Vip Large) atau kosong.',
-              },
-              jam: {
-                type: 'string',
-                description: 'Jam spesifik 24 jam format HH.MM (00.01 - 23.59) atau kosong.',
-              },
-              waktu: {
-                type: 'string',
-                description: '"Lunch", "Dinner", atau "".',
-              },
-              area: {
-                type: 'string',
-                description: '"Smoking", "Non Smoking", atau "".',
-              },
-              pilihanMenu: {
-                type: 'string',
-                description: '"On the spot", "Menu di awal", atau "".',
-              },
-              penerimaReservasi: {
-                type: 'string',
-                description: 'Nama staff penerima reservasi atau kosong.',
-              },
-              guestRequest: {
-                type: 'string',
-                description: 'Catatan atau permintaan khusus tamu.',
-              },
-            },
-            required: [
-              'tanggal',
-              'namaTamu',
-              'nomorTelepon',
-              'coverPax',
-              'table',
-              'jam',
-              'waktu',
-              'area',
-              'pilihanMenu',
-              'penerimaReservasi',
-              'guestRequest',
-            ],
-          },
+          schema: RESERVASI_JSON_SCHEMA,
         },
       });
 
-      const rawText = interaction.output_text?.trim() || '{}';
-      const parsed = JSON.parse(rawText) as Partial<Record<keyof ExtractedReservasiPayload, unknown>>;
+      const rawText = extractInteractionOutputText(
+        interaction as {
+          output_text?: string;
+          steps?: Array<{
+            type?: string;
+            content?: Array<{ type?: string; text?: string }>;
+          }>;
+        },
+      );
+      const parsedObj = extractJsonFromModelText(rawText) ?? {};
+      const data = normalizeReservasiJsonInput(parsedObj, {
+        referenceDateISO: currentDate,
+        staffOptions,
+      });
 
-      const str = (key: keyof ExtractedReservasiPayload): string =>
-        typeof parsed[key] === 'string' ? (parsed[key] as string).trim() : '';
-
-      const normJam = normalizeJam24h(str('jam'));
-      const normWaktu = normalizeWaktu(str('waktu'), normJam);
-
-      const rawStaff = str('penerimaReservasi');
-      const matchedStaff =
-        rawStaff && staffOptions.length > 0
-          ? staffOptions.find((s) => s.toLowerCase() === rawStaff.toLowerCase()) ||
-            staffOptions.find(
-              (s) =>
-                s.toLowerCase().includes(rawStaff.toLowerCase()) ||
-                rawStaff.toLowerCase().includes(s.toLowerCase()),
-            ) ||
-            rawStaff
-          : rawStaff;
-
-      const data: ExtractedReservasiPayload = {
-        tanggal: normalizeIsoDate(str('tanggal')),
-        namaTamu: str('namaTamu'),
-        nomorTelepon: normalizePhone(str('nomorTelepon')),
-        coverPax: normalizeCover(str('coverPax')),
-        table: normalizeTableChoice(str('table')),
-        jam: normJam,
-        waktu: normWaktu,
-        area: normalizeArea(str('area')),
-        pilihanMenu: normalizeMenuChoice(str('pilihanMenu')),
-        penerimaReservasi: matchedStaff,
-        guestRequest: str('guestRequest'),
-      };
-
-      res.json({ data });
+      res.json({
+        data,
+        rawJson: JSON.stringify(data, null, 2),
+      });
     } catch (err: unknown) {
       if (err instanceof Error && err.message === 'MISSING_API_KEY') {
         res.status(500).json({

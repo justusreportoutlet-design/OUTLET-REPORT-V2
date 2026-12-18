@@ -399,6 +399,7 @@ export function FormDetailView({
   const handleReservasiAutoFill = (payload: {
     date?: string;
     updates: Record<number, string>;
+    replaceEmpty?: boolean;
   }) => {
     setReservasiConflictWarning(null);
     const draftNext = [...valuesRef.current];
@@ -408,8 +409,10 @@ export function FormDetailView({
     }
     for (const [idxStr, val] of Object.entries(payload.updates)) {
       const idx = Number(idxStr);
-      if (Number.isInteger(idx) && idx >= 0 && typeof val === 'string' && val.trim() !== '') {
-        draftNext[idx] = val;
+      if (Number.isInteger(idx) && idx >= 0 && typeof val === 'string') {
+        if (payload.replaceEmpty || val.trim() !== '') {
+          draftNext[idx] = val;
+        }
       }
     }
     const nextDate = payload.date?.trim() ? payload.date.trim() : date;

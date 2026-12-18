@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   AlertTriangle,
+  Braces,
   CalendarDays,
   Camera,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   ImagePlus,
   Loader2,
   MapPin,
@@ -20,6 +23,12 @@ import {
 import type { SubmissionRecord } from '../types/report';
 import { loadAllSubmissions, parseNumericInput } from '../utils/analytics';
 import {
+  createReservasiJsonTemplate,
+  extractJsonFromModelText,
+  normalizeReservasiJsonInput,
+  type ExtractedReservasiPayload,
+} from '../utils/reservasiJson';
+import {
   getManpowerStaffOptions,
   type ManpowerStaffOption,
 } from './ManpowerTableSection';
@@ -30,7 +39,11 @@ interface ReservasiFormFieldsProps {
   date: string;
   editingRecord?: SubmissionRecord | null;
   onChange: (idx: number, val: string) => void;
-  onAutoFill?: (payload: { date?: string; updates: Record<number, string> }) => void;
+  onAutoFill?: (payload: {
+    date?: string;
+    updates: Record<number, string>;
+    replaceEmpty?: boolean;
+  }) => void;
 }
 
 export const RESERVASI_WAKTU_LUNCH = 'Lunch';
@@ -466,7 +479,7 @@ async function prepareImageForUpload(
       el.onerror = () => reject(new Error('Gagal memuat pratinjau foto.'));
       el.src = objectUrl;
     });
-    const maxDim = 1600;
+    const maxDim = 2000;
     const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
     const width = Math.max(1, Math.round(img.width * scale));
     const height = Math.max(1, Math.round(img.height * scale));
@@ -475,8 +488,11 @@ async function prepareImageForUpload(
     canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (ctx) {
+      // Fill white background so transparent PNG screenshots remain crisp when encoded to JPEG
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, width, height);
       ctx.drawImage(img, 0, 0, width, height);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
       const base64 = dataUrl.split(',')[1] ?? '';
       if (base64) {
         return { base64, mimeType: 'image/jpeg', previewUrl: objectUrl };
@@ -526,6 +542,12 @@ export function ReservasiFormFields({
   const [autoFilledLabels, setAutoFilledLabels] = useState<string[]>([]);
   const [autoFillInfoMsg, setAutoFillInfoMsg] = useState<string | null>(null);
   const [lockedTableSkipNote, setLockedTableSkipNote] = useState<string | null>(null);
+  const [showJsonPanel, setShowJsonPanel] = useState(false);
+  const [jsonText, setJsonText] = useState(() =>
+    JSON.stringify(createReservasiJsonTemplate(date), null, 2),
+  );
+  const [jsonError, setJsonError] = useState<string | null>(null);
+  const [jsonCopied, setJsonCopied] = useState(false);
 
   useEffect(() => {
     return () => {
@@ -727,16 +749,187 @@ export function ReservasiFormFields({
     setLockedTableSkipNote(null);
   };
 
+  const applyExtractedPayloadToForm = (
+    d: ExtractedReservasiPayload,
+    options: { replaceEmpty: boolean; emptyMsg: string },
+  ) => {
+    const updates: Record<number, string> = options.replaceEmpty
+      ? {
+          0: '',
+          1: '',
+          2: '',
+          3: '',
+          4: '',
+          5: '',
+          6: '',
+          7: '',
+          8: '',
+          9: '',
+        }
+      : {};
+    const filled: string[] = [];
+    const targetDate = d.tanggal?.trim() || date;
+
+    if (d.tanggal?.trim()) {
+      filled.push(`Tanggal (${d.tanggal.trim()})`);
+    }
+    if (d.namaTamu?.trim()) {
+      updates[0] = d.namaTamu.trim();
+      filled.push('Nama Tamu');
+    }
+    if (d.nomorTelepon?.trim()) {
+      updates[8] = d.nomorTelepon.trim();
+      filled.push('No. Telepon');
+    }
+    if (d.coverPax?.trim()) {
+      updates[3] = d.coverPax.trim();
+      filled.push(`Cover (${d.coverPax.trim()} Pax)`);
+    }
+
+    const parsedPhotoJam = parse24hTime(d.jam);
+    if (parsedPhotoJam.valid) {
+      updates[7] = parsedPhotoJam.formatted;
+      filled.push(`Jam (${parsedPhotoJam.formatted})`);
+      if (parsedPhotoJam.hh >= 10 && parsedPhotoJam.hh <= 15) {
+        updates[2] = RESERVASI_WAKTU_LUNCH;
+      } else if (parsedPhotoJam.hh >= 16 && parsedPhotoJam.hh <= 23) {
+        updates[2] = RESERVASI_WAKTU_DINNER;
+      }
+    }
+    if (!updates[2] && d.waktu?.trim()) {
+      updates[2] = d.waktu.trim();
+    }
+    if (updates[2]) {
+      filled.push(`Waktu (${updates[2]})`);
+    }
+
+    setLockedTableSkipNote(null);
+    if (d.table?.trim()) {
+      const freshLocks = getActiveCheckinTableLocks({
+        records: allRecords,
+        outlet,
+        date: targetDate,
+        nowMs: Date.now(),
+        excludeTs: editingRecord?.ts,
+        excludeId: editingRecord?.id,
+      });
+      const tok = extractTableTokens(d.table)[0] ?? d.table.trim().toLowerCase();
+      const lockInfo = freshLocks.get(tok);
+      if (lockInfo) {
+        setLockedTableSkipNote(
+          `Table ${d.table.trim()} sedang terkunci Check-in 3 jam s/d ${lockInfo.unlockTimeLabel} (${lockInfo.guestName}), silakan pilih table lain.`,
+        );
+      } else {
+        updates[1] = d.table.trim();
+        filled.push(`Table (${d.table.trim()})`);
+      }
+    }
+
+    if (d.area?.trim()) {
+      updates[4] = d.area.trim();
+      filled.push(`Area (${d.area.trim()})`);
+    }
+    if (d.pilihanMenu?.trim()) {
+      updates[9] = d.pilihanMenu.trim();
+      filled.push(`Menu (${d.pilihanMenu.trim()})`);
+    }
+    if (d.penerimaReservasi?.trim()) {
+      updates[6] = d.penerimaReservasi.trim();
+      filled.push(`Penerima (${d.penerimaReservasi.trim()})`);
+    }
+    if (d.guestRequest?.trim()) {
+      updates[5] = d.guestRequest.trim();
+      filled.push('Guest Request');
+    }
+
+    if (onAutoFill) {
+      onAutoFill({
+        date: d.tanggal?.trim() || undefined,
+        updates,
+        replaceEmpty: options.replaceEmpty,
+      });
+    } else {
+      for (const [k, v] of Object.entries(updates)) {
+        if (options.replaceEmpty || v.trim() !== '') {
+          onChange(Number(k), v);
+        }
+      }
+    }
+
+    setJsonText(JSON.stringify(d, null, 2));
+    setJsonError(null);
+    setAutoFilledLabels(filled);
+    setAutoFillInfoMsg(filled.length === 0 ? options.emptyMsg : null);
+  };
+
+  const buildCurrentFormJson = (): ExtractedReservasiPayload => ({
+    tanggal: date,
+    namaTamu: nama.trim(),
+    nomorTelepon: phoneVal.trim(),
+    coverPax: coverVal.trim(),
+    table: tableVal.trim(),
+    jam: jamVal.trim(),
+    waktu: isLunch ? 'Lunch' : isDinner ? 'Dinner' : '',
+    area: isSmoking ? 'Smoking' : isNonSmoking ? 'Non Smoking' : '',
+    pilihanMenu: isMenuOts ? 'On the spot' : isMenuAwal ? 'Menu di awal' : '',
+    penerimaReservasi: penerimaVal.trim(),
+    guestRequest: guestRequestVal.trim(),
+  });
+
+  const handleLoadJsonFromForm = () => {
+    setJsonText(JSON.stringify(buildCurrentFormJson(), null, 2));
+    setJsonError(null);
+  };
+
+  const handleLoadJsonTemplate = () => {
+    setJsonText(JSON.stringify(createReservasiJsonTemplate(date), null, 2));
+    setJsonError(null);
+  };
+
+  const handleCopyJson = async () => {
+    try {
+      await navigator.clipboard.writeText(jsonText);
+      setJsonCopied(true);
+      window.setTimeout(() => setJsonCopied(false), 1800);
+    } catch {
+      setJsonError('Gagal menyalin JSON ke clipboard.');
+    }
+  };
+
+  const handleApplyJsonToForm = () => {
+    const parsedObj = extractJsonFromModelText(jsonText);
+    if (!parsedObj) {
+      setJsonError(
+        'Format JSON tidak valid. Pastikan tanda kurung kurawal { ... } dan tanda kutip "..." sudah benar.',
+      );
+      return;
+    }
+    const normalized = normalizeReservasiJsonInput(parsedObj, {
+      referenceDateISO: date,
+      staffOptions: staffOptions.map((s) => s.name),
+    });
+    setPhotoError(null);
+    applyExtractedPayloadToForm(normalized, {
+      replaceEmpty: true,
+      emptyMsg: 'JSON valid, namun semua nilainya masih kosong.',
+    });
+  };
+
   const handlePhotoSelected = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
+    const isImageByType = !file.type || file.type.startsWith('image/');
+    const isImageByName = /\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(
+      file.name,
+    );
+    if (!isImageByType && !isImageByName) {
       setPhotoError('Pilih file gambar/foto yang valid (JPG, PNG, WEBP).');
       return;
     }
 
     setPhotoError(null);
+    setJsonError(null);
     setAutoFilledLabels([]);
     setAutoFillInfoMsg(null);
     setLockedTableSkipNote(null);
@@ -762,120 +955,36 @@ export function ReservasiFormFields({
         }),
       });
 
-      const payload = (await response.json()) as {
-        data?: {
-          tanggal?: string;
-          namaTamu?: string;
-          nomorTelepon?: string;
-          coverPax?: string;
-          table?: string;
-          jam?: string;
-          waktu?: string;
-          area?: string;
-          pilihanMenu?: string;
-          penerimaReservasi?: string;
-          guestRequest?: string;
+      const responseText = await response.text();
+      let payload: { data?: Record<string, unknown>; error?: string } = {};
+      try {
+        payload = JSON.parse(responseText) as {
+          data?: Record<string, unknown>;
+          error?: string;
         };
-        error?: string;
-      };
+      } catch {
+        throw new Error(
+          response.ok
+            ? 'Respons server bukan format JSON yang valid.'
+            : `Gagal menghubungi pembaca foto (${response.status}).`,
+        );
+      }
 
       if (!response.ok || !payload.data) {
         throw new Error(payload.error || 'Gagal mengekstrak data dari foto.');
       }
 
-      const d = payload.data;
-      const updates: Record<number, string> = {};
-      const filled: string[] = [];
-      const targetDate = d.tanggal?.trim() || date;
+      const normalized = normalizeReservasiJsonInput(payload.data, {
+        referenceDateISO: date,
+        staffOptions: staffOptions.map((s) => s.name),
+      });
 
-      if (d.tanggal?.trim()) {
-        filled.push(`Tanggal (${d.tanggal.trim()})`);
-      }
-      if (d.namaTamu?.trim()) {
-        updates[0] = d.namaTamu.trim();
-        filled.push('Nama Tamu');
-      }
-      if (d.nomorTelepon?.trim()) {
-        updates[8] = d.nomorTelepon.trim();
-        filled.push('No. Telepon');
-      }
-      if (d.coverPax?.trim()) {
-        updates[3] = d.coverPax.trim();
-        filled.push(`Cover (${d.coverPax.trim()} Pax)`);
-      }
-
-      const parsedPhotoJam = parse24hTime(d.jam);
-      if (parsedPhotoJam.valid) {
-        updates[7] = parsedPhotoJam.formatted;
-        filled.push(`Jam (${parsedPhotoJam.formatted})`);
-        if (parsedPhotoJam.hh >= 10 && parsedPhotoJam.hh <= 15) {
-          updates[2] = RESERVASI_WAKTU_LUNCH;
-        } else if (parsedPhotoJam.hh >= 16 && parsedPhotoJam.hh <= 23) {
-          updates[2] = RESERVASI_WAKTU_DINNER;
-        }
-      }
-      if (!updates[2] && d.waktu?.trim()) {
-        updates[2] = d.waktu.trim();
-      }
-      if (updates[2]) {
-        filled.push(`Waktu (${updates[2]})`);
-      }
-
-      if (d.table?.trim()) {
-        const freshLocks = getActiveCheckinTableLocks({
-          records: allRecords,
-          outlet,
-          date: targetDate,
-          nowMs: Date.now(),
-          excludeTs: editingRecord?.ts,
-          excludeId: editingRecord?.id,
-        });
-        const tok = extractTableTokens(d.table)[0] ?? d.table.trim().toLowerCase();
-        const lockInfo = freshLocks.get(tok);
-        if (lockInfo) {
-          setLockedTableSkipNote(
-            `Table ${d.table.trim()} dari foto sedang terkunci Check-in 3 jam s/d ${lockInfo.unlockTimeLabel} (${lockInfo.guestName}), silakan pilih table lain.`,
-          );
-        } else {
-          updates[1] = d.table.trim();
-          filled.push(`Table (${d.table.trim()})`);
-        }
-      }
-
-      if (d.area?.trim()) {
-        updates[4] = d.area.trim();
-        filled.push(`Area (${d.area.trim()})`);
-      }
-      if (d.pilihanMenu?.trim()) {
-        updates[9] = d.pilihanMenu.trim();
-        filled.push(`Menu (${d.pilihanMenu.trim()})`);
-      }
-      if (d.penerimaReservasi?.trim()) {
-        updates[6] = d.penerimaReservasi.trim();
-        filled.push(`Penerima (${d.penerimaReservasi.trim()})`);
-      }
-      if (d.guestRequest?.trim()) {
-        updates[5] = d.guestRequest.trim();
-        filled.push('Guest Request');
-      }
-
-      if (onAutoFill) {
-        onAutoFill({
-          date: d.tanggal?.trim() || undefined,
-          updates,
-        });
-      } else {
-        for (const [k, v] of Object.entries(updates)) {
-          onChange(Number(k), v);
-        }
-      }
-
-      setAutoFilledLabels(filled);
-      if (filled.length === 0) {
-        setAutoFillInfoMsg(
-          'Foto terbaca, namun tidak ditemukan detail reservasi yang jelas. Silakan isi manual atau unggah foto lain.',
-        );
-      }
+      applyExtractedPayloadToForm(normalized, {
+        replaceEmpty: false,
+        emptyMsg:
+          'Foto terbaca menjadi JSON, namun tidak ditemukan detail reservasi yang jelas. Silakan lengkapi JSON/form atau unggah foto lain.',
+      });
+      setShowJsonPanel(true);
     } catch (err: unknown) {
       setPhotoError(
         err instanceof Error ? err.message : 'Gagal membaca foto reservasi.',
@@ -967,6 +1076,19 @@ export function ReservasiFormFields({
               <Camera className="h-4 w-4" />
               Kamera
             </button>
+            <button
+              type="button"
+              onClick={() => setShowJsonPanel((prev) => !prev)}
+              aria-expanded={showJsonPanel}
+              className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
+                showJsonPanel
+                  ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
+                  : 'border-indigo-200 bg-white text-[#1E2A8A] hover:bg-indigo-50'
+              }`}
+            >
+              <Braces className="h-4 w-4" />
+              Data JSON
+            </button>
             {photoPreviewUrl && !uploadingPhoto && (
               <button
                 type="button"
@@ -1037,6 +1159,82 @@ export function ReservasiFormFields({
                   {lockedTableSkipNote}
                 </p>
               )}
+            </div>
+          </div>
+        )}
+
+        {showJsonPanel && (
+          <div className="mt-3 space-y-2.5 border-t border-indigo-100 pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Braces className="h-4 w-4 text-[#6C3BFF]" />
+                <span className="text-xs font-extrabold text-[#1E2A8A]">
+                  JSON Hasil Foto / Kamera &amp; Mapping Form
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleLoadJsonFromForm}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 transition-colors hover:bg-slate-50"
+                >
+                  Ambil dari Form
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLoadJsonTemplate}
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 transition-colors hover:bg-slate-50"
+                >
+                  Template JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyJson}
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-bold text-[#1E2A8A] transition-colors hover:bg-indigo-50"
+                >
+                  {jsonCopied ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {jsonCopied ? 'Tersalin' : 'Salin JSON'}
+                </button>
+              </div>
+            </div>
+
+            <textarea
+              aria-label="Data JSON Reservasi"
+              rows={9}
+              spellCheck={false}
+              value={jsonText}
+              onChange={(e) => {
+                setJsonText(e.target.value);
+                if (jsonError) setJsonError(null);
+              }}
+              className="w-full rounded-xl border border-indigo-200 bg-slate-900 p-3 font-mono text-xs leading-relaxed text-emerald-300 focus:border-[#6C3BFF] focus:outline-none"
+            />
+
+            {jsonError && (
+              <p
+                role="alert"
+                className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700"
+              >
+                {jsonError}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-slate-500">
+                Foto dari upload maupun kamera otomatis dikonversi ke JSON di atas, atau tempel/edit JSON lalu terapkan ke form.
+              </p>
+              <button
+                type="button"
+                onClick={handleApplyJsonToForm}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#1E2A8A] px-4 py-2 text-xs font-extrabold text-white shadow-xs transition-colors hover:bg-[#17206B]"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                Terapkan JSON ke Form
+              </button>
             </div>
           </div>
         )}
