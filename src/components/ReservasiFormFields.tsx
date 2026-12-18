@@ -1,20 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  Braces,
   CalendarDays,
-  Camera,
-  Check,
-  CheckCircle2,
   Clock,
-  Copy,
-  ImagePlus,
-  Loader2,
   MapPin,
   MessageSquareText,
   Phone,
-  Trash2,
-  Upload,
   UserCheck,
   Users,
   Utensils,
@@ -22,16 +13,12 @@ import {
 } from 'lucide-react';
 import type { SubmissionRecord } from '../types/report';
 import { loadAllSubmissions, parseNumericInput } from '../utils/analytics';
-import {
-  createReservasiJsonTemplate,
-  extractJsonFromModelText,
-  normalizeReservasiJsonInput,
-  type ExtractedReservasiPayload,
-} from '../utils/reservasiJson';
+import type { ExtractedReservasiPayload } from '../utils/reservasiJson';
 import {
   getManpowerStaffOptions,
   type ManpowerStaffOption,
 } from './ManpowerTableSection';
+import { ReservasiAiUploadCore } from './ReservasiAiUploadCore';
 
 interface ReservasiFormFieldsProps {
   values: string[];
@@ -50,6 +37,8 @@ export const RESERVASI_WAKTU_LUNCH = 'Lunch';
 export const RESERVASI_WAKTU_DINNER = 'Dinner';
 export const RESERVASI_MENU_OTS = 'On the spot';
 export const RESERVASI_MENU_AWAL = 'Menu di awal';
+export const RESERVASI_KATEGORI_SALES = 'Sales Manager';
+export const RESERVASI_KATEGORI_REGULAR = 'Regular';
 export const RESERVASI_CHECKIN_LOCK_MS = 3 * 60 * 60 * 1000;
 
 export const RESERVASI_TABLE_OPTIONS: string[] = [
@@ -468,56 +457,6 @@ export function findReservasiConflicts(params: {
   return matches;
 }
 
-async function prepareImageForUpload(
-  file: File,
-): Promise<{ base64: string; mimeType: string; previewUrl: string }> {
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Gagal memuat pratinjau foto.'));
-      el.src = objectUrl;
-    });
-    const maxDim = 2000;
-    const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-    const width = Math.max(1, Math.round(img.width * scale));
-    const height = Math.max(1, Math.round(img.height * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      // Fill white background so transparent PNG screenshots remain crisp when encoded to JPEG
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(0, 0, width, height);
-      ctx.drawImage(img, 0, 0, width, height);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
-      const base64 = dataUrl.split(',')[1] ?? '';
-      if (base64) {
-        return { base64, mimeType: 'image/jpeg', previewUrl: objectUrl };
-      }
-    }
-  } catch {
-    // Fallback to raw FileReader below
-  }
-
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(new Error('Gagal membaca file foto.'));
-    reader.readAsDataURL(file);
-  });
-  const commaIdx = dataUrl.indexOf(',');
-  const header = commaIdx >= 0 ? dataUrl.slice(0, commaIdx) : '';
-  const mimeMatch = /^data:([^;]+)/.exec(header);
-  return {
-    base64: commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl,
-    mimeType: mimeMatch?.[1] || file.type || 'image/jpeg',
-    previewUrl: objectUrl,
-  };
-}
-
 export function ReservasiFormFields({
   values,
   outlet,
@@ -533,29 +472,6 @@ export function ReservasiFormFields({
     loadAllSubmissions(),
   );
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const cameraInputRef = useRef<HTMLInputElement>(null);
-  const [uploadingPhoto, setUploadingPhoto] = useState(false);
-  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
-  const [photoFileName, setPhotoFileName] = useState('');
-  const [photoError, setPhotoError] = useState<string | null>(null);
-  const [autoFilledLabels, setAutoFilledLabels] = useState<string[]>([]);
-  const [autoFillInfoMsg, setAutoFillInfoMsg] = useState<string | null>(null);
-  const [lockedTableSkipNote, setLockedTableSkipNote] = useState<string | null>(null);
-  const [showJsonPanel, setShowJsonPanel] = useState(false);
-  const [jsonText, setJsonText] = useState(() =>
-    JSON.stringify(createReservasiJsonTemplate(date), null, 2),
-  );
-  const [jsonError, setJsonError] = useState<string | null>(null);
-  const [jsonCopied, setJsonCopied] = useState(false);
-
-  useEffect(() => {
-    return () => {
-      if (photoPreviewUrl) {
-        URL.revokeObjectURL(photoPreviewUrl);
-      }
-    };
-  }, [photoPreviewUrl]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 15000);
@@ -597,6 +513,7 @@ export function ReservasiFormFields({
   const jamVal = values[7] ?? '';
   const phoneVal = values[8] ?? '';
   const pilihanMenuVal = values[9] ?? '';
+  const kategoriVal = values[13] ?? '';
 
   const dateFormatted = useMemo(() => formatReservasiDateLabel(date), [date]);
   const waktuKind = classifyWaktuReservasi(waktuVal, jamVal);
@@ -607,6 +524,8 @@ export function ReservasiFormFields({
   const isSmoking = areaLower !== '' && !isNonSmoking && areaLower.includes('smoking');
   const isMenuOts = pilihanMenuVal.trim().toLowerCase() === 'on the spot';
   const isMenuAwal = pilihanMenuVal.trim().toLowerCase() === 'menu di awal';
+  const isSalesManager = kategoriVal.trim().toLowerCase() === 'sales manager';
+  const isRegular = kategoriVal.trim().toLowerCase() === 'regular';
 
   const lockedTableMap = useMemo(
     () =>
@@ -737,23 +656,12 @@ export function ReservasiFormFields({
     onChange(5, existing.join(', '));
   };
 
-  const handleClearPhoto = () => {
-    if (photoPreviewUrl) {
-      URL.revokeObjectURL(photoPreviewUrl);
-    }
-    setPhotoPreviewUrl(null);
-    setPhotoFileName('');
-    setPhotoError(null);
-    setAutoFilledLabels([]);
-    setAutoFillInfoMsg(null);
-    setLockedTableSkipNote(null);
-  };
-
-  const applyExtractedPayloadToForm = (
-    d: ExtractedReservasiPayload,
-    options: { replaceEmpty: boolean; emptyMsg: string },
-  ) => {
-    const updates: Record<number, string> = options.replaceEmpty
+  const applySingleAiItemToForm = (payload: {
+    item: ExtractedReservasiPayload;
+    replaceEmpty: boolean;
+  }): { skippedLockedTable?: string } => {
+    const d = payload.item;
+    const updates: Record<number, string> = payload.replaceEmpty
       ? {
           0: '',
           1: '',
@@ -765,31 +673,18 @@ export function ReservasiFormFields({
           7: '',
           8: '',
           9: '',
+          13: '',
         }
       : {};
-    const filled: string[] = [];
     const targetDate = d.tanggal?.trim() || date;
 
-    if (d.tanggal?.trim()) {
-      filled.push(`Tanggal (${d.tanggal.trim()})`);
-    }
-    if (d.namaTamu?.trim()) {
-      updates[0] = d.namaTamu.trim();
-      filled.push('Nama Tamu');
-    }
-    if (d.nomorTelepon?.trim()) {
-      updates[8] = d.nomorTelepon.trim();
-      filled.push('No. Telepon');
-    }
-    if (d.coverPax?.trim()) {
-      updates[3] = d.coverPax.trim();
-      filled.push(`Cover (${d.coverPax.trim()} Pax)`);
-    }
+    if (d.namaTamu?.trim()) updates[0] = d.namaTamu.trim();
+    if (d.nomorTelepon?.trim()) updates[8] = d.nomorTelepon.trim();
+    if (d.coverPax?.trim()) updates[3] = d.coverPax.trim();
 
     const parsedPhotoJam = parse24hTime(d.jam);
     if (parsedPhotoJam.valid) {
       updates[7] = parsedPhotoJam.formatted;
-      filled.push(`Jam (${parsedPhotoJam.formatted})`);
       if (parsedPhotoJam.hh >= 10 && parsedPhotoJam.hh <= 15) {
         updates[2] = RESERVASI_WAKTU_LUNCH;
       } else if (parsedPhotoJam.hh >= 16 && parsedPhotoJam.hh <= 23) {
@@ -799,11 +694,8 @@ export function ReservasiFormFields({
     if (!updates[2] && d.waktu?.trim()) {
       updates[2] = d.waktu.trim();
     }
-    if (updates[2]) {
-      filled.push(`Waktu (${updates[2]})`);
-    }
 
-    setLockedTableSkipNote(null);
+    let skippedLockedTable: string | undefined;
     if (d.table?.trim()) {
       const freshLocks = getActiveCheckinTableLocks({
         records: allRecords,
@@ -814,55 +706,71 @@ export function ReservasiFormFields({
         excludeId: editingRecord?.id,
       });
       const tok = extractTableTokens(d.table)[0] ?? d.table.trim().toLowerCase();
-      const lockInfo = freshLocks.get(tok);
-      if (lockInfo) {
-        setLockedTableSkipNote(
-          `Table ${d.table.trim()} sedang terkunci Check-in 3 jam s/d ${lockInfo.unlockTimeLabel} (${lockInfo.guestName}), silakan pilih table lain.`,
-        );
+      if (freshLocks.has(tok)) {
+        skippedLockedTable = d.table.trim();
       } else {
         updates[1] = d.table.trim();
-        filled.push(`Table (${d.table.trim()})`);
       }
     }
 
-    if (d.area?.trim()) {
-      updates[4] = d.area.trim();
-      filled.push(`Area (${d.area.trim()})`);
-    }
-    if (d.pilihanMenu?.trim()) {
-      updates[9] = d.pilihanMenu.trim();
-      filled.push(`Menu (${d.pilihanMenu.trim()})`);
-    }
-    if (d.penerimaReservasi?.trim()) {
-      updates[6] = d.penerimaReservasi.trim();
-      filled.push(`Penerima (${d.penerimaReservasi.trim()})`);
-    }
-    if (d.guestRequest?.trim()) {
-      updates[5] = d.guestRequest.trim();
-      filled.push('Guest Request');
-    }
+    if (d.area?.trim()) updates[4] = d.area.trim();
+    if (d.pilihanMenu?.trim()) updates[9] = d.pilihanMenu.trim();
+    if (d.kategoriReservasi?.trim()) updates[13] = d.kategoriReservasi.trim();
+    if (d.penerimaReservasi?.trim()) updates[6] = d.penerimaReservasi.trim();
+    if (d.guestRequest?.trim()) updates[5] = d.guestRequest.trim();
 
     if (onAutoFill) {
       onAutoFill({
         date: d.tanggal?.trim() || undefined,
         updates,
-        replaceEmpty: options.replaceEmpty,
+        replaceEmpty: payload.replaceEmpty,
       });
     } else {
       for (const [k, v] of Object.entries(updates)) {
-        if (options.replaceEmpty || v.trim() !== '') {
+        if (payload.replaceEmpty || v.trim() !== '') {
           onChange(Number(k), v);
         }
       }
     }
 
-    setJsonText(JSON.stringify(d, null, 2));
-    setJsonError(null);
-    setAutoFilledLabels(filled);
-    setAutoFillInfoMsg(filled.length === 0 ? options.emptyMsg : null);
+    return { skippedLockedTable };
   };
 
-  const buildCurrentFormJson = (): ExtractedReservasiPayload => ({
+  const checkAiItemLockOrConflict = (
+    item: ExtractedReservasiPayload,
+    targetDate: string,
+    targetOutlet: string,
+  ) => {
+    if (!targetOutlet || !item.table.trim()) {
+      return { conflictMessages: [] };
+    }
+    const conflicts = findReservasiConflicts({
+      records: allRecords,
+      outlet: targetOutlet,
+      date: targetDate,
+      table: item.table,
+      waktu: item.waktu,
+      jam: item.jam,
+      nowMs: Date.now(),
+      excludeTs: editingRecord?.ts,
+      excludeId: editingRecord?.id,
+    });
+    const lockConflict = conflicts.find((c) => c.isCheckinLock);
+    const otherConflicts = conflicts
+      .filter((c) => !c.isCheckinLock)
+      .map(
+        (c) =>
+          `${c.guestName} (${c.pax} Pax · ${c.table} · ${c.waktuDisplay})`,
+      );
+    return {
+      lockedMessage: lockConflict
+        ? `s/d ${lockConflict.unlockTimeLabel} (${lockConflict.guestName})`
+        : undefined,
+      conflictMessages: otherConflicts,
+    };
+  };
+
+  const currentFormSnapshot: ExtractedReservasiPayload = {
     tanggal: date,
     namaTamu: nama.trim(),
     nomorTelepon: phoneVal.trim(),
@@ -872,126 +780,13 @@ export function ReservasiFormFields({
     waktu: isLunch ? 'Lunch' : isDinner ? 'Dinner' : '',
     area: isSmoking ? 'Smoking' : isNonSmoking ? 'Non Smoking' : '',
     pilihanMenu: isMenuOts ? 'On the spot' : isMenuAwal ? 'Menu di awal' : '',
+    kategoriReservasi: isSalesManager
+      ? 'Sales Manager'
+      : isRegular
+        ? 'Regular'
+        : '',
     penerimaReservasi: penerimaVal.trim(),
     guestRequest: guestRequestVal.trim(),
-  });
-
-  const handleLoadJsonFromForm = () => {
-    setJsonText(JSON.stringify(buildCurrentFormJson(), null, 2));
-    setJsonError(null);
-  };
-
-  const handleLoadJsonTemplate = () => {
-    setJsonText(JSON.stringify(createReservasiJsonTemplate(date), null, 2));
-    setJsonError(null);
-  };
-
-  const handleCopyJson = async () => {
-    try {
-      await navigator.clipboard.writeText(jsonText);
-      setJsonCopied(true);
-      window.setTimeout(() => setJsonCopied(false), 1800);
-    } catch {
-      setJsonError('Gagal menyalin JSON ke clipboard.');
-    }
-  };
-
-  const handleApplyJsonToForm = () => {
-    const parsedObj = extractJsonFromModelText(jsonText);
-    if (!parsedObj) {
-      setJsonError(
-        'Format JSON tidak valid. Pastikan tanda kurung kurawal { ... } dan tanda kutip "..." sudah benar.',
-      );
-      return;
-    }
-    const normalized = normalizeReservasiJsonInput(parsedObj, {
-      referenceDateISO: date,
-      staffOptions: staffOptions.map((s) => s.name),
-    });
-    setPhotoError(null);
-    applyExtractedPayloadToForm(normalized, {
-      replaceEmpty: true,
-      emptyMsg: 'JSON valid, namun semua nilainya masih kosong.',
-    });
-  };
-
-  const handlePhotoSelected = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    const isImageByType = !file.type || file.type.startsWith('image/');
-    const isImageByName = /\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(
-      file.name,
-    );
-    if (!isImageByType && !isImageByName) {
-      setPhotoError('Pilih file gambar/foto yang valid (JPG, PNG, WEBP).');
-      return;
-    }
-
-    setPhotoError(null);
-    setJsonError(null);
-    setAutoFilledLabels([]);
-    setAutoFillInfoMsg(null);
-    setLockedTableSkipNote(null);
-    setUploadingPhoto(true);
-
-    try {
-      const prepared = await prepareImageForUpload(file);
-      if (photoPreviewUrl) {
-        URL.revokeObjectURL(photoPreviewUrl);
-      }
-      setPhotoPreviewUrl(prepared.previewUrl);
-      setPhotoFileName(file.name);
-
-      const response = await fetch('/api/reservasi/extract-photo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          imageBase64: prepared.base64,
-          mimeType: prepared.mimeType,
-          currentDate: date,
-          outlet,
-          staffOptions: staffOptions.map((s) => s.name),
-        }),
-      });
-
-      const responseText = await response.text();
-      let payload: { data?: Record<string, unknown>; error?: string } = {};
-      try {
-        payload = JSON.parse(responseText) as {
-          data?: Record<string, unknown>;
-          error?: string;
-        };
-      } catch {
-        throw new Error(
-          response.ok
-            ? 'Respons server bukan format JSON yang valid.'
-            : `Gagal menghubungi pembaca foto (${response.status}).`,
-        );
-      }
-
-      if (!response.ok || !payload.data) {
-        throw new Error(payload.error || 'Gagal mengekstrak data dari foto.');
-      }
-
-      const normalized = normalizeReservasiJsonInput(payload.data, {
-        referenceDateISO: date,
-        staffOptions: staffOptions.map((s) => s.name),
-      });
-
-      applyExtractedPayloadToForm(normalized, {
-        replaceEmpty: false,
-        emptyMsg:
-          'Foto terbaca menjadi JSON, namun tidak ditemukan detail reservasi yang jelas. Silakan lengkapi JSON/form atau unggah foto lain.',
-      });
-      setShowJsonPanel(true);
-    } catch (err: unknown) {
-      setPhotoError(
-        err instanceof Error ? err.message : 'Gagal membaca foto reservasi.',
-      );
-    } finally {
-      setUploadingPhoto(false);
-    }
   };
 
   return (
@@ -1016,229 +811,19 @@ export function ReservasiFormFields({
         </span>
       </div>
 
-      {/* Upload Foto Reservasi -> Auto Isi Data */}
-      <div className="rounded-2xl border border-indigo-200/90 bg-gradient-to-br from-[#EEF2FF]/70 via-white to-sky-50/60 p-4 shadow-2xs">
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          onChange={handlePhotoSelected}
-          className="hidden"
-        />
-        <input
-          ref={cameraInputRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          onChange={handlePhotoSelected}
-          className="hidden"
-        />
-
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#6C3BFF] text-white shadow-xs">
-              {uploadingPhoto ? (
-                <Loader2 className="h-5 w-5 animate-spin" />
-              ) : (
-                <ImagePlus className="h-5 w-5" />
-              )}
-            </div>
-            <div>
-              <p className="text-xs font-extrabold tracking-wide text-[#1E2A8A] uppercase">
-                Upload Foto Reservasi (Auto Isi Data)
-              </p>
-              <p className="mt-0.5 text-xs text-slate-600">
-                Unggah foto catatan booking atau screenshot chat WA — data langsung terisi otomatis sesuai kategorinya.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={uploadingPhoto}
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-[#6C3BFF] px-4 py-2 text-xs font-extrabold text-white shadow-xs transition-colors hover:bg-[#5B2BE8] disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap"
-            >
-              {uploadingPhoto ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Upload className="h-4 w-4" />
-              )}
-              {uploadingPhoto ? 'Membaca Foto...' : 'Upload Foto'}
-            </button>
-            <button
-              type="button"
-              disabled={uploadingPhoto}
-              onClick={() => cameraInputRef.current?.click()}
-              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-indigo-200 bg-white px-3.5 py-2 text-xs font-bold text-[#1E2A8A] transition-colors hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap"
-            >
-              <Camera className="h-4 w-4" />
-              Kamera
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowJsonPanel((prev) => !prev)}
-              aria-expanded={showJsonPanel}
-              className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors whitespace-nowrap ${
-                showJsonPanel
-                  ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
-                  : 'border-indigo-200 bg-white text-[#1E2A8A] hover:bg-indigo-50'
-              }`}
-            >
-              <Braces className="h-4 w-4" />
-              Data JSON
-            </button>
-            {photoPreviewUrl && !uploadingPhoto && (
-              <button
-                type="button"
-                onClick={handleClearPhoto}
-                aria-label="Hapus foto pratinjau"
-                className="inline-flex min-h-[42px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition-colors hover:bg-red-50 hover:text-red-600"
-              >
-                <Trash2 className="h-4 w-4" />
-                Hapus
-              </button>
-            )}
-          </div>
-        </div>
-
-        {(photoPreviewUrl || photoError || autoFilledLabels.length > 0 || autoFillInfoMsg || lockedTableSkipNote) && (
-          <div className="mt-3 flex flex-col gap-2.5 border-t border-indigo-100 pt-3 sm:flex-row sm:items-start">
-            {photoPreviewUrl && (
-              <div className="flex items-center gap-2.5 shrink-0">
-                <img
-                  src={photoPreviewUrl}
-                  alt={photoFileName || 'Foto reservasi'}
-                  className="h-16 w-16 rounded-xl border border-slate-200 object-cover shadow-2xs"
-                />
-                <div className="max-w-[140px] sm:hidden">
-                  <p className="truncate text-[11px] font-semibold text-slate-700">
-                    {photoFileName}
-                  </p>
-                </div>
-              </div>
-            )}
-
-            <div className="flex-1 space-y-1.5 text-xs">
-              {photoFileName && (
-                <p className="hidden text-[11px] font-semibold text-slate-500 sm:block">
-                  File: {photoFileName}
-                </p>
-              )}
-
-              {photoError && (
-                <div
-                  role="alert"
-                  className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700"
-                >
-                  {photoError}
-                </div>
-              )}
-
-              {autoFilledLabels.length > 0 && (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2 text-emerald-950">
-                  <p className="flex items-center gap-1.5 font-extrabold text-emerald-800">
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                    Auto-isi berhasil ({autoFilledLabels.length} kategori):
-                  </p>
-                  <p className="mt-0.5 text-[11px] font-medium text-emerald-800">
-                    {autoFilledLabels.join(' · ')}
-                  </p>
-                </div>
-              )}
-
-              {autoFillInfoMsg && (
-                <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">
-                  {autoFillInfoMsg}
-                </p>
-              )}
-
-              {lockedTableSkipNote && (
-                <p className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-900">
-                  {lockedTableSkipNote}
-                </p>
-              )}
-            </div>
-          </div>
-        )}
-
-        {showJsonPanel && (
-          <div className="mt-3 space-y-2.5 border-t border-indigo-100 pt-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Braces className="h-4 w-4 text-[#6C3BFF]" />
-                <span className="text-xs font-extrabold text-[#1E2A8A]">
-                  JSON Hasil Foto / Kamera &amp; Mapping Form
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleLoadJsonFromForm}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 transition-colors hover:bg-slate-50"
-                >
-                  Ambil dari Form
-                </button>
-                <button
-                  type="button"
-                  onClick={handleLoadJsonTemplate}
-                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 transition-colors hover:bg-slate-50"
-                >
-                  Template JSON
-                </button>
-                <button
-                  type="button"
-                  onClick={handleCopyJson}
-                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-bold text-[#1E2A8A] transition-colors hover:bg-indigo-50"
-                >
-                  {jsonCopied ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-600" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  {jsonCopied ? 'Tersalin' : 'Salin JSON'}
-                </button>
-              </div>
-            </div>
-
-            <textarea
-              aria-label="Data JSON Reservasi"
-              rows={9}
-              spellCheck={false}
-              value={jsonText}
-              onChange={(e) => {
-                setJsonText(e.target.value);
-                if (jsonError) setJsonError(null);
-              }}
-              className="w-full rounded-xl border border-indigo-200 bg-slate-900 p-3 font-mono text-xs leading-relaxed text-emerald-300 focus:border-[#6C3BFF] focus:outline-none"
-            />
-
-            {jsonError && (
-              <p
-                role="alert"
-                className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700"
-              >
-                {jsonError}
-              </p>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[11px] text-slate-500">
-                Foto dari upload maupun kamera otomatis dikonversi ke JSON di atas, atau tempel/edit JSON lalu terapkan ke form.
-              </p>
-              <button
-                type="button"
-                onClick={handleApplyJsonToForm}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#1E2A8A] px-4 py-2 text-xs font-extrabold text-white shadow-xs transition-colors hover:bg-[#17206B]"
-              >
-                <CheckCircle2 className="h-4 w-4" />
-                Terapkan JSON ke Form
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
+      {/* OCR & AI Khusus Upload Data Reservasi */}
+      <ReservasiAiUploadCore
+        mode="form"
+        outlet={outlet}
+        isOutletLocked={Boolean(outlet.trim())}
+        isEditing={Boolean(editingRecord)}
+        date={date}
+        staffOptions={staffOptions}
+        onApplySingleToForm={applySingleAiItemToForm}
+        onBatchSaved={() => setAllRecords(loadAllSubmissions())}
+        checkItemLockOrConflict={checkAiItemLockOrConflict}
+        currentFormSnapshot={currentFormSnapshot}
+      />
 
       {/* Live Conflict Alert */}
       {tableConflicts.length > 0 && (
@@ -1651,6 +1236,50 @@ export function ReservasiFormFields({
               }`}
             >
               Menu di awal
+            </button>
+          </div>
+        </div>
+
+        {/* Kategori Reservasi (Sales Manager / Regular) */}
+        <div className="rounded-xl border border-slate-200/80 bg-[#F4F5F9]/60 p-3.5 sm:col-span-2">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-600">
+              <UserCheck className="h-3.5 w-3.5 text-sky-600" />
+              Kategori Reservasi
+            </span>
+            <span className="text-[11px] font-bold text-slate-700">
+              {kategoriVal.trim() || '-'}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() =>
+                onChange(13, isSalesManager ? '' : RESERVASI_KATEGORI_SALES)
+              }
+              aria-pressed={isSalesManager}
+              className={`min-h-[46px] rounded-xl border px-4 py-2 text-xs font-extrabold transition-colors ${
+                isSalesManager
+                  ? 'border-[#6C3BFF] bg-[#EEF2FF] text-[#1E2A8A] ring-2 ring-[#6C3BFF]/40'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              Sales Manager
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onChange(13, isRegular ? '' : RESERVASI_KATEGORI_REGULAR)
+              }
+              aria-pressed={isRegular}
+              className={`min-h-[46px] rounded-xl border px-4 py-2 text-xs font-extrabold transition-colors ${
+                isRegular
+                  ? 'border-emerald-600 bg-emerald-50 text-emerald-950 ring-2 ring-emerald-500/40'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              Regular
             </button>
           </div>
         </div>

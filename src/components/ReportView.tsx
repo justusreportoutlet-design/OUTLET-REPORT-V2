@@ -16,6 +16,7 @@ import {
   Pencil,
   ShoppingBag,
   Smile,
+  Sparkles,
   Tag,
   Trash2,
   User,
@@ -104,6 +105,7 @@ import {
   downloadAllMenusReportPdf,
   downloadMenuReportPdf,
 } from '../utils/pdfReport';
+import { ReservasiAiUploadModal } from './ReservasiAiUploadModal';
 
 interface ReportViewProps {
   menu: MenuDefinition;
@@ -304,6 +306,7 @@ export function ReportView({
   const [rescheduleDate, setRescheduleDate] = useState<string>('');
   const [rescheduleJam, setRescheduleJam] = useState<string>('');
   const [rescheduleError, setRescheduleError] = useState<string>('');
+  const [showAiReservasiModal, setShowAiReservasiModal] = useState(false);
   const now = useCurrentDayDate();
 
   useEffect(() => {
@@ -447,7 +450,7 @@ export function ReportView({
         if (!isMatch) return item;
         targetOutlet = item.outlet || targetOutlet;
         const nextVals = Array.from(
-          { length: Math.max(13, item.vals?.length ?? 0) },
+          { length: Math.max(14, item.vals?.length ?? 0) },
           (_, idx) => item.vals?.[idx] ?? '',
         );
         let nextDate = item.date;
@@ -1257,7 +1260,7 @@ export function ReportView({
 
   const manpowerRecapTable = useMemo(() => {
     if (!isManPower) return null;
-    const mpSum = getManpowerSummary(outletFilter);
+    const mpSum = getManpowerSummary(outletFilter || defaultOutlet);
     const yr = effectiveToday.getFullYear();
     const mo = effectiveToday.getMonth();
     const monthPrefix = `${yr}-${String(mo + 1).padStart(2, '0')}`;
@@ -1554,6 +1557,10 @@ export function ReportView({
     let smokingPax = 0;
     let nonSmokingCount = 0;
     let nonSmokingPax = 0;
+    let salesManagerCount = 0;
+    let salesManagerPax = 0;
+    let regularCount = 0;
+    let regularPax = 0;
 
     for (const r of filteredRecords) {
       if (getReservasiStatus(r) === 'cancel') continue;
@@ -1563,6 +1570,7 @@ export function ReportView({
       const areaStr = (vals[4] ?? '').trim().toLowerCase();
       const isNonSmoking = areaStr.includes('non');
       const isSmoking = areaStr !== '' && !isNonSmoking && areaStr.includes('smoking');
+      const kategoriLower = (vals[13] ?? '').trim().toLowerCase();
 
       totalCount += 1;
       totalPax += pax;
@@ -1580,6 +1588,13 @@ export function ReportView({
         nonSmokingCount += 1;
         nonSmokingPax += pax;
       }
+      if (kategoriLower.includes('sales')) {
+        salesManagerCount += 1;
+        salesManagerPax += pax;
+      } else if (kategoriLower.includes('regular') || kategoriLower === 'reguler') {
+        regularCount += 1;
+        regularPax += pax;
+      }
     }
 
     return {
@@ -1593,6 +1608,10 @@ export function ReportView({
       smokingPax,
       nonSmokingCount,
       nonSmokingPax,
+      salesManagerCount,
+      salesManagerPax,
+      regularCount,
+      regularPax,
     };
   }, [isReservasi, filteredRecords]);
 
@@ -4642,21 +4661,31 @@ export function ReportView({
                 <h3 className="text-xs font-extrabold tracking-wide text-[#1E2A8A] uppercase">
                   Summary Reservasi
                 </h3>
-                <span className="font-mono text-[11px] font-bold text-sky-700 tabular-nums">
-                  {outletFilter || 'Semua Outlet'} ·{' '}
-                  {dateRange
-                    ? formatDateRangeLabelID(dateRange)
-                    : dateFilter
-                      ? formatReservasiDateLabel(dateFilter).headline
-                      : period === 'tahunan'
-                        ? `Tahun ${effectiveToday.getFullYear()}`
-                        : period === 'mingguan'
-                          ? 'Weekly'
-                          : effectiveToday.toLocaleString('id-ID', {
-                              month: 'long',
-                              year: 'numeric',
-                            })}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowAiReservasiModal(true)}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#6C3BFF] to-[#1E2A8A] px-3 py-1.5 text-[11px] font-extrabold text-white shadow-xs transition-opacity hover:opacity-95 whitespace-nowrap"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    AI Upload Reservasi
+                  </button>
+                  <span className="font-mono text-[11px] font-bold text-sky-700 tabular-nums">
+                    {outletFilter || 'Semua Outlet'} ·{' '}
+                    {dateRange
+                      ? formatDateRangeLabelID(dateRange)
+                      : dateFilter
+                        ? formatReservasiDateLabel(dateFilter).headline
+                        : period === 'tahunan'
+                          ? `Tahun ${effectiveToday.getFullYear()}`
+                          : period === 'mingguan'
+                            ? 'Weekly'
+                            : effectiveToday.toLocaleString('id-ID', {
+                                month: 'long',
+                                year: 'numeric',
+                              })}
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -4711,6 +4740,24 @@ export function ReportView({
                   </p>
                   <p className="mt-1 font-mono text-sm font-extrabold text-emerald-950 tabular-nums">
                     {reservasiSummaryData.nonSmokingCount} Res · {reservasiSummaryData.nonSmokingPax} Pax
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-violet-200/80 bg-violet-50/60 p-3">
+                  <p className="text-[10px] font-bold tracking-wider text-violet-800 uppercase">
+                    Sales Manager
+                  </p>
+                  <p className="mt-1 font-mono text-sm font-extrabold text-violet-950 tabular-nums">
+                    {reservasiSummaryData.salesManagerCount} Res · {reservasiSummaryData.salesManagerPax} Pax
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-sky-200/80 bg-sky-50/60 p-3">
+                  <p className="text-[10px] font-bold tracking-wider text-sky-800 uppercase">
+                    Regular
+                  </p>
+                  <p className="mt-1 font-mono text-sm font-extrabold text-sky-950 tabular-nums">
+                    {reservasiSummaryData.regularCount} Res · {reservasiSummaryData.regularPax} Pax
                   </p>
                 </div>
               </div>
@@ -4773,11 +4820,12 @@ export function ReportView({
                           </p>
                         ) : (
                           <div className="overflow-x-auto rounded-xl border border-sky-200/80 bg-white">
-                            <table className="w-full min-w-[1040px] border-collapse font-sans text-[11px]">
+                            <table className="w-full min-w-[1120px] border-collapse font-sans text-[11px]">
                               <thead>
                                 <tr className="bg-sky-100/80 text-[10px] font-bold tracking-wider text-sky-950 uppercase">
                                   <th className="px-2.5 py-1.5 text-center">NO</th>
                                   <th className="px-2.5 py-1.5 text-left">NAMA TAMU</th>
+                                  <th className="px-2.5 py-1.5 text-left">KATEGORI</th>
                                   <th className="px-2.5 py-1.5 text-left">NO. TELP</th>
                                   <th className="px-2.5 py-1.5 text-left">STAFF INPUT</th>
                                   <th className="px-2.5 py-1.5 text-left">PENERIMA RESERVASI</th>
@@ -4794,6 +4842,7 @@ export function ReportView({
                               <tbody>
                                 {item.dayRecords.map((rec, rIdx) => {
                                   const guestName = rec.vals?.[0]?.trim() || '-';
+                                  const kategoriReservasi = rec.vals?.[13]?.trim() || '-';
                                   const phoneNo = rec.vals?.[8]?.trim() || '-';
                                   const staffInput = rec.submittedByName?.trim() || '-';
                                   const inputTime = new Date(rec.ts).toLocaleTimeString(
@@ -4830,6 +4879,21 @@ export function ReportView({
                                           }`}
                                         >
                                           {guestName}
+                                        </td>
+                                        <td className="px-2.5 py-2 whitespace-nowrap">
+                                          {kategoriReservasi !== '-' ? (
+                                            <span
+                                              className={`inline-block rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                                                kategoriReservasi.toLowerCase().includes('sales')
+                                                  ? 'bg-violet-100 text-violet-800'
+                                                  : 'bg-sky-100 text-sky-800'
+                                              }`}
+                                            >
+                                              {kategoriReservasi}
+                                            </span>
+                                          ) : (
+                                            <span className="text-slate-400">-</span>
+                                          )}
                                         </td>
                                         <td className="px-2.5 py-2 font-mono text-slate-700 tabular-nums whitespace-nowrap">
                                           {phoneNo}
@@ -4936,7 +5000,7 @@ export function ReportView({
                                       </tr>
                                       {isRescheduling && (
                                         <tr className="border-t border-amber-200 bg-amber-50/80">
-                                          <td colSpan={13} className="px-3 py-2.5">
+                                          <td colSpan={14} className="px-3 py-2.5">
                                             <div className="flex flex-wrap items-center gap-2.5">
                                               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900">
                                                 <ArrowRight className="h-3.5 w-3.5 text-amber-600" />
@@ -5401,6 +5465,7 @@ export function ReportView({
                 const jam = item.vals?.[7]?.trim();
                 const phoneNo = item.vals?.[8]?.trim() || '-';
                 const pilihanMenu = item.vals?.[9]?.trim() || '-';
+                const kategoriReservasi = item.vals?.[13]?.trim() || '';
                 const waktuDisp = formatWaktuReservasiDisplay(waktu, jam);
                 const waktuKind = classifyWaktuReservasi(waktu, jam);
                 const areaLower = area.toLowerCase();
@@ -5429,6 +5494,17 @@ export function ReportView({
                           >
                             {guestName}
                           </h2>
+                          {kategoriReservasi && (
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                                kategoriReservasi.toLowerCase().includes('sales')
+                                  ? 'bg-violet-100 text-violet-900'
+                                  : 'bg-sky-100 text-sky-900'
+                              }`}
+                            >
+                              {kategoriReservasi}
+                            </span>
+                          )}
                           <span className="rounded-md bg-sky-100 px-2 py-0.5 font-mono text-[11px] font-extrabold text-sky-900 tabular-nums">
                             {pax > 0 ? `${pax} Pax` : '0 Pax'}
                           </span>
@@ -5786,6 +5862,20 @@ export function ReportView({
           </div>
         )}
       </div>
+
+      {isReservasi && (
+        <ReservasiAiUploadModal
+          open={showAiReservasiModal}
+          initialOutlet={lockedOutlet || outletFilter}
+          isOutletLocked={Boolean(lockedOutlet)}
+          defaultDate={dateFilter || getTodayDateISO(effectiveToday)}
+          onClose={() => setShowAiReservasiModal(false)}
+          onSaved={() => {
+            setRecords(loadReportsForMenu(menu.id));
+            onDataChange?.();
+          }}
+        />
+      )}
     </section>
   );
 }

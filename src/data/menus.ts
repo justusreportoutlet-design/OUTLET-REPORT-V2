@@ -207,6 +207,7 @@ export const MENUS: MenuDefinition[] = [
       { label: 'Status / Remark', placeholder: 'Cancel / Reschedule / Check in' },
       { label: 'Check-in Timestamp', placeholder: 'Timestamp' },
       { label: 'Catatan Remark', placeholder: 'Keterangan status' },
+      { label: 'Kategori Reservasi', placeholder: 'Sales Manager / Regular' },
     ],
   },
   {

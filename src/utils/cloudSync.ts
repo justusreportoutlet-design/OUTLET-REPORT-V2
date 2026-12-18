@@ -128,20 +128,45 @@ export async function loadOutletData(
 
     let manpowerUpdated = false;
     let overtimeUpdated = false;
+    const expectedManpowerKey = `manpower_${outlet}`;
+    const expectedOvertimeKey = `overtime_${outlet}`;
+    const expectedMtdBudgetKey = `mtd_budget_${outlet}`;
     for (const [docId, docVal] of Object.entries(all)) {
-      if (
-        (docId.startsWith('manpower_') ||
-          docId.startsWith('overtime_') ||
-          docId.startsWith('mtd_budget_')) &&
-        typeof docVal.storageKey === 'string' &&
-        docVal.data !== undefined
-      ) {
-        try {
-          localStorage.setItem(docVal.storageKey, JSON.stringify(docVal.data));
-          if (docId.startsWith('manpower_')) manpowerUpdated = true;
-          if (docId.startsWith('overtime_')) overtimeUpdated = true;
-        } catch {
-          // Ignore storage write error
+      if (docVal.data === undefined) continue;
+      if (docId.startsWith('manpower_')) {
+        if (docVal.storageKey === expectedManpowerKey) {
+          try {
+            localStorage.setItem(expectedManpowerKey, JSON.stringify(docVal.data));
+            manpowerUpdated = true;
+          } catch {
+            // Ignore storage write error
+          }
+        }
+        continue;
+      }
+      if (docId.startsWith('overtime_')) {
+        const key =
+          typeof docVal.storageKey === 'string' && docVal.storageKey === expectedOvertimeKey
+            ? expectedOvertimeKey
+            : '';
+        if (key) {
+          try {
+            localStorage.setItem(key, JSON.stringify(docVal.data));
+            overtimeUpdated = true;
+          } catch {
+            // Ignore storage write error
+          }
+        }
+        continue;
+      }
+      if (docId.startsWith('mtd_budget_') && typeof docVal.storageKey === 'string') {
+        const key = docVal.storageKey === expectedMtdBudgetKey ? expectedMtdBudgetKey : docVal.storageKey;
+        if (key && key.endsWith(`_${outlet}`)) {
+          try {
+            localStorage.setItem(key, JSON.stringify(docVal.data));
+          } catch {
+            // Ignore storage write error
+          }
         }
       }
     }
@@ -161,6 +186,101 @@ export async function loadOutletData(
     }
     return {};
   }
+}
+
+export async function loadDashboardOutletData(
+  targetOutletId: string,
+  activeLoggedInOutlet?: string,
+): Promise<void> {
+  const outlet = targetOutletId.trim();
+  if (!auth.currentUser || !outlet || outlet === 'default' || outlet === 'ALL') {
+    return;
+  }
+  const active = activeLoggedInOutlet?.trim() || '';
+  if (active && outlet === active) {
+    await loadOutletData(outlet);
+    return;
+  }
+
+  try {
+    const snap = await getDocs(collection(db, 'outlets', outlet, 'data'));
+    if (snap.empty) return;
+    const all: Record<string, Record<string, unknown>> = {};
+    snap.forEach((d) => {
+      all[d.id] = d.data() as Record<string, unknown>;
+    });
+
+    if (all.v2_data && Array.isArray(all.v2_data.items)) {
+      mergeSubmissionsByOutlet(
+        outlet,
+        all.v2_data.items as SubmissionRecord[],
+      );
+    }
+
+    const arrayKeys = [
+      'data_googleReview',
+      'data_gsi',
+      'data_pettyCash',
+      'data_investor',
+    ] as const;
+    for (const k of arrayKeys) {
+      if (all[k] && Array.isArray(all[k].items)) {
+        mergeArrayStoreByOutlet(
+          k,
+          outlet,
+          all[k].items as Array<{ outlet?: string }>,
+        );
+      }
+    }
+
+    const expectedOvertimeKey = `overtime_${outlet}`;
+    const expectedMtdBudgetKey = `mtd_budget_${outlet}`;
+    let overtimeUpdated = false;
+    for (const [docId, docVal] of Object.entries(all)) {
+      // Strictly never load manpower_* from other outlets into local cache
+      if (docId.startsWith('manpower_') || docVal.data === undefined) continue;
+      if (docId.startsWith('overtime_') && docVal.storageKey === expectedOvertimeKey) {
+        try {
+          localStorage.setItem(expectedOvertimeKey, JSON.stringify(docVal.data));
+          overtimeUpdated = true;
+        } catch {
+          // Ignore storage write error
+        }
+        continue;
+      }
+      if (docId.startsWith('mtd_budget_') && typeof docVal.storageKey === 'string') {
+        const key = docVal.storageKey === expectedMtdBudgetKey ? expectedMtdBudgetKey : docVal.storageKey;
+        if (key && key.endsWith(`_${outlet}`)) {
+          try {
+            localStorage.setItem(key, JSON.stringify(docVal.data));
+          } catch {
+            // Ignore storage write error
+          }
+        }
+      }
+    }
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(CLOUD_DATA_UPDATED_EVENT));
+      if (overtimeUpdated) window.dispatchEvent(new Event('overtime-updated'));
+    }
+  } catch {
+    // Offline or Firestore rules not yet updated for cross-outlet read; keep local cache intact
+  }
+}
+
+export async function loadAllOutletsDashboardData(
+  outlets: readonly string[],
+  activeLoggedInOutlet?: string,
+): Promise<void> {
+  if (!auth.currentUser) return;
+  const active = activeLoggedInOutlet?.trim() || '';
+  const targets = outlets
+    .map((o) => o.trim())
+    .filter((o) => Boolean(o) && o !== active);
+  await Promise.allSettled(
+    targets.map((outlet) => loadDashboardOutletData(outlet, active)),
+  );
 }
 
 export async function saveToCloud(

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from './firebase';
-import { MENUS } from './data/menus';
+import { MENUS, OUTLETS } from './data/menus';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard';
 import { FormDetailView } from './components/FormDetailView';
 import { LoginView } from './components/LoginView';
@@ -21,6 +21,7 @@ import { MenuIcon } from './components/MenuIcon';
 import { loadAllSubmissions } from './utils/analytics';
 import {
   CLOUD_DATA_UPDATED_EVENT,
+  loadAllOutletsDashboardData,
   loadOutletData,
   logoutOutlet,
 } from './utils/cloudSync';
@@ -115,6 +116,7 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, (user) => {
       if (user && session?.outlet) {
         void loadOutletData(session.outlet);
+        void loadAllOutletsDashboardData(OUTLETS, session.outlet);
       }
     });
     return () => {
@@ -129,6 +131,7 @@ export default function App() {
     localStorage.setItem('selectedOutlet', newSession.outlet);
     setSession(newSession);
     refreshRecords();
+    void loadAllOutletsDashboardData(OUTLETS, newSession.outlet);
     setSelectedMenuId(null);
     setEditingRecord(null);
     setDrawerOpen(false);
@@ -137,6 +140,9 @@ export default function App() {
 
   const handleLogout = async () => {
     await logoutOutlet(session?.outlet);
+    if (typeof window !== 'undefined') {
+      delete window._cloudData;
+    }
     localStorage.removeItem(SESSION_STORAGE_KEY);
     localStorage.removeItem('inputOutlet');
     localStorage.removeItem('selectedOutlet');
@@ -467,6 +473,7 @@ export default function App() {
             inputOutlet={session.outlet}
             onOpenDrawer={() => setDrawerOpen(true)}
             onOpenMenuReport={(menuId) => openMenu(menuId, 'laporan')}
+            onDataChange={refreshRecords}
           />
         ) : detailMode === 'input' ? (
           <FormDetailView

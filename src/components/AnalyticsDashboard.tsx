@@ -15,6 +15,7 @@ import {
   Lock,
   Menu,
   Smile,
+  Sparkles,
   Star,
   Store,
   Target,
@@ -53,12 +54,18 @@ import {
   downloadAllMenusReportPdf,
   downloadMenuReportPdf,
 } from '../utils/pdfReport';
+import {
+  loadAllOutletsDashboardData,
+  loadDashboardOutletData,
+} from '../utils/cloudSync';
+import { ReservasiAiUploadModal } from './ReservasiAiUploadModal';
 
 interface AnalyticsDashboardProps {
   records: SubmissionRecord[];
   inputOutlet?: string;
   onOpenDrawer: () => void;
   onOpenMenuReport: (menuId: string) => void;
+  onDataChange?: () => void;
 }
 
 function MetricRow({
@@ -111,6 +118,7 @@ export function AnalyticsDashboard({
   inputOutlet = '',
   onOpenDrawer,
   onOpenMenuReport,
+  onDataChange,
 }: AnalyticsDashboardProps) {
   const [selectedOutlet, setSelectedOutlet] = useState<string>(
     () => inputOutlet.trim() || 'ALL',
@@ -120,6 +128,7 @@ export function AnalyticsDashboard({
     getReportDateFilter(),
   );
   const [copiedWaReservasi, setCopiedWaReservasi] = useState(false);
+  const [showAiReservasiModal, setShowAiReservasiModal] = useState(false);
   const [resNowMs, setResNowMs] = useState<number>(() => Date.now());
   const now = useCurrentDayDate();
 
@@ -155,6 +164,27 @@ export function AnalyticsDashboard({
       window.removeEventListener(REPORT_FILTER_EVENT, syncDateRange);
     };
   }, []);
+
+  const handleSelectOutlet = (next: string) => {
+    setSelectedOutlet(next);
+    setBudgetVersion((v) => v + 1);
+    try {
+      localStorage.setItem(
+        'viewOutlet',
+        next === 'ALL' ? 'Semua Outlet' : next,
+      );
+    } catch {
+      // Ignore storage errors
+    }
+    const loader =
+      next === 'ALL'
+        ? loadAllOutletsDashboardData(outletOptions, inputOutlet)
+        : loadDashboardOutletData(next, inputOutlet);
+    void loader.then(() => {
+      setBudgetVersion((v) => v + 1);
+      onDataChange?.();
+    });
+  };
 
   const formattedDate = useMemo(
     () =>
@@ -395,18 +425,7 @@ export function AnalyticsDashboard({
           <select
             aria-label="Filter outlet"
             value={selectedOutlet}
-            onChange={(e) => {
-              const next = e.target.value;
-              setSelectedOutlet(next);
-              try {
-                localStorage.setItem(
-                  'viewOutlet',
-                  next === 'ALL' ? 'Semua Outlet' : next,
-                );
-              } catch {
-                // Ignore storage errors
-              }
-            }}
+            onChange={(e) => handleSelectOutlet(e.target.value)}
             className="min-h-[40px] rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-xs focus:border-[#6C3BFF] focus:outline-none"
           >
             <option value="ALL">Semua Outlet ({outletOptions.length})</option>
@@ -445,6 +464,48 @@ export function AnalyticsDashboard({
         </div>
       </div>
 
+      {/* Quick Outlet Selector Bar for Cross-Outlet Dashboard Viewing */}
+      <div className="rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-bold tracking-wide text-slate-500 uppercase">
+              <Store className="h-3.5 w-3.5 text-[#1E2A8A]" />
+              Pilih Outlet Dashboard:
+            </span>
+            <button
+              type="button"
+              onClick={() => handleSelectOutlet('ALL')}
+              className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
+                selectedOutlet === 'ALL'
+                  ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
+                  : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              Semua Outlet
+            </button>
+            {outletOptions.map((outlet) => {
+              const isSelected = selectedOutlet === outlet;
+              const isLoggedOutlet = inputOutlet.trim() === outlet;
+              return (
+                <button
+                  key={`dash-outlet-btn-${outlet}`}
+                  type="button"
+                  onClick={() => handleSelectOutlet(outlet)}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
+                    isSelected
+                      ? 'border-[#6C3BFF] bg-[#6C3BFF] text-white'
+                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                  }`}
+                >
+                  {outlet}
+                  {isLoggedOutlet ? ' (Login)' : ''}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
       {inputOutlet.trim() && (
         <div
           id="lockedOutletInfo"
@@ -460,7 +521,7 @@ export function AnalyticsDashboard({
             DASHBOARD: <b id="viewOutletLabel">{activeOutletLabel}</b>
           </span>
           <span className="text-[11px] font-medium text-slate-600">
-            - Default menampilkan outlet login ({inputOutlet.trim()}); gunakan filter outlet untuk melihat outlet lain atau semua outlet
+            - Pilih nama outlet di atas untuk melihat dashboard &amp; data yang sudah diinput oleh outlet tersebut (Data Man Power tetap terpisah per outlet)
           </span>
         </div>
       )}
@@ -1000,6 +1061,14 @@ export function AnalyticsDashboard({
             </span>
             <button
               type="button"
+              onClick={() => setShowAiReservasiModal(true)}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-gradient-to-r from-[#6C3BFF] to-[#1E2A8A] px-3 py-1.5 text-xs font-extrabold text-white shadow-xs transition-opacity hover:opacity-95 whitespace-nowrap shrink-0"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              AI Upload Reservasi
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 const reservasiMenu = MENUS.find((m) => m.id === 'reservasi');
                 if (!reservasiMenu) return;
@@ -1090,6 +1159,7 @@ export function AnalyticsDashboard({
                   <tbody className="divide-y divide-slate-100">
                     {reservasiDashboardData.todayList.map((rec) => {
                       const guestName = rec.vals?.[0]?.trim() || '-';
+                      const kategori = rec.vals?.[13]?.trim() || '';
                       const pax = parseNumericInput(rec.vals?.[3]);
                       const waktuDisp = formatWaktuReservasiDisplay(
                         rec.vals?.[2],
@@ -1104,8 +1174,21 @@ export function AnalyticsDashboard({
                           className={isCancelled ? 'bg-red-50/40 opacity-75' : ''}
                         >
                           <td className="py-2.5 pr-3 font-bold text-slate-900">
-                            <div className={isCancelled ? 'text-red-700 line-through' : ''}>
-                              {guestName}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className={isCancelled ? 'text-red-700 line-through' : ''}>
+                                {guestName}
+                              </span>
+                              {kategori && (
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                    kategori.toLowerCase().includes('sales')
+                                      ? 'bg-violet-100 text-violet-800'
+                                      : 'bg-sky-100 text-sky-800'
+                                  }`}
+                                >
+                                  {kategori}
+                                </span>
+                              )}
                             </div>
                             {renderDashReservasiBadge(rec)}
                             {selectedOutlet === 'ALL' && (
@@ -1167,6 +1250,7 @@ export function AnalyticsDashboard({
                   <tbody className="divide-y divide-slate-100">
                     {reservasiDashboardData.tomorrowList.map((rec) => {
                       const guestName = rec.vals?.[0]?.trim() || '-';
+                      const kategori = rec.vals?.[13]?.trim() || '';
                       const pax = parseNumericInput(rec.vals?.[3]);
                       const waktuDisp = formatWaktuReservasiDisplay(
                         rec.vals?.[2],
@@ -1181,8 +1265,21 @@ export function AnalyticsDashboard({
                           className={isCancelled ? 'bg-red-50/40 opacity-75' : ''}
                         >
                           <td className="py-2.5 pr-3 font-bold text-slate-900">
-                            <div className={isCancelled ? 'text-red-700 line-through' : ''}>
-                              {guestName}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className={isCancelled ? 'text-red-700 line-through' : ''}>
+                                {guestName}
+                              </span>
+                              {kategori && (
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                    kategori.toLowerCase().includes('sales')
+                                      ? 'bg-violet-100 text-violet-800'
+                                      : 'bg-sky-100 text-sky-800'
+                                  }`}
+                                >
+                                  {kategori}
+                                </span>
+                              )}
                             </div>
                             {renderDashReservasiBadge(rec)}
                             {selectedOutlet === 'ALL' && (
@@ -1253,6 +1350,18 @@ export function AnalyticsDashboard({
         <Menu className="h-4 w-4" />
         BUKA MENU (GESER) - INPUT / LAPORAN
       </button>
+
+      <ReservasiAiUploadModal
+        open={showAiReservasiModal}
+        initialOutlet={
+          inputOutlet.trim() ||
+          (selectedOutlet !== 'ALL' ? selectedOutlet : '')
+        }
+        isOutletLocked={Boolean(inputOutlet.trim())}
+        defaultDate={reservasiDashboardData.todayISO}
+        onClose={() => setShowAiReservasiModal(false)}
+        onSaved={() => onDataChange?.()}
+      />
     </div>
   );
 }

@@ -8,6 +8,7 @@ export interface ExtractedReservasiPayload {
   waktu: '' | 'Lunch' | 'Dinner';
   area: '' | 'Smoking' | 'Non Smoking';
   pilihanMenu: '' | 'On the spot' | 'Menu di awal';
+  kategoriReservasi: '' | 'Sales Manager' | 'Regular';
   penerimaReservasi: string;
   guestRequest: string;
 }
@@ -62,6 +63,10 @@ export const RESERVASI_JSON_SCHEMA = {
       type: 'string',
       description: '"On the spot", "Menu di awal", atau "".',
     },
+    kategoriReservasi: {
+      type: 'string',
+      description: '"Sales Manager", "Regular", atau "".',
+    },
     penerimaReservasi: {
       type: 'string',
       description: 'Nama staff penerima reservasi / PIC jika tertulis, atau "".',
@@ -81,9 +86,33 @@ export const RESERVASI_JSON_SCHEMA = {
     'waktu',
     'area',
     'pilihanMenu',
+    'kategoriReservasi',
     'penerimaReservasi',
     'guestRequest',
   ],
+} as const;
+
+export const RESERVASI_BATCH_JSON_SCHEMA = {
+  type: 'object',
+  properties: {
+    ocrText: {
+      type: 'string',
+      description:
+        'Transkrip lengkap seluruh teks hasil OCR yang terbaca verbatim dari foto, kamera, atau PDF sebelum dipetakan ke kategori.',
+    },
+    summary: {
+      type: 'string',
+      description:
+        'Ringkasan singkat Bahasa Indonesia mengenai jumlah dan daftar data reservasi yang berhasil dibaca OCR.',
+    },
+    reservations: {
+      type: 'array',
+      description:
+        'Daftar semua reservasi yang ditemukan dari foto, kamera, PDF, atau teks/chat WhatsApp.',
+      items: RESERVASI_JSON_SCHEMA,
+    },
+  },
+  required: ['ocrText', 'summary', 'reservations'],
 } as const;
 
 export function createReservasiJsonTemplate(
@@ -99,6 +128,7 @@ export function createReservasiJsonTemplate(
     waktu: '',
     area: '',
     pilihanMenu: '',
+    kategoriReservasi: '',
     penerimaReservasi: '',
     guestRequest: '',
   };
@@ -161,7 +191,7 @@ export function normalizeJam24h(raw: string): string {
   const isAm = /\bam\b/.test(lower) || lower.includes('pagi');
   const isSiang = lower.includes('siang');
 
-  const hhmmMatch = /(\d{1,2})\s*[:.]\s*(\d{2})/.exec(lower);
+  const hhmmMatch = /(\d{1,2})\s*[:.;,]\s*(\d{2})/.exec(lower);
   if (hhmmMatch) {
     let hh = Number(hhmmMatch[1]);
     const mm = Number(hhmmMatch[2]);
@@ -276,6 +306,25 @@ export function normalizeMenuChoice(
   return '';
 }
 
+export function normalizeKategoriReservasi(
+  raw: string,
+): '' | 'Sales Manager' | 'Regular' {
+  const lower = (raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!lower) return '';
+  if (
+    lower.includes('sales') ||
+    lower.includes('marketing') ||
+    lower.includes('corporate') ||
+    /\bsm\s*reserv/i.test(lower)
+  ) {
+    return 'Sales Manager';
+  }
+  if (lower.includes('regular') || lower.includes('reguler') || /\breg\b/.test(lower)) {
+    return 'Regular';
+  }
+  return '';
+}
+
 export function normalizePhone(raw: string): string {
   const trimmed = (raw || '').trim();
   if (!trimmed) return '';
@@ -356,13 +405,14 @@ export function normalizeIsoDate(
   const trimmed = (raw || '').trim();
   if (!trimmed) return '';
 
-  const isoDirect = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(trimmed);
+  const isoDirect = /(\d{4})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{1,2})/.exec(trimmed);
   if (isoDirect) {
-    return toValidIso(
+    const valid = toValidIso(
       Number(isoDirect[1]),
       Number(isoDirect[2]),
       Number(isoDirect[3]),
     );
+    if (valid) return valid;
   }
 
   const refMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(
@@ -374,32 +424,42 @@ export function normalizeIsoDate(
   const refYear = refDate.getFullYear();
 
   const lower = trimmed.toLowerCase();
-  if (lower === 'hari ini' || lower === 'today') {
-    return toValidIso(
-      refDate.getFullYear(),
-      refDate.getMonth() + 1,
-      refDate.getDate(),
-    );
-  }
-  if (lower === 'besok' || lower === 'tomorrow') {
-    const tmr = new Date(
-      refDate.getFullYear(),
-      refDate.getMonth(),
-      refDate.getDate() + 1,
-    );
-    return toValidIso(tmr.getFullYear(), tmr.getMonth() + 1, tmr.getDate());
-  }
-  if (lower === 'lusa') {
-    const lusa = new Date(
-      refDate.getFullYear(),
-      refDate.getMonth(),
-      refDate.getDate() + 2,
-    );
-    return toValidIso(lusa.getFullYear(), lusa.getMonth() + 1, lusa.getDate());
+
+  // DD Month YYYY or DD Month YY (e.g. "Sabtu, 19 Desember 2026", "19 Des 26", "18 Dec")
+  const monthNamesPattern = Object.keys(MONTH_NAME_MAP).join('|');
+  const namedDmyRegex = new RegExp(
+    `(\\d{1,2})\\s+(${monthNamesPattern})(?:[,\\s]+(\\d{2,4}))?\\b`,
+    'i',
+  );
+  const namedMatch = namedDmyRegex.exec(lower);
+  if (namedMatch) {
+    const day = Number(namedMatch[1]);
+    const mo = MONTH_NAME_MAP[namedMatch[2].toLowerCase()] ?? 0;
+    let yr = namedMatch[3] ? Number(namedMatch[3]) : refYear;
+    if (yr < 100) yr += 2000;
+    const valid = toValidIso(yr, mo, day);
+    if (valid) return valid;
   }
 
-  // DD/MM/YYYY or DD-MM-YYYY or DD.MM.YYYY (with optional 2-digit or omitted year)
-  const dmyMatch = /(\d{1,2})[/.\-](\d{1,2})(?:[/.\-](\d{2,4}))?/.exec(trimmed);
+  // Month DD, YYYY (e.g. "Dec 19, 2026", "Desember 19")
+  const namedMdyRegex = new RegExp(
+    `\\b(${monthNamesPattern})\\s+(\\d{1,2})(?:[,\\s]+(\\d{2,4}))?\\b`,
+    'i',
+  );
+  const namedMdyMatch = namedMdyRegex.exec(lower);
+  if (namedMdyMatch) {
+    const mo = MONTH_NAME_MAP[namedMdyMatch[1].toLowerCase()] ?? 0;
+    const day = Number(namedMdyMatch[2]);
+    let yr = namedMdyMatch[3] ? Number(namedMdyMatch[3]) : refYear;
+    if (yr < 100) yr += 2000;
+    const valid = toValidIso(yr, mo, day);
+    if (valid) return valid;
+  }
+
+  // DD/MM/YYYY or DD-MM-YYYY or DD.MM.YYYY (with spaces or optional 2-digit/omitted year)
+  const dmyMatch = /(\d{1,2})\s*[/.\-]\s*(\d{1,2})(?:\s*[/.\-]\s*(\d{2,4}))?/.exec(
+    trimmed,
+  );
   if (dmyMatch) {
     const day = Number(dmyMatch[1]);
     const mo = Number(dmyMatch[2]);
@@ -409,14 +469,28 @@ export function normalizeIsoDate(
     if (valid) return valid;
   }
 
-  // DD Month YYYY (e.g. "18 Desember 2026" or "18 Dec")
-  const namedMatch = /(\d{1,2})\s+([a-zA-Z]+)(?:[,\s]+(\d{4}))?/.exec(lower);
-  if (namedMatch) {
-    const day = Number(namedMatch[1]);
-    const mo = MONTH_NAME_MAP[namedMatch[2]] ?? 0;
-    const yr = namedMatch[3] ? Number(namedMatch[3]) : refYear;
-    const valid = toValidIso(yr, mo, day);
-    if (valid) return valid;
+  if (/\b(hari\s+ini|today)\b/.test(lower)) {
+    return toValidIso(
+      refDate.getFullYear(),
+      refDate.getMonth() + 1,
+      refDate.getDate(),
+    );
+  }
+  if (/\b(besok|tomorrow|tmrw|bsk)\b/.test(lower)) {
+    const tmr = new Date(
+      refDate.getFullYear(),
+      refDate.getMonth(),
+      refDate.getDate() + 1,
+    );
+    return toValidIso(tmr.getFullYear(), tmr.getMonth() + 1, tmr.getDate());
+  }
+  if (/\blusa\b/.test(lower)) {
+    const lusa = new Date(
+      refDate.getFullYear(),
+      refDate.getMonth(),
+      refDate.getDate() + 2,
+    );
+    return toValidIso(lusa.getFullYear(), lusa.getMonth() + 1, lusa.getDate());
   }
 
   return '';
@@ -620,6 +694,17 @@ export function normalizeReservasiJsonInput(
     'orderType',
     'order_type',
   ]);
+  const rawKategori = pickAliasValue(recordObj, [
+    'kategoriReservasi',
+    'kategori_reservasi',
+    'kategori',
+    'category',
+    'reservationType',
+    'reservation_type',
+    'jenisReservasi',
+    'jenis_reservasi',
+    'source',
+  ]);
   const rawStaff = pickAliasValue(recordObj, [
     'penerimaReservasi',
     'penerima_reservasi',
@@ -654,7 +739,48 @@ export function normalizeReservasiJsonInput(
     waktu: normWaktu,
     area: normalizeArea(rawArea),
     pilihanMenu: normalizeMenuChoice(rawMenu),
+    kategoriReservasi: normalizeKategoriReservasi(rawKategori),
     penerimaReservasi: matchStaffName(rawStaff, options?.staffOptions ?? []),
     guestRequest: rawRequest,
   };
+}
+
+export function isReservasiPayloadMeaningful(
+  item: ExtractedReservasiPayload,
+): boolean {
+  return Boolean(
+    item.namaTamu.trim() ||
+      item.nomorTelepon.trim() ||
+      item.coverPax.trim() ||
+      item.table.trim() ||
+      item.jam.trim() ||
+      item.guestRequest.trim(),
+  );
+}
+
+export function normalizeReservasiBatchJsonInput(
+  input: unknown,
+  options?: { referenceDateISO?: string; staffOptions?: string[] },
+): ExtractedReservasiPayload[] {
+  let rawList: unknown[] = [];
+
+  if (Array.isArray(input)) {
+    rawList = input;
+  } else if (input && typeof input === 'object') {
+    const obj = input as Record<string, unknown>;
+    if (Array.isArray(obj.reservations)) {
+      rawList = obj.reservations;
+    } else if (Array.isArray(obj.data)) {
+      rawList = obj.data;
+    } else if (Array.isArray(obj.items)) {
+      rawList = obj.items;
+    } else {
+      rawList = [obj];
+    }
+  }
+
+  return rawList
+    .filter((entry) => Boolean(entry && typeof entry === 'object'))
+    .map((entry) => normalizeReservasiJsonInput(entry, options))
+    .filter(isReservasiPayloadMeaningful);
 }

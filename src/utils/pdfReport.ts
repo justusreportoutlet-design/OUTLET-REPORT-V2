@@ -360,6 +360,7 @@ function appendReservasiSection(
       if (includeOutletCol) row.push(rec.outlet || '-');
       row.push(
         vals[0]?.trim() || '-',
+        vals[13]?.trim() || '-',
         vals[8]?.trim() || '-',
         `${parseNumericInput(vals[3])} Pax`,
         vals[1]?.trim() || '-',
@@ -391,6 +392,7 @@ function appendReservasiSection(
     if (includeOutletCol) headCols.push('Outlet');
     headCols.push(
       'Nama Tamu',
+      'Kategori',
       'No. Telp',
       'Cover',
       'Table',
@@ -425,6 +427,7 @@ function appendReservasiSection(
     if (includeOutletCol) headCols.push('Outlet');
     headCols.push(
       'Nama Tamu',
+      'Kategori',
       'No. Telp',
       'Cover',
       'Table',

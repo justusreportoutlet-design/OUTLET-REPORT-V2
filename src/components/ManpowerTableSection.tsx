@@ -18,139 +18,6 @@ export interface ManpowerDataPayload {
   updatedAt?: number;
 }
 
-declare global {
-  interface Window {
-    _manpower?: ManpowerDataPayload;
-  }
-}
-
-const DEFAULT_DEPARTMENTS: ManpowerDepartment[] = [
-  {
-    name: 'SERVICE LEADER',
-    budget: 4,
-    staff: [
-      ['Rheza Sidharta', 'Restaurant Manager'],
-      ['Raju Andriani', 'Restaurant Supervisor'],
-      ['Niken Ayu Kinasih', 'Restaurant Captain'],
-      ['Ahmad Fariz', 'Restaurant Captain'],
-    ],
-  },
-  {
-    name: 'GREETER',
-    budget: 2,
-    staff: [
-      ['Nayla Amelia Putri', 'Greeter'],
-      ['Dea Apriyanti - Trainee', 'Greeter'],
-    ],
-  },
-  {
-    name: 'FB CASHIER',
-    budget: 2,
-    staff: [
-      ['Firda Afifah', 'Cashier'],
-      ['Meylinda Maemunnah', 'Cashier'],
-    ],
-  },
-  {
-    name: 'FOOD CHECKER',
-    budget: 2,
-    staff: [
-      ['Julius', 'Food Checker'],
-      ['Dava Syahputra Rizky', 'Food Checker'],
-    ],
-  },
-  {
-    name: 'SERVER',
-    budget: 5,
-    staff: [
-      ['Muhammad Alif Akbar', 'Waiter'],
-      ['Richie Yanuar', 'Waiter'],
-      ['Firmansyah - Trainee', 'Waiter'],
-      ['Agus Handika - Trainee', 'Waiter'],
-      ['Devi Wul Apriliyani - Trainee', 'Waitress'],
-    ],
-  },
-  {
-    name: 'BAR',
-    budget: 4,
-    staff: [
-      ['Latiful hasym', 'Bar Captain'],
-      ['M.Suci Nasir Fadilah', 'Barista'],
-      ['Ni wayan mayang cana dewi', 'Barista'],
-      ['Rifky', 'Barista'],
-    ],
-  },
-  {
-    name: 'KITCHEN LEADER',
-    budget: 4,
-    staff: [
-      ['Boy Shandi Adhari', 'Sous chef'],
-      ['Tri Sudrajat', 'CDP'],
-      ['Krisna Andika Respati', 'Demi Chef'],
-      ['Rahmat Hidayat', 'Demi Chef'],
-    ],
-  },
-  {
-    name: 'GRILL SECTION',
-    budget: 2,
-    staff: [
-      ['Muhammad Zulfikar', 'Cook'],
-      ['Izhar Padillah', 'Cook'],
-    ],
-  },
-  {
-    name: 'ASIAN SECTION',
-    budget: 3,
-    staff: [
-      ['Shabrina Adelia Putri', 'Cook'],
-      ['Muhamad Baqir', 'Cook'],
-      ['Ratna Ayu', 'Cook'],
-    ],
-  },
-  {
-    name: 'FRYER SECTION',
-    budget: 3,
-    staff: [
-      ['Muhammad Rizki', 'Cook'],
-      ['Edila Putra', 'Cook'],
-      ['Muhammad Faldi', 'Cook'],
-    ],
-  },
-  {
-    name: 'PREPARATION SECTION',
-    budget: 2,
-    staff: [
-      ['Renita Cahyani', 'Cook'],
-      ['Okan Cesar Cornelius', 'Cook'],
-    ],
-  },
-  {
-    name: 'STEWARD',
-    budget: 4,
-    staff: [
-      ['Ayub Ramadhan Aditya', 'Steward'],
-      ['Muhammad Rian Ramdan', 'Steward'],
-      ['Pikri', 'Steward'],
-      ['Fikar Firdaus', 'Steward'],
-    ],
-  },
-  {
-    name: 'PUBLIC AREA',
-    budget: 3,
-    staff: [['EGS', 'PA']],
-  },
-  {
-    name: 'SECURITY',
-    budget: 4,
-    staff: [['EPJ', 'Security']],
-  },
-  {
-    name: 'STORE ADMIN',
-    budget: 1,
-    staff: [['Ferdi sanita', 'Store Admin']],
-  },
-];
-
 type EditableFieldKind =
   | 'dept'
   | 'budget'
@@ -167,26 +34,31 @@ interface EditModalState {
   value: string;
 }
 
-function getStorageKey(outlet?: string): string {
-  const normalized = outlet?.trim();
-  if (normalized) return `manpower_${normalized}`;
-  try {
-    const savedOutlet = localStorage.getItem('inputOutlet')?.trim();
-    return `manpower_${savedOutlet || 'default'}`;
-  } catch {
-    return 'manpower_default';
+function normalizeOutletScope(outlet?: string): string {
+  const trimmed = (outlet ?? '').trim();
+  if (!trimmed) return '';
+  const lower = trimmed.toLowerCase();
+  if (lower === 'all' || lower === 'semua outlet' || lower === 'default') {
+    return '';
   }
+  return trimmed;
+}
+
+function getStorageKey(outlet?: string): string {
+  const normalized = normalizeOutletScope(outlet);
+  return normalized ? `manpower_${normalized}` : '';
 }
 
 export function loadManpowerData(outlet?: string): ManpowerDataPayload {
+  const key = getStorageKey(outlet);
+  if (!key) {
+    return { departments: [] };
+  }
   try {
-    const raw = localStorage.getItem(getStorageKey(outlet));
+    const raw = localStorage.getItem(key);
     if (raw) {
       const parsed = JSON.parse(raw) as ManpowerDataPayload;
       if (parsed && Array.isArray(parsed.departments)) {
-        if (typeof window !== 'undefined') {
-          window._manpower = parsed;
-        }
         return parsed;
       }
     }
@@ -194,16 +66,7 @@ export function loadManpowerData(outlet?: string): ManpowerDataPayload {
     // Ignore storage read errors
   }
 
-  if (typeof window !== 'undefined' && window._manpower?.departments) {
-    return window._manpower;
-  }
-
-  return {
-    departments: DEFAULT_DEPARTMENTS.map((dep) => ({
-      ...dep,
-      staff: dep.staff.map((s) => [...s] as [string, string]),
-    })),
-  };
+  return { departments: [] };
 }
 
 export interface ManpowerStaffOption {
@@ -258,7 +121,12 @@ export function getManpowerSummary(outlet?: string): {
   };
 }
 
-function persistManpowerData(data: ManpowerDataPayload, outlet?: string): ManpowerDataPayload {
+function persistManpowerData(
+  data: ManpowerDataPayload,
+  outlet?: string,
+): ManpowerDataPayload {
+  const normalizedOutlet = normalizeOutletScope(outlet);
+  const key = getStorageKey(normalizedOutlet);
   const activeUser = getActiveSessionUser();
   const stamped: ManpowerDataPayload = {
     ...data,
@@ -266,14 +134,13 @@ function persistManpowerData(data: ManpowerDataPayload, outlet?: string): Manpow
     ...(activeUser.role ? { updatedByRole: activeUser.role } : {}),
     updatedAt: Date.now(),
   };
-  if (typeof window !== 'undefined') {
-    window._manpower = stamped;
+  if (!key || !normalizedOutlet) {
+    return stamped;
   }
   try {
-    const key = getStorageKey(outlet);
     localStorage.setItem(key, JSON.stringify(stamped));
     window.dispatchEvent(new Event('manpower-updated'));
-    void syncLocalObjectStoreToCloud('manpower', key, outlet);
+    void syncLocalObjectStoreToCloud('manpower', key, normalizedOutlet);
   } catch {
     // Ignore storage write errors
   }
@@ -315,18 +182,8 @@ export function ManpowerTableSection({
     };
   }, [outlet]);
 
-  const resolvedOutlet = (() => {
-    if (outlet?.trim()) return outlet.trim();
-    try {
-      return (
-        localStorage.getItem('inputOutlet') ||
-        localStorage.getItem('selectedOutlet') ||
-        'SH ASTHANA KEMANG'
-      );
-    } catch {
-      return 'SH ASTHANA KEMANG';
-    }
-  })();
+  const resolvedOutlet = normalizeOutletScope(outlet);
+  const hasValidOutlet = Boolean(resolvedOutlet);
 
   const departments = data.departments ?? [];
 
@@ -442,14 +299,16 @@ export function ManpowerTableSection({
       };
     });
 
+    if (!resolvedOutlet) return;
     const nextPayload: ManpowerDataPayload = { departments: nextDepts };
     setData(nextPayload);
-    persistManpowerData(nextPayload, outlet);
+    persistManpowerData(nextPayload, resolvedOutlet);
     setEditModal(null);
     showStatus('Disimpan!');
   };
 
   const addManpowerSlotInline = (deptName: string) => {
+    if (!resolvedOutlet) return;
     const nextDepts = departments.map((d) => {
       const clonedStaff = d.staff.map(
         (s) => [...s] as [string, string] | [string, string, string],
@@ -465,11 +324,12 @@ export function ManpowerTableSection({
 
     const nextPayload: ManpowerDataPayload = { departments: nextDepts };
     setData(nextPayload);
-    persistManpowerData(nextPayload, outlet);
+    persistManpowerData(nextPayload, resolvedOutlet);
     showStatus(`Slot ditambah (${deptName})!`);
   };
 
   const deleteManpowerSlot = (deptName: string, staffIndex: number) => {
+    if (!resolvedOutlet) return;
     const nextDepts = departments.map((d) => {
       if (d.name !== deptName) return d;
       return {
@@ -480,21 +340,22 @@ export function ManpowerTableSection({
 
     const nextPayload: ManpowerDataPayload = { departments: nextDepts };
     setData(nextPayload);
-    persistManpowerData(nextPayload, outlet);
+    persistManpowerData(nextPayload, resolvedOutlet);
     showStatus('Slot dihapus!');
   };
 
   const confirmAndDeleteDepartment = () => {
-    if (!confirmDeleteDept) return;
+    if (!confirmDeleteDept || !resolvedOutlet) return;
     const nextDepts = departments.filter((d) => d.name !== confirmDeleteDept);
     const nextPayload: ManpowerDataPayload = { departments: nextDepts };
     setData(nextPayload);
-    persistManpowerData(nextPayload, outlet);
+    persistManpowerData(nextPayload, resolvedOutlet);
     showStatus(`Department ${confirmDeleteDept} dihapus`);
     setConfirmDeleteDept(null);
   };
 
   const handleAddDepartment = () => {
+    if (!resolvedOutlet) return;
     const trimmed = newDeptName.trim().toUpperCase();
     if (!trimmed) return;
     if (departments.some((d) => d.name.toUpperCase() === trimmed)) {
@@ -520,7 +381,7 @@ export function ManpowerTableSection({
       ],
     };
     setData(nextPayload);
-    persistManpowerData(nextPayload, outlet);
+    persistManpowerData(nextPayload, resolvedOutlet);
     setShowAddDeptModal(false);
     setNewDeptName('');
     setNewDeptBudget('0');
@@ -548,9 +409,9 @@ export function ManpowerTableSection({
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div>
           <h3 className="text-sm font-extrabold tracking-wide text-[#1E2A8A] uppercase sm:text-base">
-            MANPOWER - {resolvedOutlet.toUpperCase()}
+            {hasValidOutlet ? `MANPOWER - ${resolvedOutlet.toUpperCase()}` : 'MANPOWER PER OUTLET'}
           </h3>
-          {data.updatedByName && (
+          {data.updatedByName && hasValidOutlet && (
             <p className="mt-0.5 text-[11px] font-semibold text-slate-500">
               Diinput oleh: <span className="text-[#1E2A8A]">{data.updatedByName}</span>
               {data.updatedByRole ? ` (${data.updatedByRole})` : ''}
@@ -558,7 +419,7 @@ export function ManpowerTableSection({
           )}
         </div>
 
-        {editable && (
+        {editable && hasValidOutlet && (
           <div className="flex flex-wrap items-center gap-2">
             {statusMessage && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] px-2.5 py-1 text-[11px] font-bold text-[#166534]">
@@ -583,6 +444,12 @@ export function ManpowerTableSection({
         )}
       </div>
 
+      {!hasValidOutlet ? (
+        <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-4 text-xs font-semibold text-amber-900">
+          Pilih nama outlet terlebih dahulu untuk melihat atau menginput Man Power outlet tersebut. Data Man Power tidak tersambung dengan outlet lain.
+        </div>
+      ) : (
+      <>
       {/* Main Manpower Detail Table */}
       <div className="mt-3 overflow-x-auto">
         <table className="w-full min-w-[680px] border-collapse text-xs">
@@ -616,9 +483,11 @@ export function ManpowerTableSection({
               <tr>
                 <td
                   colSpan={editable ? 7 : 6}
-                  className="border border-slate-200 px-3 py-5 text-center text-xs text-slate-400"
+                  className="border border-slate-200 px-3 py-5 text-center text-xs text-slate-500"
                 >
-                  Belum ada data - Klik + untuk tambah Department
+                  {editable
+                    ? `Belum ada data Man Power untuk outlet ${resolvedOutlet} — Klik + untuk tambah Department & input data staff outlet ini.`
+                    : `Belum ada data Man Power yang diinput untuk outlet ${resolvedOutlet}.`}
                 </td>
               </tr>
             ) : (
@@ -724,10 +593,8 @@ export function ManpowerTableSection({
                   const name = staff[0];
                   const position = staff[1];
                   const customRemark = staff[2];
-                  const isNew = name.includes('Fikar');
-                  const remarkText =
-                    customRemark ??
-                    (isNew ? 'Replacement M.rian Move to Cibubur' : '');
+                  const isNew = false;
+                  const remarkText = customRemark ?? '';
 
                   return (
                     <tr
@@ -965,8 +832,10 @@ export function ManpowerTableSection({
 
       {editable && (
         <p className="mt-2.5 text-[11px] font-medium text-slate-500">
-          + = Tambah kolom Nama baru &amp; ACTUAL +1 &nbsp;|&nbsp; ✕ = Hapus Nama / Department &amp; ACTUAL -1 &nbsp;|&nbsp; Rekap bawah otomatis ikut total Budget &amp; Actual di atas.
+          + = Tambah kolom Nama baru &amp; ACTUAL +1 &nbsp;|&nbsp; ✕ = Hapus Nama / Department &amp; ACTUAL -1 &nbsp;|&nbsp; Data Man Power tersimpan khusus untuk outlet <b>{resolvedOutlet}</b>.
         </p>
+      )}
+      </>
       )}
 
       {/* Modal: Inline Field Editor */}
