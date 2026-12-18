@@ -27,6 +27,7 @@ import {
   formatWaktuReservasiDisplay,
   getReservasiStatus,
 } from '../components/ReservasiFormFields';
+import { loadReservasiShowPhonePref } from './reservasiImageExport';
 
 export interface PdfExportContext {
   menu: MenuDefinition;
@@ -36,6 +37,7 @@ export interface PdfExportContext {
   period: EyeReportPeriod;
   dateFilter?: string;
   dateRange: ReportDateRange | null;
+  includePhone?: boolean;
 }
 
 export interface AllMenusPdfExportContext {
@@ -44,6 +46,7 @@ export interface AllMenusPdfExportContext {
   effectiveToday: Date;
   period?: EyeReportPeriod;
   dateRange: ReportDateRange | null;
+  includePhone?: boolean;
 }
 
 interface PdfDocState {
@@ -369,6 +372,7 @@ function appendReservasiSection(
   allRecords: SubmissionRecord[],
   outletFilter: string,
   effectiveToday: Date,
+  includePhone = true,
 ): void {
   const nowMs = Date.now();
   const todayISO = getTodayDateISO(effectiveToday);
@@ -389,10 +393,9 @@ function appendReservasiSection(
   const buildReservasiHeadCols = (): string[][] => {
     const headCols = ['No'];
     if (includeOutletCol) headCols.push('Outlet');
+    headCols.push('Nama Tamu', 'Kategori Reservasi');
+    if (includePhone) headCols.push('No. Telp');
     headCols.push(
-      'Nama Tamu',
-      'Kategori Reservasi',
-      'No. Telp',
       'Cover',
       'Table',
       'Waktu / Jam',
@@ -410,10 +413,9 @@ function appendReservasiSection(
       const vals = rec.vals ?? [];
       const row: Array<string | number> = [idx + 1];
       if (includeOutletCol) row.push(rec.outlet || '-');
+      row.push(vals[0]?.trim() || '-', normalizeKategoriReservasiLabel(vals[13]));
+      if (includePhone) row.push(vals[8]?.trim() || '-');
       row.push(
-        vals[0]?.trim() || '-',
-        normalizeKategoriReservasiLabel(vals[13]),
-        vals[8]?.trim() || '-',
         `${parseNumericInput(vals[3])} Pax`,
         vals[1]?.trim() || '-',
         formatWaktuReservasiDisplay(vals[2], vals[7]),
@@ -500,7 +502,93 @@ function appendReservasiSection(
         ],
       ]);
     } else {
-      renderAutoTable(state, headCols, buildReservasiRows(dayList));
+      const lunchList = dayList.filter(
+        (r) => classifyWaktuReservasi(r.vals?.[2], r.vals?.[7]) === 'lunch',
+      );
+      const dinnerList = dayList.filter(
+        (r) => classifyWaktuReservasi(r.vals?.[2], r.vals?.[7]) === 'dinner',
+      );
+      const otherList = dayList.filter(
+        (r) => classifyWaktuReservasi(r.vals?.[2], r.vals?.[7]) === 'other',
+      );
+
+      const groupedBody: RowInput[] = [
+        [
+          {
+            content: `LUNCH — ${dayStats.lunchCount} Group Aktif (${dayStats.lunchPax} Pax)`,
+            colSpan: headCols[0].length,
+            styles: {
+              fillColor: [254, 243, 199],
+              textColor: [146, 64, 14],
+              fontStyle: 'bold',
+              halign: 'left',
+            },
+          },
+        ],
+      ];
+
+      if (lunchList.length > 0) {
+        groupedBody.push(...buildReservasiRows(lunchList));
+      } else {
+        groupedBody.push([
+          {
+            content: 'Belum ada reservasi Lunch.',
+            colSpan: headCols[0].length,
+            styles: {
+              halign: 'center',
+              textColor: [100, 116, 139],
+              fontStyle: 'italic',
+            },
+          },
+        ]);
+      }
+
+      groupedBody.push([
+        {
+          content: `DINNER — ${dayStats.dinnerCount} Group Aktif (${dayStats.dinnerPax} Pax)`,
+          colSpan: headCols[0].length,
+          styles: {
+            fillColor: [224, 231, 255],
+            textColor: [55, 48, 163],
+            fontStyle: 'bold',
+            halign: 'left',
+          },
+        },
+      ]);
+
+      if (dinnerList.length > 0) {
+        groupedBody.push(...buildReservasiRows(dinnerList));
+      } else {
+        groupedBody.push([
+          {
+            content: 'Belum ada reservasi Dinner.',
+            colSpan: headCols[0].length,
+            styles: {
+              halign: 'center',
+              textColor: [100, 116, 139],
+              fontStyle: 'italic',
+            },
+          },
+        ]);
+      }
+
+      if (otherList.length > 0) {
+        groupedBody.push([
+          {
+            content: `SESI LAINNYA (${otherList.length} Group)`,
+            colSpan: headCols[0].length,
+            styles: {
+              fillColor: [241, 245, 249],
+              textColor: [51, 65, 85],
+              fontStyle: 'bold',
+              halign: 'left',
+            },
+          },
+        ]);
+        groupedBody.push(...buildReservasiRows(otherList));
+      }
+
+      renderAutoTable(state, headCols, groupedBody);
     }
   }
 }
@@ -540,6 +628,7 @@ function appendMenuSection(
     period: EyeReportPeriod;
     dateFilter: string;
     dateRange: ReportDateRange | null;
+    includePhone?: boolean;
   },
 ): void {
   if (menu.id === 'reservasi') {
@@ -548,6 +637,7 @@ function appendMenuSection(
       ctx.allRecords,
       ctx.outletFilter,
       ctx.effectiveToday,
+      ctx.includePhone ?? loadReservasiShowPhonePref(),
     );
     return;
   }
@@ -1267,6 +1357,7 @@ export function downloadMenuReportPdf(ctx: PdfExportContext): void {
     period: ctx.period,
     dateFilter: ctx.dateFilter || '',
     dateRange: ctx.dateRange,
+    includePhone: ctx.includePhone,
   });
 
   finalizeFooters(state.doc, `OUTLET REPORT V2 · ${ctx.menu.label}`);
@@ -1378,6 +1469,7 @@ export function downloadAllMenusReportPdf(ctx: AllMenusPdfExportContext): void {
       period,
       dateFilter: '',
       dateRange: ctx.dateRange,
+      includePhone: ctx.includePhone,
     });
   }
 

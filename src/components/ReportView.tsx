@@ -7,6 +7,8 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Eye,
+  EyeOff,
   FileDown,
   FilePlus2,
   Files,
@@ -105,6 +107,10 @@ import {
   downloadAllMenusReportPdf,
   downloadMenuReportPdf,
 } from '../utils/pdfReport';
+import {
+  loadReservasiShowPhonePref,
+  saveReservasiShowPhonePref,
+} from '../utils/reservasiImageExport';
 import { ReservasiAiUploadModal } from './ReservasiAiUploadModal';
 
 interface ReportViewProps {
@@ -307,6 +313,9 @@ export function ReportView({
   const [rescheduleJam, setRescheduleJam] = useState<string>('');
   const [rescheduleError, setRescheduleError] = useState<string>('');
   const [showAiReservasiModal, setShowAiReservasiModal] = useState(false);
+  const [showReservasiPhone, setShowReservasiPhone] = useState<boolean>(() =>
+    loadReservasiShowPhonePref(),
+  );
   const now = useCurrentDayDate();
 
   useEffect(() => {
@@ -3025,6 +3034,34 @@ export function ReportView({
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isReservasi && (
+            <button
+              type="button"
+              onClick={() => {
+                const next = !showReservasiPhone;
+                setShowReservasiPhone(next);
+                saveReservasiShowPhonePref(next);
+              }}
+              aria-pressed={showReservasiPhone}
+              title={
+                showReservasiPhone
+                  ? 'No. Telp ditampilkan di laporan HTML / PDF. Klik untuk menyembunyikan.'
+                  : 'Tanpa No. Telp di laporan HTML / PDF. Klik untuk menampilkan.'
+              }
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-extrabold shadow-xs transition-colors whitespace-nowrap shrink-0 ${
+                showReservasiPhone
+                  ? 'border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100'
+                  : 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {showReservasiPhone ? (
+                <Eye className="h-4 w-4" />
+              ) : (
+                <EyeOff className="h-4 w-4" />
+              )}
+              {showReservasiPhone ? 'No. Telp: Tampil' : 'Tanpa No. Telp'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() =>
@@ -3036,6 +3073,7 @@ export function ReportView({
                 period,
                 dateFilter,
                 dateRange,
+                includePhone: showReservasiPhone,
               })
             }
             className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-extrabold text-rose-700 shadow-xs transition-colors hover:bg-rose-100 whitespace-nowrap shrink-0"
@@ -3055,6 +3093,7 @@ export function ReportView({
                 effectiveToday,
                 period,
                 dateRange,
+                includePhone: showReservasiPhone,
               })
             }
             className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-indigo-200 bg-[#EEF2FF] px-3.5 py-2 text-xs font-extrabold text-[#1E2A8A] shadow-xs transition-colors hover:bg-indigo-100 whitespace-nowrap shrink-0"
@@ -4826,7 +4865,9 @@ export function ReportView({
                                   <th className="px-2.5 py-1.5 text-center">NO</th>
                                   <th className="px-2.5 py-1.5 text-left">NAMA TAMU</th>
                                   <th className="px-2.5 py-1.5 text-left">KATEGORI</th>
-                                  <th className="px-2.5 py-1.5 text-left">NO. TELP</th>
+                                  {showReservasiPhone && (
+                                    <th className="px-2.5 py-1.5 text-left">NO. TELP</th>
+                                  )}
                                   <th className="px-2.5 py-1.5 text-left">STAFF INPUT</th>
                                   <th className="px-2.5 py-1.5 text-left">PENERIMA RESERVASI</th>
                                   <th className="px-2.5 py-1.5 text-left">TABLE</th>
@@ -4895,9 +4936,11 @@ export function ReportView({
                                             <span className="text-slate-400">-</span>
                                           )}
                                         </td>
-                                        <td className="px-2.5 py-2 font-mono text-slate-700 tabular-nums whitespace-nowrap">
-                                          {phoneNo}
-                                        </td>
+                                        {showReservasiPhone && (
+                                          <td className="px-2.5 py-2 font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                                            {phoneNo}
+                                          </td>
+                                        )}
                                         <td className="px-2.5 py-2 text-slate-800">
                                           <span className="font-semibold">{staffInput}</span>
                                           <span className="ml-1 font-mono text-[10px] text-slate-400 tabular-nums">
@@ -5000,7 +5043,7 @@ export function ReportView({
                                       </tr>
                                       {isRescheduling && (
                                         <tr className="border-t border-amber-200 bg-amber-50/80">
-                                          <td colSpan={14} className="px-3 py-2.5">
+                                          <td colSpan={showReservasiPhone ? 14 : 13} className="px-3 py-2.5">
                                             <div className="flex flex-wrap items-center gap-2.5">
                                               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-amber-900">
                                                 <ArrowRight className="h-3.5 w-3.5 text-amber-600" />

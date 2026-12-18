@@ -292,13 +292,38 @@ export async function copyReservasiImageToClipboard(dataUrl: string): Promise<bo
   }
 }
 
+const RESERVASI_PHONE_PREF_KEY = 'reservasi_report_show_phone';
+
+export function loadReservasiShowPhonePref(): boolean {
+  try {
+    return localStorage.getItem(RESERVASI_PHONE_PREF_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function saveReservasiShowPhonePref(show: boolean): void {
+  try {
+    localStorage.setItem(RESERVASI_PHONE_PREF_KEY, show ? '1' : '0');
+  } catch {
+    // Ignore storage error
+  }
+}
+
 export function exportReservasiRecapImageAndShare(params: {
   records: SubmissionRecord[];
   selectedOutlet: string;
   effectiveTodayISO: string;
   waText: string;
+  includePhone?: boolean;
 }): ReservasiImageExportResult {
-  const { records, selectedOutlet, effectiveTodayISO, waText } = params;
+  const {
+    records,
+    selectedOutlet,
+    effectiveTodayISO,
+    waText,
+    includePhone = true,
+  } = params;
   const nowMs = Date.now();
   const isAllOutlets = !selectedOutlet || selectedOutlet === 'ALL';
   const outletLabel = isAllOutlets ? 'Semua Outlet' : selectedOutlet;
@@ -338,32 +363,58 @@ export function exportReservasiRecapImageAndShare(params: {
   const scale = 2;
 
   const colDefs = isAllOutlets
-    ? [
-        { label: 'NO', w: 44, align: 'center' as const },
-        { label: 'OUTLET', w: 130, align: 'left' as const },
-        { label: 'NAMA TAMU', w: 170, align: 'left' as const },
-        { label: 'KATEGORI', w: 120, align: 'left' as const },
-        { label: 'COVER', w: 78, align: 'center' as const },
-        { label: 'WAKTU / JAM', w: 124, align: 'left' as const },
-        { label: 'TABLE', w: 80, align: 'left' as const },
-        { label: 'AREA', w: 102, align: 'left' as const },
-        { label: 'NO. TELP', w: 122, align: 'left' as const },
-        { label: 'REQUEST', w: 210, align: 'left' as const },
-        { label: 'REMARK', w: 196, align: 'left' as const },
-      ]
-    : [
-        { label: 'NO', w: 44, align: 'center' as const },
-        { label: 'NAMA TAMU', w: 190, align: 'left' as const },
-        { label: 'KATEGORI', w: 124, align: 'left' as const },
-        { label: 'COVER', w: 78, align: 'center' as const },
-        { label: 'WAKTU / JAM', w: 132, align: 'left' as const },
-        { label: 'TABLE', w: 86, align: 'left' as const },
-        { label: 'AREA', w: 112, align: 'left' as const },
-        { label: 'NO. TELP', w: 126, align: 'left' as const },
-        { label: 'MENU', w: 124, align: 'left' as const },
-        { label: 'REQUEST', w: 188, align: 'left' as const },
-        { label: 'REMARK', w: 172, align: 'left' as const },
-      ];
+    ? includePhone
+      ? [
+          { label: 'NO', w: 44, align: 'center' as const },
+          { label: 'OUTLET', w: 130, align: 'left' as const },
+          { label: 'NAMA TAMU', w: 170, align: 'left' as const },
+          { label: 'KATEGORI', w: 120, align: 'left' as const },
+          { label: 'COVER', w: 78, align: 'center' as const },
+          { label: 'WAKTU / JAM', w: 124, align: 'left' as const },
+          { label: 'TABLE', w: 80, align: 'left' as const },
+          { label: 'AREA', w: 102, align: 'left' as const },
+          { label: 'NO. TELP', w: 122, align: 'left' as const },
+          { label: 'REQUEST', w: 210, align: 'left' as const },
+          { label: 'REMARK', w: 196, align: 'left' as const },
+        ]
+      : [
+          { label: 'NO', w: 44, align: 'center' as const },
+          { label: 'OUTLET', w: 130, align: 'left' as const },
+          { label: 'NAMA TAMU', w: 200, align: 'left' as const },
+          { label: 'KATEGORI', w: 120, align: 'left' as const },
+          { label: 'COVER', w: 78, align: 'center' as const },
+          { label: 'WAKTU / JAM', w: 124, align: 'left' as const },
+          { label: 'TABLE', w: 80, align: 'left' as const },
+          { label: 'AREA', w: 102, align: 'left' as const },
+          { label: 'REQUEST', w: 262, align: 'left' as const },
+          { label: 'REMARK', w: 236, align: 'left' as const },
+        ]
+    : includePhone
+      ? [
+          { label: 'NO', w: 44, align: 'center' as const },
+          { label: 'NAMA TAMU', w: 190, align: 'left' as const },
+          { label: 'KATEGORI', w: 124, align: 'left' as const },
+          { label: 'COVER', w: 78, align: 'center' as const },
+          { label: 'WAKTU / JAM', w: 132, align: 'left' as const },
+          { label: 'TABLE', w: 86, align: 'left' as const },
+          { label: 'AREA', w: 112, align: 'left' as const },
+          { label: 'NO. TELP', w: 126, align: 'left' as const },
+          { label: 'MENU', w: 124, align: 'left' as const },
+          { label: 'REQUEST', w: 188, align: 'left' as const },
+          { label: 'REMARK', w: 172, align: 'left' as const },
+        ]
+      : [
+          { label: 'NO', w: 44, align: 'center' as const },
+          { label: 'NAMA TAMU', w: 220, align: 'left' as const },
+          { label: 'KATEGORI', w: 124, align: 'left' as const },
+          { label: 'COVER', w: 78, align: 'center' as const },
+          { label: 'WAKTU / JAM', w: 132, align: 'left' as const },
+          { label: 'TABLE', w: 86, align: 'left' as const },
+          { label: 'AREA', w: 112, align: 'left' as const },
+          { label: 'MENU', w: 124, align: 'left' as const },
+          { label: 'REQUEST', w: 244, align: 'left' as const },
+          { label: 'REMARK', w: 212, align: 'left' as const },
+        ];
 
   const measureCanvas = document.createElement('canvas');
   const mCtx = measureCanvas.getContext('2d');
@@ -372,85 +423,172 @@ export function exportReservasiRecapImageAndShare(params: {
   }
   mCtx.font = '600 12px Inter, system-ui, -apple-system, sans-serif';
 
-  interface PreparedRow {
-    cells: string[][];
-    isCancelled: boolean;
-    status: string;
-    kategori: string;
-    rowHeight: number;
-  }
+  type PreparedTableItem =
+    | {
+        kind: 'groupHeader';
+        label: string;
+        meta: string;
+        bg: string;
+        textColor: string;
+        borderColor: string;
+        rowHeight: number;
+      }
+    | {
+        kind: 'emptySlot';
+        message: string;
+        rowHeight: number;
+      }
+    | {
+        kind: 'data';
+        cells: string[][];
+        isCancelled: boolean;
+        status: string;
+        kategori: string;
+        zebraIndex: number;
+        rowHeight: number;
+      };
 
   interface PreparedSection {
     section: DateGroupSection;
-    rows: PreparedRow[];
+    items: PreparedTableItem[];
     sectionHeight: number;
   }
 
+  const buildDataRow = (
+    rec: SubmissionRecord,
+    idx: number,
+  ): PreparedTableItem => {
+    const vals = rec.vals ?? [];
+    const guestName = vals[0]?.trim() || '-';
+    const kategori = normalizeKategori(vals[13]);
+    const pax = `${parseNumericInput(vals[3])} Pax`;
+    const waktu = formatWaktuReservasiDisplay(vals[2], vals[7]);
+    const tableNo = vals[1]?.trim() || '-';
+    const area = vals[4]?.trim() || '-';
+    const phone = vals[8]?.trim() || '-';
+    const menuChoice = vals[9]?.trim() || '-';
+    const req = vals[5]?.trim() || '-';
+    const remark = formatRemarkText(rec, nowMs);
+    const status = getReservasiStatus(rec);
+
+    const rawCells = isAllOutlets
+      ? [
+          String(idx + 1),
+          rec.outlet || '-',
+          guestName,
+          kategori,
+          pax,
+          waktu,
+          tableNo,
+          area,
+          ...(includePhone ? [phone] : []),
+          req,
+          remark,
+        ]
+      : [
+          String(idx + 1),
+          guestName,
+          kategori,
+          pax,
+          waktu,
+          tableNo,
+          area,
+          ...(includePhone ? [phone] : []),
+          menuChoice,
+          req,
+          remark,
+        ];
+
+    const wrapped = rawCells.map((val, cIdx) =>
+      wrapText(mCtx, val, colDefs[cIdx].w - 14, 25),
+    );
+    const maxLineCount = Math.max(1, ...wrapped.map((lines) => lines.length));
+    const rowHeight = Math.max(32, maxLineCount * 15 + 14);
+    return {
+      kind: 'data',
+      cells: wrapped,
+      isCancelled: status === 'cancel',
+      status,
+      kategori,
+      zebraIndex: idx,
+      rowHeight,
+    };
+  };
+
   const preparedSections: PreparedSection[] = sections.map((sec) => {
-    const rows: PreparedRow[] = sec.records.map((rec, idx) => {
-      const vals = rec.vals ?? [];
-      const guestName = vals[0]?.trim() || '-';
-      const kategori = normalizeKategori(vals[13]);
-      const pax = `${parseNumericInput(vals[3])} Pax`;
-      const waktu = formatWaktuReservasiDisplay(vals[2], vals[7]);
-      const tableNo = vals[1]?.trim() || '-';
-      const area = vals[4]?.trim() || '-';
-      const phone = vals[8]?.trim() || '-';
-      const menuChoice = vals[9]?.trim() || '-';
-      const req = vals[5]?.trim() || '-';
-      const remark = formatRemarkText(rec, nowMs);
-      const status = getReservasiStatus(rec);
+    const items: PreparedTableItem[] = [];
 
-      const rawCells = isAllOutlets
-        ? [
-            String(idx + 1),
-            rec.outlet || '-',
-            guestName,
-            kategori,
-            pax,
-            waktu,
-            tableNo,
-            area,
-            phone,
-            req,
-            remark,
-          ]
-        : [
-            String(idx + 1),
-            guestName,
-            kategori,
-            pax,
-            waktu,
-            tableNo,
-            area,
-            phone,
-            menuChoice,
-            req,
-            remark,
-          ];
-
-      const wrapped = rawCells.map((val, cIdx) =>
-        wrapText(mCtx, val, colDefs[cIdx].w - 14, 25),
+    if (sec.records.length > 0) {
+      const lunchList = sec.records.filter(
+        (r) => classifyWaktuReservasi(r.vals?.[2], r.vals?.[7]) === 'lunch',
       );
-      const maxLineCount = Math.max(1, ...wrapped.map((lines) => lines.length));
-      const rowHeight = Math.max(32, maxLineCount * 15 + 14);
-      return {
-        cells: wrapped,
-        isCancelled: status === 'cancel',
-        status,
-        kategori,
-        rowHeight,
-      };
-    });
+      const dinnerList = sec.records.filter(
+        (r) => classifyWaktuReservasi(r.vals?.[2], r.vals?.[7]) === 'dinner',
+      );
+      const otherList = sec.records.filter(
+        (r) => classifyWaktuReservasi(r.vals?.[2], r.vals?.[7]) === 'other',
+      );
+
+      items.push({
+        kind: 'groupHeader',
+        label: 'LUNCH',
+        meta: `${sec.lunchCount} Group Aktif · ${sec.lunchPax} Pax`,
+        bg: '#FEF3C7',
+        textColor: '#92400E',
+        borderColor: '#FDE68A',
+        rowHeight: 30,
+      });
+      if (lunchList.length > 0) {
+        lunchList.forEach((rec, idx) => items.push(buildDataRow(rec, idx)));
+      } else {
+        items.push({
+          kind: 'emptySlot',
+          message: 'Belum ada reservasi Lunch.',
+          rowHeight: 34,
+        });
+      }
+
+      items.push({
+        kind: 'groupHeader',
+        label: 'DINNER',
+        meta: `${sec.dinnerCount} Group Aktif · ${sec.dinnerPax} Pax`,
+        bg: '#E0E7FF',
+        textColor: '#3730A3',
+        borderColor: '#C7D2FE',
+        rowHeight: 30,
+      });
+      if (dinnerList.length > 0) {
+        dinnerList.forEach((rec, idx) => items.push(buildDataRow(rec, idx)));
+      } else {
+        items.push({
+          kind: 'emptySlot',
+          message: 'Belum ada reservasi Dinner.',
+          rowHeight: 34,
+        });
+      }
+
+      if (otherList.length > 0) {
+        items.push({
+          kind: 'groupHeader',
+          label: 'SESI LAINNYA',
+          meta: `${otherList.length} Group`,
+          bg: '#F1F5F9',
+          textColor: '#334155',
+          borderColor: '#CBD5E1',
+          rowHeight: 30,
+        });
+        otherList.forEach((rec, idx) => items.push(buildDataRow(rec, idx)));
+      }
+    }
 
     const headerHeight = 48;
     const tableHeadHeight = 32;
     const bodyHeight =
-      rows.length > 0
-        ? rows.reduce((s, r) => s + r.rowHeight, 0)
+      items.length > 0
+        ? items.reduce((s, r) => s + r.rowHeight, 0)
         : 42;
     const sectionHeight = headerHeight + tableHeadHeight + bodyHeight + 18;
-    return { section: sec, rows, sectionHeight };
+    return { section: sec, items, sectionHeight };
   });
 
   const bannerHeight = 88;
@@ -597,22 +735,19 @@ export function exportReservasiRecapImageAndShare(params: {
   y += kpiHeight + 20;
 
   // Date Tables
-  preparedSections.forEach(({ section, rows }) => {
+  preparedSections.forEach(({ section, items }) => {
     const cardTotalH =
-      48 + 32 + (rows.length > 0 ? rows.reduce((s, r) => s + r.rowHeight, 0) : 42);
+      48 + 32 + (items.length > 0 ? items.reduce((s, r) => s + r.rowHeight, 0) : 42);
 
+    ctx.save();
     ctx.fillStyle = '#FFFFFF';
     drawRoundedRect(ctx, marginX, y, innerWidth, cardTotalH, 14);
     ctx.fill();
-    ctx.strokeStyle = '#E2E8F0';
-    ctx.lineWidth = 1;
-    ctx.stroke();
+    ctx.clip();
 
     // Section Title Band
     ctx.fillStyle = '#EEF2FF';
-    drawRoundedRect(ctx, marginX, y, innerWidth, 48, 14);
-    ctx.fill();
-    ctx.fillRect(marginX, y + 34, innerWidth, 14);
+    ctx.fillRect(marginX, y, innerWidth, 48);
 
     ctx.fillStyle = '#1E2A8A';
     ctx.font = '800 14px Inter, system-ui, -apple-system, sans-serif';
@@ -657,7 +792,7 @@ export function exportReservasiRecapImageAndShare(params: {
     ctx.textAlign = 'left';
     ty += 32;
 
-    if (rows.length === 0) {
+    if (items.length === 0) {
       ctx.fillStyle = '#64748B';
       ctx.font = 'italic 12px Inter, system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
@@ -668,10 +803,57 @@ export function exportReservasiRecapImageAndShare(params: {
       );
       ctx.textAlign = 'left';
     } else {
-      rows.forEach((row, rIdx) => {
+      items.forEach((item) => {
+        if (item.kind === 'groupHeader') {
+          ctx.fillStyle = item.bg;
+          ctx.fillRect(marginX, ty, innerWidth, item.rowHeight);
+
+          ctx.strokeStyle = item.borderColor;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(marginX, ty + item.rowHeight);
+          ctx.lineTo(marginX + innerWidth, ty + item.rowHeight);
+          ctx.stroke();
+
+          ctx.fillStyle = item.textColor;
+          ctx.font = '800 11.5px Inter, system-ui, -apple-system, sans-serif';
+          ctx.textAlign = 'left';
+          ctx.fillText(item.label, marginX + 14, ty + 19);
+
+          ctx.font = '700 11px Inter, system-ui, -apple-system, sans-serif';
+          ctx.textAlign = 'right';
+          ctx.fillText(item.meta, width - marginX - 14, ty + 19);
+          ctx.textAlign = 'left';
+
+          ty += item.rowHeight;
+          return;
+        }
+
+        if (item.kind === 'emptySlot') {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(marginX, ty, innerWidth, item.rowHeight);
+
+          ctx.strokeStyle = '#E2E8F0';
+          ctx.lineWidth = 0.8;
+          ctx.beginPath();
+          ctx.moveTo(marginX, ty + item.rowHeight);
+          ctx.lineTo(marginX + innerWidth, ty + item.rowHeight);
+          ctx.stroke();
+
+          ctx.fillStyle = '#64748B';
+          ctx.font = 'italic 11.5px Inter, system-ui, -apple-system, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(item.message, marginX + innerWidth / 2, ty + 21);
+          ctx.textAlign = 'left';
+
+          ty += item.rowHeight;
+          return;
+        }
+
+        const row = item;
         ctx.fillStyle = row.isCancelled
           ? '#FEF2F2'
-          : rIdx % 2 === 1
+          : row.zebraIndex % 2 === 1
             ? '#F8FAFC'
             : '#FFFFFF';
         ctx.fillRect(marginX, ty, innerWidth, row.rowHeight);
@@ -731,6 +913,13 @@ export function exportReservasiRecapImageAndShare(params: {
         ty += row.rowHeight;
       });
     }
+
+    ctx.restore();
+
+    ctx.strokeStyle = '#E2E8F0';
+    ctx.lineWidth = 1;
+    drawRoundedRect(ctx, marginX, y, innerWidth, cardTotalH, 14);
+    ctx.stroke();
 
     y += cardTotalH + 18;
   });

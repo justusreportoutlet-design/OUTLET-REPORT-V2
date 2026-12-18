@@ -10,6 +10,7 @@ import {
   Copy,
   CreditCard,
   Eye,
+  EyeOff,
   ExternalLink,
   FileDown,
   Files,
@@ -64,6 +65,8 @@ import {
   copyPlainTextSyncOrAsync,
   copyReservasiImageToClipboard,
   exportReservasiRecapImageAndShare,
+  loadReservasiShowPhonePref,
+  saveReservasiShowPhonePref,
   type ReservasiImageExportResult,
 } from '../utils/reservasiImageExport';
 import { ReservasiAiUploadModal } from './ReservasiAiUploadModal';
@@ -137,6 +140,9 @@ export function AnalyticsDashboard({
   );
   const [copiedWaReservasi, setCopiedWaReservasi] = useState(false);
   const [copiedHtmlImg, setCopiedHtmlImg] = useState(false);
+  const [showReservasiPhone, setShowReservasiPhone] = useState<boolean>(() =>
+    loadReservasiShowPhonePref(),
+  );
   const [htmlImageExport, setHtmlImageExport] =
     useState<ReservasiImageExportResult | null>(null);
   const [showAiReservasiModal, setShowAiReservasiModal] = useState(false);
@@ -456,6 +462,7 @@ export function AnalyticsDashboard({
                 effectiveToday: resolveEffectiveTodayDate(now, dateRange, ''),
                 period: 'bulanan',
                 dateRange,
+                includePhone: showReservasiPhone,
               })
             }
             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-extrabold text-rose-700 shadow-xs transition-colors hover:bg-rose-100 whitespace-nowrap shrink-0"
@@ -1081,6 +1088,32 @@ export function AnalyticsDashboard({
             <button
               type="button"
               onClick={() => {
+                const next = !showReservasiPhone;
+                setShowReservasiPhone(next);
+                saveReservasiShowPhonePref(next);
+              }}
+              aria-pressed={showReservasiPhone}
+              title={
+                showReservasiPhone
+                  ? 'No. Telp ditampilkan di laporan HTML / PDF. Klik untuk menyembunyikan.'
+                  : 'Tanpa No. Telp di laporan HTML / PDF. Klik untuk menampilkan.'
+              }
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                showReservasiPhone
+                  ? 'border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100'
+                  : 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {showReservasiPhone ? (
+                <Eye className="h-3.5 w-3.5" />
+              ) : (
+                <EyeOff className="h-3.5 w-3.5" />
+              )}
+              {showReservasiPhone ? 'No. Telp' : 'Tanpa Telp'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 const reservasiMenu = MENUS.find((m) => m.id === 'reservasi');
                 if (!reservasiMenu) return;
                 downloadMenuReportPdf({
@@ -1090,6 +1123,7 @@ export function AnalyticsDashboard({
                   effectiveToday: resolveEffectiveTodayDate(now, dateRange, ''),
                   period: 'harian',
                   dateRange,
+                  includePhone: showReservasiPhone,
                 });
               }}
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-100 whitespace-nowrap shrink-0"
@@ -1111,6 +1145,7 @@ export function AnalyticsDashboard({
                   selectedOutlet,
                   effectiveTodayISO: reservasiDashboardData.todayISO,
                   waText,
+                  includePhone: showReservasiPhone,
                 });
                 setHtmlImageExport(res);
               }}
