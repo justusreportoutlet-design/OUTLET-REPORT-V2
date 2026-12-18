@@ -3,10 +3,9 @@ import autoTable from 'jspdf-autotable';
 import { MENUS, OUTLETS, type MenuDefinition } from '../data/menus';
 import type { SubmissionRecord } from '../types/report';
 import {
-  BACKUP_DISCOUNT_VAL_INDEX,
   computeAnalytics,
-  computeBackupDiscountTotals,
   computeOutletPeriodData,
+  extractDailyRevenueDiscountBreakdown,
   formatDateRangeLabelID,
   formatRupiah,
   getReportPeriodBadgeText,
@@ -186,9 +185,13 @@ function renderAutoTable(
   options?: {
     foot?: Array<Array<string | number>>;
     columnStyles?: Record<number, { halign?: 'left' | 'center' | 'right'; cellWidth?: number }>;
+    fontSize?: number;
+    cellPadding?: number;
   },
 ): void {
   ensureSpace(state, 18);
+  const fSize = options?.fontSize ?? 7.5;
+  const cPad = options?.cellPadding ?? 1.8;
   autoTable(state.doc, {
     startY: state.y,
     margin: { left: state.marginX, right: state.marginX, bottom: 14 },
@@ -197,8 +200,8 @@ function renderAutoTable(
     foot: options?.foot,
     showFoot: options?.foot ? 'lastPage' : undefined,
     styles: {
-      fontSize: 7.5,
-      cellPadding: 1.8,
+      fontSize: fSize,
+      cellPadding: cPad,
       textColor: [15, 23, 42],
       lineColor: [226, 232, 240],
       lineWidth: 0.2,
@@ -208,13 +211,13 @@ function renderAutoTable(
       fillColor: [30, 42, 138],
       textColor: [255, 255, 255],
       fontStyle: 'bold',
-      fontSize: 7.5,
+      fontSize: fSize,
     },
     footStyles: {
       fillColor: [238, 242, 255],
       textColor: [30, 42, 138],
       fontStyle: 'bold',
-      fontSize: 7.5,
+      fontSize: fSize,
     },
     alternateRowStyles: {
       fillColor: [248, 250, 252],
@@ -506,53 +509,58 @@ function appendMenuSection(
       ctx.effectiveToday,
       ctx.dateRange,
     );
-    addSectionHeading(
-      state,
-      'DAILY REVENUE',
-      `${filtered.length} Data · MTD Rev ${formatRupiah(analytics.mtdRevenue)}`,
+    const sortedDaily = [...filtered].sort(
+      (a, b) => (a.date || '').localeCompare(b.date || '') || a.ts - b.ts,
     );
-    addSummaryLine(
-      state,
-      `MTD Revenue: ${formatRupiah(analytics.mtdRevenue)}  |  MTD Budget: ${formatRupiah(analytics.mtdBudget)}  |  Forecast: ${formatRupiah(analytics.mtdForecastRevenue)}  |  MTD Cover: ${analytics.mtdCover} Pax  |  Avg Spend: ${formatRupiah(analytics.mtdAvgCheck)}`,
-    );
-    if (filtered.length === 0) {
-      addSummaryLine(state, 'Belum ada data Daily Revenue pada periode ini.');
-      return;
-    }
 
     let sumLunchRev = 0;
     let sumLunchCov = 0;
+    let sumLunchDisc = 0;
     let sumDinnerRev = 0;
     let sumDinnerCov = 0;
+    let sumDinnerDisc = 0;
     let sumTotalRev = 0;
     let sumTotalCov = 0;
     let sumTotalDisc = 0;
     let sumPatty = 0;
     let sumSetor = 0;
 
-    const body = filtered.map((r, idx) => {
+    const body = sortedDaily.map((r, idx) => {
       const vals = r.vals ?? [];
       const target = parseNumericInput(vals[0]);
       const lRev = parseNumericInput(vals[1]);
       const lCov = parseNumericInput(vals[2]);
-      const lDsc = parseNumericInput(vals[3]);
-      const dRev = parseNumericInput(vals[4]);
-      const dCov = parseNumericInput(vals[5]);
-      const dDsc = parseNumericInput(vals[6]);
-      const cRev = parseNumericInput(vals[11]);
-      const cCov = parseNumericInput(vals[12]);
-      const cDsc = parseNumericInput(vals[13]);
-      const backup = computeBackupDiscountTotals(vals[BACKUP_DISCOUNT_VAL_INDEX]);
-      const totRev = cRev > 0 ? cRev : lRev + dRev;
-      const totCov = cCov > 0 ? cCov : lCov + dCov;
-      const totDisc = Math.max(0, (cDsc > 0 ? cDsc : lDsc + dDsc) - backup.closingTotal);
+      const closingRev = parseNumericInput(vals[11]);
+      const closingCov = parseNumericInput(vals[12]);
+
+      const dRev =
+        (vals[4] ?? '').trim() !== ''
+          ? parseNumericInput(vals[4])
+          : closingRev > 0
+            ? Math.max(0, closingRev - lRev)
+            : 0;
+      const dCov =
+        (vals[5] ?? '').trim() !== ''
+          ? parseNumericInput(vals[5])
+          : closingCov > 0
+            ? Math.max(0, closingCov - lCov)
+            : 0;
+
+      const discBreakdown = extractDailyRevenueDiscountBreakdown(r);
+      const lDisc = discBreakdown.lunchTotal;
+      const dDisc = discBreakdown.dinnerTotal;
+      const totRev = closingRev > 0 ? closingRev : lRev + dRev;
+      const totCov = closingCov > 0 ? closingCov : lCov + dCov;
+      const totDisc = discBreakdown.total;
       const patty = parseNumericInput(vals[7]);
       const setor = parseNumericInput(vals[8]);
 
       sumLunchRev += lRev;
       sumLunchCov += lCov;
+      sumLunchDisc += lDisc;
       sumDinnerRev += dRev;
       sumDinnerCov += dCov;
+      sumDinnerDisc += dDisc;
       sumTotalRev += totRev;
       sumTotalCov += totCov;
       sumTotalDisc += totDisc;
@@ -565,8 +573,10 @@ function appendMenuSection(
         formatRupiah(target),
         formatRupiah(lRev),
         `${lCov} Pax`,
+        formatRupiah(lDisc),
         formatRupiah(dRev),
         `${dCov} Pax`,
+        formatRupiah(dDisc),
         formatRupiah(totRev),
         `${totCov} Pax`,
         formatRupiah(totDisc),
@@ -577,30 +587,48 @@ function appendMenuSection(
       return row;
     });
 
+    addSectionHeading(
+      state,
+      'DAILY REVENUE',
+      `${sortedDaily.length} Data · MTD Rev ${formatRupiah(analytics.mtdRevenue)} · Total Disc ${formatRupiah(sumTotalDisc)}`,
+    );
+    addSummaryLine(
+      state,
+      `MTD Revenue: ${formatRupiah(analytics.mtdRevenue)}  |  MTD Budget: ${formatRupiah(analytics.mtdBudget)}  |  Forecast: ${formatRupiah(analytics.mtdForecastRevenue)}  |  MTD Cover: ${analytics.mtdCover} Pax  |  Avg Spend: ${formatRupiah(analytics.mtdAvgCheck)}  |  Total Discount Periode: ${formatRupiah(sumTotalDisc)}`,
+    );
+    if (sortedDaily.length === 0) {
+      addSummaryLine(state, 'Belum ada data Daily Revenue pada periode ini.');
+      return;
+    }
+
     const head = ['No', 'Tanggal'];
     if (includeOutletCol) head.push('Outlet');
     head.push(
       'Target',
       'Lunch Rev',
-      'Lunch Cov',
+      'L. Cov',
+      'Lunch Disc',
       'Dinner Rev',
-      'Dinner Cov',
+      'D. Cov',
+      'Dinner Disc',
       'Total Rev',
-      'Total Cov',
+      'Tot Cov',
       'Total Disc',
       'Patty Cash',
       'Setor Tunai',
       'Notes',
     );
 
-    const foot: Array<string | number> = ['TOTAL', `${filtered.length} Hari`];
+    const foot: Array<string | number> = ['TOTAL', `${sortedDaily.length} Hari`];
     if (includeOutletCol) foot.push('-');
     foot.push(
       '-',
       formatRupiah(sumLunchRev),
       `${sumLunchCov} Pax`,
+      formatRupiah(sumLunchDisc),
       formatRupiah(sumDinnerRev),
       `${sumDinnerCov} Pax`,
+      formatRupiah(sumDinnerDisc),
       formatRupiah(sumTotalRev),
       `${sumTotalCov} Pax`,
       formatRupiah(sumTotalDisc),
@@ -609,7 +637,210 @@ function appendMenuSection(
       '-',
     );
 
-    renderAutoTable(state, [head], body, { foot: [foot] });
+    renderAutoTable(state, [head], body, {
+      foot: [foot],
+      fontSize: 6.5,
+      cellPadding: 1.4,
+    });
+
+    // Rekap Discount Lengkap (CEO, Investor, Justus Member, DBS, Mega, Banking Programs, Backup/Custom Discounts)
+    const normalizeKey = (val: string) =>
+      val.trim().replace(/\s+/g, ' ').toLowerCase();
+    const bankCols: string[] = [];
+    const seenBankKeys = new Set<string>();
+    const backupCols: string[] = [];
+    const seenBackupKeys = new Set<string>();
+
+    for (const r of sortedDaily) {
+      const bd = extractDailyRevenueDiscountBreakdown(r);
+      for (const bk of bd.bankDiscounts) {
+        if (
+          bk.discClosing > 0 ||
+          bk.coverClosing > 0 ||
+          bk.hasDiscLunch ||
+          bk.hasDiscClosing
+        ) {
+          const k = normalizeKey(bk.bankName);
+          if (!seenBankKeys.has(k)) {
+            seenBankKeys.add(k);
+            bankCols.push(bk.bankName);
+          }
+        }
+      }
+      for (const bItem of bd.backupDiscounts) {
+        if (bItem.closing > 0 || bItem.hasLunch || bItem.hasClosing) {
+          const k = normalizeKey(bItem.name);
+          if (!seenBackupKeys.has(k)) {
+            seenBackupKeys.add(k);
+            backupCols.push(bItem.name);
+          }
+        }
+      }
+    }
+
+    let totalCeo = 0;
+    let totalInvestor = 0;
+    let totalJustus = 0;
+    let totalDbs = 0;
+    let totalMega = 0;
+    const totalBanks = bankCols.map(() => 0);
+    const totalBankCovers = bankCols.map(() => 0);
+    const totalBackups = backupCols.map(() => 0);
+    let grandTotalDisc = 0;
+    let legacySatisfactionDisc = 0;
+
+    const discBody = sortedDaily.map((r, idx) => {
+      const bd = extractDailyRevenueDiscountBreakdown(r);
+      legacySatisfactionDisc += parseNumericInput(r.vals?.[51]);
+
+      totalCeo += bd.ceo;
+      totalInvestor += bd.investor;
+      totalJustus += bd.justusMember;
+      totalDbs += bd.dbs;
+      totalMega += bd.mega;
+      grandTotalDisc += bd.total;
+
+      const bankMap = new Map<string, { amount: number; cover: number }>();
+      for (const bk of bd.bankDiscounts) {
+        const k = normalizeKey(bk.bankName);
+        const prev = bankMap.get(k) ?? { amount: 0, cover: 0 };
+        bankMap.set(k, {
+          amount: prev.amount + bk.discClosing,
+          cover: prev.cover + bk.coverClosing,
+        });
+      }
+      const backupMap = new Map<string, number>();
+      for (const bItem of bd.backupDiscounts) {
+        const k = normalizeKey(bItem.name);
+        backupMap.set(k, (backupMap.get(k) ?? 0) + bItem.closing);
+      }
+
+      const ceoCell =
+        bd.ceo > 0
+          ? bd.ceoRecipient
+            ? `${formatRupiah(bd.ceo)}\n(${bd.ceoRecipient})`
+            : formatRupiah(bd.ceo)
+          : '-';
+
+      let investorCell = '-';
+      if (bd.investor > 0) {
+        if (bd.investorItems.length > 0) {
+          const detailLines = bd.investorItems.map((inv) =>
+            bd.investorItems.length > 1
+              ? `${inv.name}: ${formatRupiah(inv.amount)}`
+              : inv.name,
+          );
+          investorCell = `${formatRupiah(bd.investor)}\n${detailLines.join('\n')}`;
+        } else {
+          investorCell = formatRupiah(bd.investor);
+        }
+      }
+
+      const row: Array<string | number> = [idx + 1, r.date || '-'];
+      if (includeOutletCol) row.push(r.outlet || '-');
+      row.push(
+        ceoCell,
+        investorCell,
+        bd.justusMember > 0 ? formatRupiah(bd.justusMember) : '-',
+        bd.dbs > 0 ? formatRupiah(bd.dbs) : '-',
+        bd.mega > 0 ? formatRupiah(bd.mega) : '-',
+      );
+
+      bankCols.forEach((bName, bi) => {
+        const info = bankMap.get(normalizeKey(bName));
+        const amt = info?.amount ?? 0;
+        const cov = info?.cover ?? 0;
+        totalBanks[bi] += amt;
+        totalBankCovers[bi] += cov;
+        if (amt > 0) {
+          row.push(
+            cov > 0 ? `${formatRupiah(amt)}\n(${cov} Pax)` : formatRupiah(amt),
+          );
+        } else if (cov > 0) {
+          row.push(`Rp 0\n(${cov} Pax)`);
+        } else {
+          row.push('-');
+        }
+      });
+
+      backupCols.forEach((dName, bi) => {
+        const amt = backupMap.get(normalizeKey(dName)) ?? 0;
+        totalBackups[bi] += amt;
+        row.push(amt > 0 ? formatRupiah(amt) : '-');
+      });
+
+      row.push(bd.total > 0 ? formatRupiah(bd.total) : '-');
+      return row;
+    });
+
+    const csFiltered = filterMenuRecords(
+      ctx.allRecords,
+      'customerSatisfaction',
+      ctx.outletFilter,
+      ctx.effectiveToday,
+      ctx.period,
+      ctx.dateFilter,
+      ctx.dateRange,
+    );
+    const csBillPeriod = csFiltered.reduce(
+      (sum, r) => sum + parseNumericInput(r.vals?.[2]),
+      0,
+    );
+    const resolvedSatisfaction =
+      csBillPeriod > 0 ? csBillPeriod : legacySatisfactionDisc;
+
+    addSectionHeading(
+      state,
+      'REKAP DISCOUNT — DAILY REVENUE',
+      `${sortedDaily.length} Data · Total Discount ${formatRupiah(grandTotalDisc)}`,
+    );
+
+    const discHead = ['No', 'Tanggal'];
+    if (includeOutletCol) discHead.push('Outlet');
+    discHead.push('CEO', 'Investor', 'Justus Member', 'DBS', 'Mega');
+    for (const bName of bankCols) discHead.push(bName);
+    for (const dName of backupCols) discHead.push(dName);
+    discHead.push('Total Discount');
+
+    const discFoot: Array<string | number> = [
+      'TOTAL',
+      `${sortedDaily.length} Data`,
+    ];
+    if (includeOutletCol) discFoot.push('-');
+    discFoot.push(
+      formatRupiah(totalCeo),
+      formatRupiah(totalInvestor),
+      formatRupiah(totalJustus),
+      formatRupiah(totalDbs),
+      formatRupiah(totalMega),
+    );
+    totalBanks.forEach((amt, bi) => {
+      const cov = totalBankCovers[bi];
+      discFoot.push(
+        cov > 0 ? `${formatRupiah(amt)}\n(${cov} Pax)` : formatRupiah(amt),
+      );
+    });
+    totalBackups.forEach((amt) => {
+      discFoot.push(formatRupiah(amt));
+    });
+    discFoot.push(formatRupiah(grandTotalDisc));
+
+    const discFontSize =
+      discHead.length > 15 ? 6.0 : discHead.length > 11 ? 6.5 : 7.0;
+    const discCellPad = discHead.length > 15 ? 1.1 : 1.4;
+
+    renderAutoTable(state, [discHead], discBody, {
+      foot: [discFoot],
+      fontSize: discFontSize,
+      cellPadding: discCellPad,
+    });
+
+    if (resolvedSatisfaction > 0) {
+      addSummaryLine(
+        state,
+        `Catatan Customer Satisfaction (Menu Terpisah): ${formatRupiah(resolvedSatisfaction)}`,
+      );
+    }
     return;
   }
 
@@ -1052,6 +1283,18 @@ export function downloadAllMenusReportPdf(ctx: AllMenusPdfExportContext): void {
       '',
       ctx.dateRange,
     );
+    if (m.id === 'dailyRevenue') {
+      const totalDisc = recs.reduce(
+        (sum, r) => sum + extractDailyRevenueDiscountBreakdown(r).total,
+        0,
+      );
+      return [
+        idx + 1,
+        m.label,
+        `${recs.length} Data · Disc ${formatRupiah(totalDisc)}`,
+        'Periode Aktif',
+      ];
+    }
     return [idx + 1, m.label, `${recs.length} Data`, 'Periode Aktif'];
   });
 
