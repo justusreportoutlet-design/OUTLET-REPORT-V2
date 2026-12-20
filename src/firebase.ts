@@ -4,6 +4,7 @@ import {
   doc,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
   type Firestore,
 } from 'firebase/firestore';
 
@@ -17,7 +18,21 @@ export const firebaseConfig = {
 };
 
 export const app: FirebaseApp = initializeApp(firebaseConfig);
-export const db: Firestore = getFirestore(app);
+function createFirestoreInstance(firebaseApp: FirebaseApp): Firestore {
+  try {
+    return initializeFirestore(firebaseApp, {
+      experimentalForceLongPolling: true,
+      experimentalLongPollingOptions: {
+        timeoutSeconds: 20,
+      },
+      ignoreUndefinedProperties: true,
+    });
+  } catch {
+    return getFirestore(firebaseApp);
+  }
+}
+
+export const db: Firestore = createFirestoreInstance(app);
 export const auth: Auth = getAuth(app);
 
 export enum OperationType {
@@ -73,6 +88,9 @@ export function handleFirestoreError(
 }
 
 async function testConnection(): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return;
+  }
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -80,7 +98,23 @@ async function testConnection(): Promise<void> {
       error instanceof Error &&
       error.message.includes('the client is offline')
     ) {
-      console.error('Please check your Firebase configuration.');
+      // Distinguish real configuration errors (400/404) from transient network/WebChannel timeouts
+      try {
+        const res = await fetch(
+          `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/(default)/documents/test/connection?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
+          { method: 'GET' },
+        );
+        if (res.status === 400 || res.status === 404) {
+          console.error('Please check your Firebase configuration.');
+          return;
+        }
+      } catch {
+        // Network unreachable or blocked by client/proxy; avoid misleading config error
+        return;
+      }
+      console.warn(
+        'Koneksi Firestore sedang lambat atau terhambat jaringan. Aplikasi berjalan sementara dengan data lokal.',
+      );
     }
   }
 }

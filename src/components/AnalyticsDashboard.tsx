@@ -7,6 +7,8 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   CreditCard,
   Eye,
@@ -147,6 +149,7 @@ export function AnalyticsDashboard({
     useState<ReservasiImageExportResult | null>(null);
   const [showAiReservasiModal, setShowAiReservasiModal] = useState(false);
   const [resNowMs, setResNowMs] = useState<number>(() => Date.now());
+  const [reservasiDayOffset, setReservasiDayOffset] = useState<number>(0);
   const now = useCurrentDayDate();
 
   useEffect(() => {
@@ -301,8 +304,22 @@ export function AnalyticsDashboard({
   const reservasiDashboardData = useMemo(() => {
     const todayISO = summary.effectiveTodayISO;
     const [y, m, d] = todayISO.split('-').map(Number);
-    const tomorrowDt = new Date(y, (m || 1) - 1, (d || 1) + 1);
-    const tomorrowISO = getTodayDateISO(tomorrowDt);
+    const getOffsetISO = (offset: number) =>
+      getTodayDateISO(new Date(y, (m || 1) - 1, (d || 1) + offset));
+    const getSlideTitle = (offset: number, slotNo: number) => {
+      if (offset === 0) return `${slotNo}. Reservasi Today`;
+      if (offset === 1) return `${slotNo}. Reservasi Tomorrow`;
+      if (offset === -1) return `${slotNo}. Reservasi Kemarin`;
+      if (offset === 2) return `${slotNo}. Reservasi Lusa`;
+      if (offset > 2) return `${slotNo}. Reservasi H+${offset}`;
+      return `${slotNo}. Reservasi H${offset}`;
+    };
+
+    const tomorrowISO = getOffsetISO(1);
+    const slide1Offset = reservasiDayOffset;
+    const slide2Offset = reservasiDayOffset + 1;
+    const slide1ISO = getOffsetISO(slide1Offset);
+    const slide2ISO = getOffsetISO(slide2Offset);
 
     const scoped = records.filter(
       (r) =>
@@ -324,18 +341,37 @@ export function AnalyticsDashboard({
         return a.ts - b.ts;
       });
 
+    const sumPax = (list: SubmissionRecord[]) =>
+      list.reduce((s, r) => s + parseNumericInput(r.vals?.[3]), 0);
+
     const todayList = sortReservations(scoped.filter((r) => r.date === todayISO));
     const tomorrowList = sortReservations(
       scoped.filter((r) => r.date === tomorrowISO),
     );
+    const slide1List = sortReservations(scoped.filter((r) => r.date === slide1ISO));
+    const slide2List = sortReservations(scoped.filter((r) => r.date === slide2ISO));
 
     const activeToday = todayList.filter((r) => getReservasiStatus(r) !== 'cancel');
     const activeTomorrow = tomorrowList.filter(
       (r) => getReservasiStatus(r) !== 'cancel',
     );
+    const activeSlide1 = slide1List.filter((r) => getReservasiStatus(r) !== 'cancel');
+    const activeSlide2 = slide2List.filter((r) => getReservasiStatus(r) !== 'cancel');
 
-    const sumPax = (list: SubmissionRecord[]) =>
-      list.reduce((s, r) => s + parseNumericInput(r.vals?.[3]), 0);
+    const formatShortDate = (iso: string) => {
+      const [sy, sm, sd] = iso.split('-').map(Number);
+      const dt = new Date(sy, (sm || 1) - 1, sd || 1);
+      return dt.toLocaleDateString('id-ID', {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+      });
+    };
+
+    const headingText =
+      reservasiDayOffset === 0
+        ? 'Reservasi Today & Tomorrow'
+        : `Reservasi ${formatShortDate(slide1ISO)} & ${formatShortDate(slide2ISO)}`;
 
     return {
       todayISO,
@@ -348,8 +384,26 @@ export function AnalyticsDashboard({
       tomorrowActiveCount: activeTomorrow.length,
       todayPax: sumPax(activeToday),
       tomorrowPax: sumPax(activeTomorrow),
+      headingText,
+      rangeShortLabel: `${formatShortDate(slide1ISO)} — ${formatShortDate(slide2ISO)}`,
+      slide1: {
+        iso: slide1ISO,
+        title: getSlideTitle(slide1Offset, 1),
+        label: formatReservasiDateLabel(slide1ISO).headline,
+        list: slide1List,
+        activeCount: activeSlide1.length,
+        pax: sumPax(activeSlide1),
+      },
+      slide2: {
+        iso: slide2ISO,
+        title: getSlideTitle(slide2Offset, 2),
+        label: formatReservasiDateLabel(slide2ISO).headline,
+        list: slide2List,
+        activeCount: activeSlide2.length,
+        pax: sumPax(activeSlide2),
+      },
     };
-  }, [records, selectedOutlet, summary.effectiveTodayISO]);
+  }, [records, selectedOutlet, summary.effectiveTodayISO, reservasiDayOffset]);
 
   const renderDashReservasiBadge = (rec: SubmissionRecord) => {
     const status = getReservasiStatus(rec);
@@ -1067,11 +1121,40 @@ export function AnalyticsDashboard({
         </button>
 
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3 pr-11">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <CalendarCheck className="h-4 w-4 text-sky-600" />
             <h2 className="text-sm font-extrabold tracking-wide text-slate-900 uppercase sm:text-base">
-              Reservasi Today &amp; Tomorrow
+              {reservasiDashboardData.headingText}
             </h2>
+            <div className="ml-1 inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setReservasiDayOffset((prev) => prev - 1)}
+                aria-label="Slide reservasi hari sebelumnya"
+                title="Lihat hari sebelumnya"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-white shadow-xs transition-colors hover:bg-blue-700 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+              >
+                <ChevronLeft className="h-4 w-4 stroke-[2.75]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setReservasiDayOffset((prev) => prev + 1)}
+                aria-label="Slide reservasi hari berikutnya"
+                title="Lihat hari berikutnya"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-white shadow-xs transition-colors hover:bg-blue-700 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+              >
+                <ChevronRight className="h-4 w-4 stroke-[2.75]" />
+              </button>
+              {reservasiDayOffset !== 0 && (
+                <button
+                  type="button"
+                  onClick={() => setReservasiDayOffset(0)}
+                  className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-700 transition-colors hover:bg-blue-100 whitespace-nowrap"
+                >
+                  Hari Ini
+                </button>
+              )}
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="text-xs font-medium text-slate-500 tabular-nums">
@@ -1270,187 +1353,101 @@ export function AnalyticsDashboard({
         )}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          {/* 1. Reservasi Today */}
-          <div>
-            <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-200 pb-2">
-              <h3 className="text-sm font-extrabold text-[#1E2A8A]">
-                1. Reservasi Today
-              </h3>
-              <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
-                {reservasiDashboardData.todayLabel} ·{' '}
-                {reservasiDashboardData.todayActiveCount} Res ·{' '}
-                {reservasiDashboardData.todayPax} Pax
-              </span>
-            </div>
+          {[reservasiDashboardData.slide1, reservasiDashboardData.slide2].map(
+            (slide, slideIdx) => (
+              <div key={`dash-res-slide-${slideIdx}-${slide.iso}`}>
+                <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-200 pb-2">
+                  <h3 className="text-sm font-extrabold text-[#1E2A8A]">
+                    {slide.title}
+                  </h3>
+                  <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
+                    {slide.label} · {slide.activeCount} Res · {slide.pax} Pax
+                  </span>
+                </div>
 
-            {reservasiDashboardData.todayList.length === 0 ? (
-              <p className="py-4 text-xs text-slate-400">
-                Belum ada reservasi untuk hari ini ({reservasiDashboardData.todayISO}).
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[460px] border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                      <th className="py-2 pr-3 text-left">Guest Name</th>
-                      <th className="px-2 py-2 text-center">Cover</th>
-                      <th className="px-2 py-2 text-left">Waktu Reservasi</th>
-                      <th className="px-2 py-2 text-left">Nomor Table</th>
-                      <th className="py-2 pl-2 text-left">Area</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {reservasiDashboardData.todayList.map((rec) => {
-                      const guestName = rec.vals?.[0]?.trim() || '-';
-                      const kategori = rec.vals?.[13]?.trim() || '';
-                      const pax = parseNumericInput(rec.vals?.[3]);
-                      const waktuDisp = formatWaktuReservasiDisplay(
-                        rec.vals?.[2],
-                        rec.vals?.[7],
-                      );
-                      const tableNo = rec.vals?.[1]?.trim() || '-';
-                      const area = rec.vals?.[4]?.trim() || '-';
-                      const isCancelled = getReservasiStatus(rec) === 'cancel';
-                      return (
-                        <tr
-                          key={`dash-res-today-${rec.ts}`}
-                          className={isCancelled ? 'bg-red-50/40 opacity-75' : ''}
-                        >
-                          <td className="py-2.5 pr-3 font-bold text-slate-900">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className={isCancelled ? 'text-red-700 line-through' : ''}>
-                                {guestName}
-                              </span>
-                              {kategori && (
-                                <span
-                                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                                    kategori.toLowerCase().includes('sales')
-                                      ? 'bg-violet-100 text-violet-800'
-                                      : 'bg-sky-100 text-sky-800'
-                                  }`}
-                                >
-                                  {kategori}
-                                </span>
-                              )}
-                            </div>
-                            {renderDashReservasiBadge(rec)}
-                            {selectedOutlet === 'ALL' && (
-                              <div className="text-[11px] font-normal text-slate-400">
-                                {rec.outlet}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-2 py-2.5 text-center font-mono font-bold text-sky-700 tabular-nums whitespace-nowrap">
-                            {pax} Pax
-                          </td>
-                          <td className="px-2 py-2.5 font-semibold text-slate-700 whitespace-nowrap">
-                            {waktuDisp}
-                          </td>
-                          <td className="px-2 py-2.5 font-semibold text-slate-800 whitespace-nowrap">
-                            {tableNo}
-                          </td>
-                          <td className="py-2.5 pl-2 text-slate-700 whitespace-nowrap">
-                            {area}
-                          </td>
+                {slide.list.length === 0 ? (
+                  <p className="py-4 text-xs text-slate-400">
+                    Belum ada reservasi untuk tanggal ({slide.iso}).
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[460px] border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                          <th className="py-2 pr-3 text-left">Guest Name</th>
+                          <th className="px-2 py-2 text-center">Cover</th>
+                          <th className="px-2 py-2 text-left">Waktu Reservasi</th>
+                          <th className="px-2 py-2 text-left">Nomor Table</th>
+                          <th className="py-2 pl-2 text-left">Area</th>
                         </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {slide.list.map((rec) => {
+                          const guestName = rec.vals?.[0]?.trim() || '-';
+                          const kategori = rec.vals?.[13]?.trim() || '';
+                          const pax = parseNumericInput(rec.vals?.[3]);
+                          const waktuDisp = formatWaktuReservasiDisplay(
+                            rec.vals?.[2],
+                            rec.vals?.[7],
+                          );
+                          const tableNo = rec.vals?.[1]?.trim() || '-';
+                          const area = rec.vals?.[4]?.trim() || '-';
+                          const isCancelled = getReservasiStatus(rec) === 'cancel';
+                          return (
+                            <tr
+                              key={`dash-res-${slide.iso}-${rec.ts}`}
+                              className={isCancelled ? 'bg-red-50/40 opacity-75' : ''}
+                            >
+                              <td className="py-2.5 pr-3 font-bold text-slate-900">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={
+                                      isCancelled ? 'text-red-700 line-through' : ''
+                                    }
+                                  >
+                                    {guestName}
+                                  </span>
+                                  {kategori && (
+                                    <span
+                                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                        kategori.toLowerCase().includes('sales')
+                                          ? 'bg-violet-100 text-violet-800'
+                                          : 'bg-sky-100 text-sky-800'
+                                      }`}
+                                    >
+                                      {kategori}
+                                    </span>
+                                  )}
+                                </div>
+                                {renderDashReservasiBadge(rec)}
+                                {selectedOutlet === 'ALL' && (
+                                  <div className="text-[11px] font-normal text-slate-400">
+                                    {rec.outlet}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-2 py-2.5 text-center font-mono font-bold text-sky-700 tabular-nums whitespace-nowrap">
+                                {pax} Pax
+                              </td>
+                              <td className="px-2 py-2.5 font-semibold text-slate-700 whitespace-nowrap">
+                                {waktuDisp}
+                              </td>
+                              <td className="px-2 py-2.5 font-semibold text-slate-800 whitespace-nowrap">
+                                {tableNo}
+                              </td>
+                              <td className="py-2.5 pl-2 text-slate-700 whitespace-nowrap">
+                                {area}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-
-          {/* 2. Reservasi Tomorrow */}
-          <div>
-            <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-200 pb-2">
-              <h3 className="text-sm font-extrabold text-[#1E2A8A]">
-                2. Reservasi Tomorrow
-              </h3>
-              <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
-                {reservasiDashboardData.tomorrowLabel} ·{' '}
-                {reservasiDashboardData.tomorrowActiveCount} Res ·{' '}
-                {reservasiDashboardData.tomorrowPax} Pax
-              </span>
-            </div>
-
-            {reservasiDashboardData.tomorrowList.length === 0 ? (
-              <p className="py-4 text-xs text-slate-400">
-                Belum ada reservasi untuk besok ({reservasiDashboardData.tomorrowISO}).
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full min-w-[460px] border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                      <th className="py-2 pr-3 text-left">Guest Name</th>
-                      <th className="px-2 py-2 text-center">Cover</th>
-                      <th className="px-2 py-2 text-left">Waktu Reservasi</th>
-                      <th className="px-2 py-2 text-left">Nomor Table</th>
-                      <th className="py-2 pl-2 text-left">Area</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {reservasiDashboardData.tomorrowList.map((rec) => {
-                      const guestName = rec.vals?.[0]?.trim() || '-';
-                      const kategori = rec.vals?.[13]?.trim() || '';
-                      const pax = parseNumericInput(rec.vals?.[3]);
-                      const waktuDisp = formatWaktuReservasiDisplay(
-                        rec.vals?.[2],
-                        rec.vals?.[7],
-                      );
-                      const tableNo = rec.vals?.[1]?.trim() || '-';
-                      const area = rec.vals?.[4]?.trim() || '-';
-                      const isCancelled = getReservasiStatus(rec) === 'cancel';
-                      return (
-                        <tr
-                          key={`dash-res-tmr-${rec.ts}`}
-                          className={isCancelled ? 'bg-red-50/40 opacity-75' : ''}
-                        >
-                          <td className="py-2.5 pr-3 font-bold text-slate-900">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className={isCancelled ? 'text-red-700 line-through' : ''}>
-                                {guestName}
-                              </span>
-                              {kategori && (
-                                <span
-                                  className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                                    kategori.toLowerCase().includes('sales')
-                                      ? 'bg-violet-100 text-violet-800'
-                                      : 'bg-sky-100 text-sky-800'
-                                  }`}
-                                >
-                                  {kategori}
-                                </span>
-                              )}
-                            </div>
-                            {renderDashReservasiBadge(rec)}
-                            {selectedOutlet === 'ALL' && (
-                              <div className="text-[11px] font-normal text-slate-400">
-                                {rec.outlet}
-                              </div>
-                            )}
-                          </td>
-                          <td className="px-2 py-2.5 text-center font-mono font-bold text-sky-700 tabular-nums whitespace-nowrap">
-                            {pax} Pax
-                          </td>
-                          <td className="px-2 py-2.5 font-semibold text-slate-700 whitespace-nowrap">
-                            {waktuDisp}
-                          </td>
-                          <td className="px-2 py-2.5 font-semibold text-slate-800 whitespace-nowrap">
-                            {tableNo}
-                          </td>
-                          <td className="py-2.5 pl-2 text-slate-700 whitespace-nowrap">
-                            {area}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
+            ),
+          )}
         </div>
       </section>
 
