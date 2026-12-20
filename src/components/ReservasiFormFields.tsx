@@ -278,7 +278,7 @@ export function buildWaReservasiText(params: {
   ].join('\n');
 }
 
-function extractTableTokens(rawTable: string): string[] {
+export function extractTableTokens(rawTable: string): string[] {
   return rawTable
     .split(/[,/&+]+/)
     .map((part) => {
@@ -287,6 +287,31 @@ function extractTableTokens(rawTable: string): string[] {
       return m ? `t${m[1]}` : cleaned;
     })
     .filter(Boolean);
+}
+
+export function parseSelectedTables(rawTable: string): string[] {
+  const parts = rawTable
+    .split(/[,/&+]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const part of parts) {
+    const cleaned = part.toLowerCase().replace(/\s+/g, '');
+    const m = /^table(\d+)$/.exec(cleaned);
+    const tok = m ? `t${m[1]}` : cleaned;
+    if (!tok || seen.has(tok)) continue;
+    seen.add(tok);
+    const matchedOpt = RESERVASI_TABLE_OPTIONS.find(
+      (opt) => (extractTableTokens(opt)[0] ?? opt.toLowerCase()) === tok,
+    );
+    result.push(matchedOpt ?? part);
+  }
+  return result;
+}
+
+export function formatMergedTables(tables: string[]): string {
+  return tables.join(' + ');
 }
 
 export interface ActiveCheckinTableLock {
@@ -364,8 +389,131 @@ export interface ReservasiConflict {
   pax: number;
   staff: string;
   isCheckinLock?: boolean;
+  isMergedConflict?: boolean;
   unlockTimeLabel?: string;
   remainingText?: string;
+}
+
+export interface TableBlockInfo {
+  record: SubmissionRecord;
+  guestName: string;
+  table: string;
+  waktuDisplay: string;
+  pax: number;
+  isMerged: boolean;
+  isCheckinLock: boolean;
+  unlockTimeLabel?: string;
+  remainingText?: string;
+}
+
+function isSameReservationSlotOrHour(
+  targetWaktu: string,
+  targetJam: string,
+  recWaktu: string,
+  recJam: string,
+): boolean {
+  const targetSlot = classifyWaktuReservasi(targetWaktu, targetJam);
+  const targetWaktuClean = targetWaktu.trim().toLowerCase();
+  const targetJamClean = targetJam.trim().replace(':', '.');
+  const recSlot = classifyWaktuReservasi(recWaktu, recJam);
+  const recJamClean = recJam.trim().replace(':', '.');
+  const recWaktuClean = recWaktu.trim().toLowerCase();
+
+  if (targetSlot === 'other' && !targetWaktuClean && !targetJamClean) {
+    return false;
+  }
+  if (targetSlot !== 'other' && recSlot !== 'other') {
+    return targetSlot === recSlot;
+  }
+  if (targetJamClean && recJamClean) {
+    return targetJamClean === recJamClean;
+  }
+  if (targetWaktuClean && recWaktuClean) {
+    return targetWaktuClean === recWaktuClean;
+  }
+  return false;
+}
+
+export function getReservedTableBlockMap(params: {
+  records: SubmissionRecord[];
+  outlet: string;
+  date: string;
+  waktu: string;
+  jam?: string;
+  nowMs?: number;
+  excludeTs?: number;
+  excludeId?: string;
+}): Map<string, TableBlockInfo> {
+  const map = new Map<string, TableBlockInfo>();
+  const targetOutlet = params.outlet.trim().toLowerCase();
+  const targetDate = params.date.trim();
+  const nowMs = params.nowMs ?? Date.now();
+  if (!targetOutlet || !targetDate) return map;
+
+  for (const r of params.records) {
+    if (r.menu !== 'reservasi') continue;
+    if (params.excludeId && r.id && r.id === params.excludeId) continue;
+    if (params.excludeTs && r.ts === params.excludeTs) continue;
+    if ((r.outlet ?? '').trim().toLowerCase() !== targetOutlet) continue;
+    if ((r.date ?? '').trim() !== targetDate) continue;
+
+    const status = getReservasiStatus(r);
+    if (status === 'cancel') continue;
+
+    const vals = r.vals ?? [];
+    const recTable = (vals[1] ?? '').trim();
+    const recTokens = extractTableTokens(recTable);
+    if (recTokens.length === 0) continue;
+
+    const recWaktu = (vals[2] ?? '').trim();
+    const recJam = (vals[7] ?? '').trim();
+    const checkedInAtMs = Number(vals[11] ?? 0);
+    const isCheckinLocked =
+      status === 'checkin' &&
+      Number.isFinite(checkedInAtMs) &&
+      checkedInAtMs > 0 &&
+      nowMs < checkedInAtMs + RESERVASI_CHECKIN_LOCK_MS;
+
+    const isMerged = recTokens.length > 1;
+    const sameWaktu = isSameReservationSlotOrHour(
+      params.waktu,
+      params.jam ?? '',
+      recWaktu,
+      recJam,
+    );
+
+    if (!isCheckinLocked && !sameWaktu) continue;
+
+    const unlockAtMs = checkedInAtMs + RESERVASI_CHECKIN_LOCK_MS;
+    const info: TableBlockInfo = {
+      record: r,
+      guestName: (vals[0] ?? '').trim() || 'Tamu',
+      table: recTable,
+      waktuDisplay: formatWaktuReservasiDisplay(recWaktu, recJam),
+      pax: parseNumericInput(vals[3]),
+      isMerged,
+      isCheckinLock: isCheckinLocked,
+      ...(isCheckinLocked
+        ? {
+            unlockTimeLabel: format24hFromEpoch(unlockAtMs),
+            remainingText: formatLockRemaining(unlockAtMs - nowMs),
+          }
+        : {}),
+    };
+
+    for (const tok of recTokens) {
+      const prev = map.get(tok);
+      // Prioritize checkin lock > merged reservation > regular reservation
+      if (
+        !prev ||
+        (info.isCheckinLock && !prev.isCheckinLock) ||
+        (!prev.isCheckinLock && info.isMerged && !prev.isMerged)
+      ) {
+        map.set(tok, info);
+      }
+    }
+  }
+  return map;
 }
 
 export function findReservasiConflicts(params: {
@@ -385,9 +533,6 @@ export function findReservasiConflicts(params: {
   if (!targetOutlet || !targetDate || targetTokens.length === 0) return [];
 
   const nowMs = params.nowMs ?? Date.now();
-  const targetSlot = classifyWaktuReservasi(params.waktu, params.jam);
-  const targetWaktuClean = params.waktu.trim().toLowerCase();
-  const targetJam = (params.jam ?? '').trim();
 
   const matches: ReservasiConflict[] = [];
   for (const r of params.records) {
@@ -408,6 +553,7 @@ export function findReservasiConflicts(params: {
 
     const recWaktu = (vals[2] ?? '').trim();
     const recJam = (vals[7] ?? '').trim();
+    const isMerged = recTokens.length > 1;
     const checkedInAtMs = Number(vals[11] ?? 0);
     const isCheckinLocked =
       status === 'checkin' &&
@@ -425,23 +571,19 @@ export function findReservasiConflicts(params: {
         pax: parseNumericInput(vals[3]),
         staff: (vals[6] ?? r.submittedByName ?? '').trim() || '-',
         isCheckinLock: true,
+        isMergedConflict: isMerged,
         unlockTimeLabel: format24hFromEpoch(unlockAtMs),
         remainingText: formatLockRemaining(unlockAtMs - nowMs),
       });
       continue;
     }
 
-    if (targetSlot === 'other' && !targetWaktuClean && !targetJam) continue;
-
-    const recSlot = classifyWaktuReservasi(recWaktu, recJam);
-    let sameWaktu = false;
-    if (targetSlot !== 'other' && recSlot !== 'other') {
-      sameWaktu = targetSlot === recSlot;
-    } else if (targetJam && recJam) {
-      sameWaktu = targetJam === recJam;
-    } else if (targetWaktuClean && recWaktu.toLowerCase()) {
-      sameWaktu = targetWaktuClean === recWaktu.toLowerCase();
-    }
+    const sameWaktu = isSameReservationSlotOrHour(
+      params.waktu,
+      params.jam ?? '',
+      recWaktu,
+      recJam,
+    );
 
     if (sameWaktu) {
       matches.push({
@@ -451,6 +593,7 @@ export function findReservasiConflicts(params: {
         waktuDisplay: formatWaktuReservasiDisplay(recWaktu, recJam),
         pax: parseNumericInput(vals[3]),
         staff: (vals[6] ?? r.submittedByName ?? '').trim() || '-',
+        isMergedConflict: isMerged,
       });
     }
   }
@@ -527,6 +670,15 @@ export function ReservasiFormFields({
   const isSalesManager = kategoriVal.trim().toLowerCase() === 'sales manager';
   const isRegular = kategoriVal.trim().toLowerCase() === 'regular';
 
+  const selectedTables = useMemo(
+    () => parseSelectedTables(tableVal),
+    [tableVal],
+  );
+  const selectedTableTokenSet = useMemo(
+    () => new Set(extractTableTokens(tableVal)),
+    [tableVal],
+  );
+
   const lockedTableMap = useMemo(
     () =>
       getActiveCheckinTableLocks({
@@ -538,6 +690,21 @@ export function ReservasiFormFields({
         excludeId: editingRecord?.id,
       }),
     [allRecords, outlet, date, nowMs, editingRecord],
+  );
+
+  const reservedBlockMap = useMemo(
+    () =>
+      getReservedTableBlockMap({
+        records: allRecords,
+        outlet,
+        date,
+        waktu: waktuVal,
+        jam: jamVal,
+        nowMs,
+        excludeTs: editingRecord?.ts,
+        excludeId: editingRecord?.id,
+      }),
+    [allRecords, outlet, date, waktuVal, jamVal, nowMs, editingRecord],
   );
 
   const tableConflicts = useMemo(
@@ -556,12 +723,28 @@ export function ReservasiFormFields({
     [allRecords, outlet, date, tableVal, waktuVal, jamVal, nowMs, editingRecord],
   );
 
-  const hasCurrentTableInOptions = useMemo(() => {
-    if (!tableVal.trim()) return true;
-    return RESERVASI_TABLE_OPTIONS.some(
-      (opt) => opt.toLowerCase() === tableVal.trim().toLowerCase(),
-    );
-  }, [tableVal]);
+  const handleToggleTableOption = (tbl: string) => {
+    const tok = extractTableTokens(tbl)[0] ?? tbl.toLowerCase();
+    const isAlreadySelected = selectedTableTokenSet.has(tok);
+    if (isAlreadySelected) {
+      const next = selectedTables.filter(
+        (t) => (extractTableTokens(t)[0] ?? t.toLowerCase()) !== tok,
+      );
+      onChange(1, formatMergedTables(next));
+      return;
+    }
+    if (reservedBlockMap.has(tok)) return;
+    const next = [...selectedTables, tbl];
+    onChange(1, formatMergedTables(next));
+  };
+
+  const handleRemoveConflictingTables = () => {
+    const next = selectedTables.filter((t) => {
+      const tok = extractTableTokens(t)[0] ?? t.toLowerCase();
+      return !reservedBlockMap.has(tok);
+    });
+    onChange(1, formatMergedTables(next));
+  };
 
   const hasCurrentPenerimaInList = useMemo(() => {
     if (!penerimaVal.trim()) return true;
@@ -697,19 +880,30 @@ export function ReservasiFormFields({
 
     let skippedLockedTable: string | undefined;
     if (d.table?.trim()) {
-      const freshLocks = getActiveCheckinTableLocks({
+      const parsedTables = parseSelectedTables(d.table);
+      const freshBlockMap = getReservedTableBlockMap({
         records: allRecords,
         outlet,
         date: targetDate,
+        waktu: updates[2] ?? d.waktu ?? '',
+        jam: updates[7] ?? d.jam ?? '',
         nowMs: Date.now(),
         excludeTs: editingRecord?.ts,
         excludeId: editingRecord?.id,
       });
-      const tok = extractTableTokens(d.table)[0] ?? d.table.trim().toLowerCase();
-      if (freshLocks.has(tok)) {
-        skippedLockedTable = d.table.trim();
-      } else {
-        updates[1] = d.table.trim();
+      const blockedTables = parsedTables.filter((t) => {
+        const tok = extractTableTokens(t)[0] ?? t.trim().toLowerCase();
+        return freshBlockMap.has(tok);
+      });
+      const availableTables = parsedTables.filter((t) => {
+        const tok = extractTableTokens(t)[0] ?? t.trim().toLowerCase();
+        return !freshBlockMap.has(tok);
+      });
+      if (blockedTables.length > 0) {
+        skippedLockedTable = blockedTables.join(', ');
+      }
+      if (availableTables.length > 0) {
+        updates[1] = formatMergedTables(availableTables);
       }
     }
 
@@ -829,26 +1023,40 @@ export function ReservasiFormFields({
       {tableConflicts.length > 0 && (
         <div
           role="alert"
-          className="flex items-start gap-3 rounded-2xl border border-red-300 bg-red-50 px-4 py-3 text-red-950"
+          className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-red-300 bg-red-50 px-4 py-3 text-red-950"
         >
-          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
-          <div className="text-xs leading-relaxed">
-            <p className="font-extrabold text-red-900">
-              {tableConflicts.some((c) => c.isCheckinLock)
-                ? `Table ${tableVal.trim()} sedang terkunci selama 3 jam setelah tamu Check in!`
-                : `Peringatan: Table ${tableVal.trim()} sudah direservasi di waktu yang sama!`}
-            </p>
-            <ul className="mt-1 space-y-0.5 font-medium text-red-800">
-              {tableConflicts.map((c, idx) => (
-                <li key={`conflict-${c.record.ts}-${idx}`}>
-                  · {c.guestName} ({c.pax} Pax) · Table {c.table} · {c.waktuDisplay}
-                  {c.isCheckinLock
-                    ? ` — Terkunci s/d ${c.unlockTimeLabel} (sisa ${c.remainingText})`
-                    : ` · Penerima: ${c.staff}`}
-                </li>
-              ))}
-            </ul>
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-600" />
+            <div className="text-xs leading-relaxed">
+              <p className="font-extrabold text-red-900">
+                {tableConflicts.some((c) => c.isCheckinLock)
+                  ? `Table ${tableVal.trim()} sedang terkunci selama 3 jam setelah tamu Check in!`
+                  : tableConflicts.some((c) => c.isMergedConflict)
+                    ? `Table pada pilihan ${tableVal.trim()} sudah di-merge untuk reservasi lain di jam/sesi yang sama!`
+                    : `Peringatan: Table ${tableVal.trim()} sudah direservasi di waktu yang sama!`}
+              </p>
+              <ul className="mt-1 space-y-0.5 font-medium text-red-800">
+                {tableConflicts.map((c, idx) => (
+                  <li key={`conflict-${c.record.ts}-${idx}`}>
+                    · {c.guestName} ({c.pax} Pax) · Table {c.table}
+                    {c.isMergedConflict ? ' [MERGE]' : ''} · {c.waktuDisplay}
+                    {c.isCheckinLock
+                      ? ` — Terkunci s/d ${c.unlockTimeLabel} (sisa ${c.remainingText})`
+                      : ` · Penerima: ${c.staff}`}
+                  </li>
+                ))}
+              </ul>
+            </div>
           </div>
+          {selectedTables.length > 0 && (
+            <button
+              type="button"
+              onClick={handleRemoveConflictingTables}
+              className="shrink-0 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-[11px] font-bold text-red-800 hover:bg-red-100"
+            >
+              Lepas Table Bentrok
+            </button>
+          )}
         </div>
       )}
 
@@ -964,54 +1172,159 @@ export function ReservasiFormFields({
           </div>
         </div>
 
-        {/* Table Dropdown (T1 - T40, Vip Small, Vip Large) */}
-        <div className="sm:col-span-2">
-          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-            <label
-              htmlFor="res-table"
-              className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-600"
-            >
+        {/* Table Multi-Select Merge (T1 - T40, Vip Small, Vip Large) */}
+        <div className="sm:col-span-2 rounded-2xl border border-slate-200/80 bg-[#F4F5F9]/60 p-3.5">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-700">
               <Utensils className="h-3.5 w-3.5 text-sky-600" />
-              Nomor Table (T1 - T40, Vip Small, Vip Large)
-            </label>
-            {lockedTableMap.size > 0 && (
-              <span className="text-[11px] font-bold text-amber-700">
-                {lockedTableMap.size} table terkunci Check-in (3 jam)
+              Nomor Table — Bisa pilih beberapa untuk Merge
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {reservedBlockMap.size > 0 && (
+                <span className="text-[11px] font-bold text-amber-700">
+                  {reservedBlockMap.size} table terpakai / terkunci
+                </span>
+              )}
+              {selectedTables.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onChange(1, '')}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-100"
+                >
+                  Reset Pilihan
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Selected / Merged summary bar */}
+          <div
+            className={`mb-3 flex min-h-[46px] flex-wrap items-center justify-between gap-2 rounded-xl border bg-white px-3 py-2 ${
+              tableConflicts.length > 0 ? 'border-red-400' : 'border-slate-200'
+            }`}
+          >
+            {selectedTables.length === 0 ? (
+              <span className="text-xs font-medium text-slate-400">
+                Klik satu atau beberapa table di bawah untuk memilih / merge table…
+              </span>
+            ) : (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {selectedTables.map((tbl) => {
+                  const tok = extractTableTokens(tbl)[0] ?? tbl.toLowerCase();
+                  const isConflictTok = reservedBlockMap.has(tok);
+                  return (
+                    <button
+                      key={`sel-tbl-${tbl}`}
+                      type="button"
+                      onClick={() => handleToggleTableOption(tbl)}
+                      title="Klik untuk melepas table ini"
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-xs font-extrabold transition-colors ${
+                        isConflictTok
+                          ? 'border-red-400 bg-red-50 text-red-800 hover:bg-red-100'
+                          : 'border-[#1E2A8A]/30 bg-[#EEF2FF] text-[#1E2A8A] hover:bg-indigo-100'
+                      }`}
+                    >
+                      {tbl}
+                      <span className="text-[11px] leading-none opacity-70">×</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {selectedTables.length > 0 && (
+              <span className="font-mono text-[11px] font-extrabold text-[#1E2A8A] whitespace-nowrap">
+                {selectedTables.length > 1
+                  ? `Merge ${selectedTables.length} Table`
+                  : selectedTables[0]}
               </span>
             )}
           </div>
-          <select
-            id="res-table"
-            value={tableVal}
-            onChange={(e) => onChange(1, e.target.value)}
-            className={`min-h-[46px] w-full rounded-xl border px-4 py-3 text-sm font-semibold text-slate-900 transition-colors focus:bg-white focus:outline-none ${
-              tableConflicts.length > 0
-                ? 'border-red-400 bg-red-50/40 focus:border-red-500'
-                : 'border-slate-200 bg-[#F4F5F9] focus:border-[#6C3BFF]'
-            }`}
-          >
-            <option value="">-- Pilih Nomor Table --</option>
-            {!hasCurrentTableInOptions && tableVal.trim() && (
-              <option value={tableVal}>{tableVal}</option>
-            )}
+
+          {/* Legend */}
+          <div className="mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] font-semibold text-slate-500">
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block h-2.5 w-2.5 rounded-sm border border-slate-300 bg-white" />
+              Tersedia
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block h-2.5 w-2.5 rounded-sm bg-[#1E2A8A]" />
+              Dipilih / Merge
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block h-2.5 w-2.5 rounded-sm border border-red-300 bg-red-100" />
+              Di-merge / Terpakai (jam/sesi sama)
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block h-2.5 w-2.5 rounded-sm border border-amber-300 bg-amber-100" />
+              Terkunci Check-in (3 jam)
+            </span>
+          </div>
+
+          {/* Table Selection Grid */}
+          <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-8 md:grid-cols-10">
             {RESERVASI_TABLE_OPTIONS.map((tbl) => {
-              const token = extractTableTokens(tbl)[0] ?? tbl.toLowerCase();
-              const activeLock = lockedTableMap.get(token);
+              const tok = extractTableTokens(tbl)[0] ?? tbl.toLowerCase();
+              const isSelected = selectedTableTokenSet.has(tok);
+              const blockInfo = reservedBlockMap.get(tok);
+              const activeLock = lockedTableMap.get(tok);
+              const isBlocked = Boolean(blockInfo) && !isSelected;
+              const isVip = tbl.toLowerCase().includes('vip');
+
+              let btnClass =
+                'border-slate-200 bg-white text-slate-800 hover:border-[#6C3BFF] hover:bg-indigo-50/60';
+              if (isSelected && blockInfo) {
+                btnClass =
+                  'border-red-500 bg-red-600 text-white shadow-xs ring-2 ring-red-300';
+              } else if (isSelected) {
+                btnClass =
+                  'border-[#1E2A8A] bg-[#1E2A8A] text-white shadow-xs ring-2 ring-indigo-300';
+              } else if (blockInfo?.isCheckinLock || activeLock) {
+                btnClass =
+                  'cursor-not-allowed border-amber-300 bg-amber-100 text-amber-900 opacity-85';
+              } else if (blockInfo) {
+                btnClass =
+                  'cursor-not-allowed border-red-200 bg-red-100 text-red-800 opacity-85';
+              }
+
+              const titleText = blockInfo?.isCheckinLock
+                ? `${tbl} — Terkunci Check-in s/d ${blockInfo.unlockTimeLabel} (${blockInfo.remainingText} · ${blockInfo.guestName})`
+                : blockInfo?.isMerged
+                  ? `${tbl} — Sudah di-merge (${blockInfo.table}) oleh ${blockInfo.guestName} · ${blockInfo.waktuDisplay}`
+                  : blockInfo
+                    ? `${tbl} — Sudah dipakai oleh ${blockInfo.guestName} · ${blockInfo.waktuDisplay}`
+                    : isSelected
+                      ? `${tbl} — Dipilih (klik untuk lepas)`
+                      : `Klik untuk memilih / merge ${tbl}`;
+
               return (
-                <option
+                <button
                   key={tbl}
-                  value={tbl}
-                  disabled={Boolean(activeLock)}
+                  type="button"
+                  disabled={isBlocked}
+                  aria-pressed={isSelected}
+                  title={titleText}
+                  onClick={() => handleToggleTableOption(tbl)}
+                  className={`flex min-h-[38px] flex-col items-center justify-center rounded-lg border px-1.5 py-1 text-[11px] font-extrabold transition-colors ${
+                    isVip ? 'col-span-2 sm:col-span-2' : ''
+                  } ${btnClass}`}
                 >
-                  {activeLock
-                    ? `${tbl} — Terkunci Check-in s/d ${activeLock.unlockTimeLabel} (${activeLock.remainingText} · ${activeLock.guestName})`
-                    : tbl}
-                </option>
+                  <span className="leading-tight whitespace-nowrap">{tbl}</span>
+                  {blockInfo && !isSelected && (
+                    <span className="mt-0.5 max-w-full truncate text-[8px] font-bold opacity-90">
+                      {blockInfo.isCheckinLock
+                        ? `Lock ${blockInfo.unlockTimeLabel}`
+                        : blockInfo.isMerged
+                          ? 'Merged'
+                          : 'Terisi'}
+                    </span>
+                  )}
+                </button>
               );
             })}
-          </select>
+          </div>
+
           {lockedTableMap.size > 0 && (
-            <p className="mt-1.5 text-[11px] text-slate-500">
+            <p className="mt-2 text-[11px] text-amber-800">
               Table yang sedang dipakai tamu Check-in terkunci otomatis selama 3 jam dan akan terbuka kembali setelah 3 jam.
             </p>
           )}

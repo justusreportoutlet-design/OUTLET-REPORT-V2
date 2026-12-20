@@ -426,6 +426,7 @@ export interface DailyRevenueDiscountBreakdown {
   backupDiscountTotal: number;
   backupDiscountLunch: number;
   backupDiscountDinner: number;
+  satisfaction: number;
   lunchTotal: number;
   dinnerTotal: number;
   total: number;
@@ -433,6 +434,7 @@ export interface DailyRevenueDiscountBreakdown {
 
 export function extractDailyRevenueDiscountBreakdown(
   rec: SubmissionRecord,
+  overrideSatisfaction?: number,
 ): DailyRevenueDiscountBreakdown {
   const vals = rec.vals ?? [];
   const resolveClosing = (lunch: number, closingRaw: string | undefined) =>
@@ -495,6 +497,10 @@ export function extractDailyRevenueDiscountBreakdown(
   const backupTotals = computeBackupDiscountTotals(
     vals[BACKUP_DISCOUNT_VAL_INDEX],
   );
+  const satisfaction =
+    overrideSatisfaction !== undefined
+      ? Math.max(0, overrideSatisfaction)
+      : parseNumericInput(vals[51]);
 
   const computedLunch =
     ceoLunch +
@@ -511,7 +517,8 @@ export function extractDailyRevenueDiscountBreakdown(
     dbs +
     mega +
     bankTotals.closingTotal +
-    backupTotals.closingTotal;
+    backupTotals.closingTotal +
+    satisfaction;
 
   const storedLunch = parseNumericInput(vals[3]);
   const storedDinner = parseNumericInput(vals[6]);
@@ -554,6 +561,7 @@ export function extractDailyRevenueDiscountBreakdown(
     backupDiscountTotal: backupTotals.closingTotal,
     backupDiscountLunch: backupTotals.lunchTotal,
     backupDiscountDinner: backupTotals.dinnerTotal,
+    satisfaction,
     lunchTotal,
     dinnerTotal,
     total,

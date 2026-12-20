@@ -533,8 +533,10 @@ export function FormDetailView({
         excludeTs: isEditing ? editingRecord?.ts : undefined,
         excludeId: isEditing ? editingRecord?.id : undefined,
       });
-      const hasCheckinLock = conflicts.some((c) => c.isCheckinLock);
-      if (hasCheckinLock || (conflicts.length > 0 && !reservasiConflictWarning)) {
+      const isHardBlocked = conflicts.some(
+        (c) => c.isCheckinLock || c.isMergedConflict,
+      );
+      if (isHardBlocked || (conflicts.length > 0 && !reservasiConflictWarning)) {
         setReservasiConflictWarning(conflicts);
         return;
       }
@@ -583,7 +585,7 @@ export function FormDetailView({
       }
     } else {
       if (menu.id === 'dailyRevenue') {
-        const synced = [...values];
+        const synced = recomputeDailyRevenueValues([...values], date, trimmedOutlet);
         const mtdPeriod = loadMtdBudgetForDailyRevenue(trimmedOutlet);
         if (synced.length > 0) synced[0] = getDailyTargetForDate(mtdPeriod, date);
         if (synced.length > 10) synced[10] = mtdPeriod.mtdBudget;
@@ -1170,6 +1172,8 @@ export function FormDetailView({
           <div className="mt-7 space-y-4 border-t border-slate-100 pt-5">
             {reservasiConflictWarning && reservasiConflictWarning.length > 0 && (() => {
               const hasLockConflict = reservasiConflictWarning.some((c) => c.isCheckinLock);
+              const hasMergedConflict = reservasiConflictWarning.some((c) => c.isMergedConflict);
+              const isHardBlocked = hasLockConflict || hasMergedConflict;
               return (
                 <div
                   role="alert"
@@ -1181,12 +1185,18 @@ export function FormDetailView({
                       <p className="text-sm font-extrabold text-red-900">
                         {hasLockConflict
                           ? 'Table Terkunci (Check-in 3 Jam)'
-                          : 'Peringatan Bentrok Table & Waktu Reservasi'}
+                          : hasMergedConflict
+                            ? 'Table Sudah Di-merge oleh Reservasi Lain'
+                            : 'Peringatan Bentrok Table & Waktu Reservasi'}
                       </p>
                       <p className="mt-0.5 font-medium text-red-800">
                         {hasLockConflict ? (
                           <>
                             Table <b>{values[1]?.trim()}</b> pada tanggal <b>{date}</b> sedang digunakan (Check-in) dan otomatis terbuka setelah 3 jam:
+                          </>
+                        ) : hasMergedConflict ? (
+                          <>
+                            Nomor table pada pilihan <b>{values[1]?.trim()}</b> sudah di-merge untuk reservasi lain di jam/sesi yang sama pada tanggal <b>{date}</b> dan tidak dapat digunakan:
                           </>
                         ) : (
                           <>
@@ -1198,7 +1208,8 @@ export function FormDetailView({
                       <ul className="mt-1.5 space-y-0.5 font-semibold text-red-900">
                         {reservasiConflictWarning.map((c, idx) => (
                           <li key={`submit-conflict-${c.record.ts}-${idx}`}>
-                            · {c.guestName} ({c.pax} Pax) — Table {c.table} · {c.waktuDisplay}
+                            · {c.guestName} ({c.pax} Pax) — Table {c.table}
+                            {c.isMergedConflict ? ' [MERGE]' : ''} · {c.waktuDisplay}
                             {c.isCheckinLock && c.unlockTimeLabel
                               ? ` — Terkunci s/d ${c.unlockTimeLabel} (${c.remainingText} lagi)`
                               : ''}
@@ -1211,9 +1222,9 @@ export function FormDetailView({
                           onClick={() => setReservasiConflictWarning(null)}
                           className="min-h-[40px] rounded-xl border border-red-300 bg-white px-4 py-2 text-xs font-bold text-red-900 hover:bg-red-100"
                         >
-                          {hasLockConflict ? 'Pilih Table Lain' : 'Ubah Table / Waktu'}
+                          {isHardBlocked ? 'Pilih Table Lain' : 'Ubah Table / Waktu'}
                         </button>
-                        {!hasLockConflict && (
+                        {!isHardBlocked && (
                           <button
                             type="submit"
                             className="min-h-[40px] rounded-xl bg-red-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-red-700"

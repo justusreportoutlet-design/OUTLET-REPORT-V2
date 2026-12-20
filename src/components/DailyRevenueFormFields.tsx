@@ -351,6 +351,8 @@ export function recomputeDailyRevenueValues(
   const backupTotals = computeBackupDiscountTotals(
     updated[BACKUP_DISCOUNT_VAL_INDEX],
   );
+  const satisfactionDisc =
+    updated.length > 51 ? parseNumericInput(updated[51]) : 0;
   const hasAnyLunchDisc =
     [27, 32, 37, 42, 55, 62, 65, 70, 73].some(
       (idx) => (updated[idx] ?? '').trim() !== '',
@@ -362,7 +364,8 @@ export function recomputeDailyRevenueValues(
       (idx) => (updated[idx] ?? '').trim() !== '',
     ) ||
     bankTotals.hasClosingInput ||
-    backupTotals.hasClosingInput;
+    backupTotals.hasClosingInput ||
+    satisfactionDisc > 0;
 
   const lunchDisc =
     ceoLunch +
@@ -387,7 +390,8 @@ export function recomputeDailyRevenueValues(
     dbsCustom +
     megaCustom +
     bankTotals.closingTotal +
-    backupTotals.closingTotal;
+    backupTotals.closingTotal +
+    satisfactionDisc;
 
   updated[3] = hasAnyLunchDisc ? String(lunchDisc) : '';
   updated[13] = hasAnyClosingDisc ? String(closingDisc) : '';
@@ -480,6 +484,14 @@ export function DailyRevenueFormFields({
       window.removeEventListener('storage', syncMtdBudget);
     };
   }, [outlet, date]);
+
+  useEffect(() => {
+    const storedCs = parseNumericInput(values[51]);
+    if (storedCs !== csBillTotals.todayBill) {
+      onChange(51, String(csBillTotals.todayBill));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [csBillTotals.todayBill, values[51]]);
 
   // Core values
   const todayTargetValue = getDailyTargetForDate(mtdPeriodData, date);

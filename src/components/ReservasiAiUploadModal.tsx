@@ -71,16 +71,19 @@ export function ReservasiAiUploadModal({
       nowMs: Date.now(),
     });
     const lockConflict = conflicts.find((c) => c.isCheckinLock);
+    const mergedConflict = conflicts.find((c) => c.isMergedConflict);
     const otherConflicts = conflicts
       .filter((c) => !c.isCheckinLock)
       .map(
         (c) =>
-          `${c.guestName} (${c.pax} Pax · ${c.table} · ${c.waktuDisplay})`,
+          `${c.guestName} (${c.pax} Pax · ${c.table}${c.isMergedConflict ? ' [MERGE]' : ''} · ${c.waktuDisplay})`,
       );
     return {
       lockedMessage: lockConflict
         ? `s/d ${lockConflict.unlockTimeLabel} (${lockConflict.guestName})`
-        : undefined,
+        : mergedConflict
+          ? `Sudah di-merge (${mergedConflict.table}) oleh ${mergedConflict.guestName}`
+          : undefined,
       conflictMessages: otherConflicts,
     };
   };

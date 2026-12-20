@@ -681,6 +681,17 @@ function appendMenuSection(
     let sumPatty = 0;
     let sumSetor = 0;
 
+    const csByDateOutlet = new Map<string, number>();
+    for (const csRec of ctx.allRecords) {
+      if (csRec.menu !== 'customerSatisfaction') continue;
+      if (ctx.outletFilter && (csRec.outlet ?? '').trim() !== ctx.outletFilter) continue;
+      const key = `${(csRec.date ?? '').trim()}||${(csRec.outlet ?? '').trim().toLowerCase()}`;
+      csByDateOutlet.set(
+        key,
+        (csByDateOutlet.get(key) ?? 0) + parseNumericInput(csRec.vals?.[2]),
+      );
+    }
+
     const body = sortedDaily.map((r, idx) => {
       const vals = r.vals ?? [];
       const target = parseNumericInput(vals[0]);
@@ -702,7 +713,12 @@ function appendMenuSection(
             ? Math.max(0, closingCov - lCov)
             : 0;
 
-      const discBreakdown = extractDailyRevenueDiscountBreakdown(r);
+      const csKey = `${(r.date ?? '').trim()}||${(r.outlet ?? '').trim().toLowerCase()}`;
+      const liveCs = csByDateOutlet.get(csKey);
+      const discBreakdown = extractDailyRevenueDiscountBreakdown(
+        r,
+        liveCs !== undefined && liveCs > 0 ? liveCs : undefined,
+      );
       const lDisc = discBreakdown.lunchTotal;
       const dDisc = discBreakdown.dinnerTotal;
       const totRev = closingRev > 0 ? closingRev : lRev + dRev;
@@ -839,21 +855,26 @@ function appendMenuSection(
     let totalJustus = 0;
     let totalDbs = 0;
     let totalMega = 0;
+    let totalSatisfaction = 0;
     const totalBanks = bankCols.map(() => 0);
     const totalBankCovers = bankCols.map(() => 0);
     const totalBackups = backupCols.map(() => 0);
     let grandTotalDisc = 0;
-    let legacySatisfactionDisc = 0;
 
     const discBody = sortedDaily.map((r, idx) => {
-      const bd = extractDailyRevenueDiscountBreakdown(r);
-      legacySatisfactionDisc += parseNumericInput(r.vals?.[51]);
+      const csKey = `${(r.date ?? '').trim()}||${(r.outlet ?? '').trim().toLowerCase()}`;
+      const liveCs = csByDateOutlet.get(csKey);
+      const bd = extractDailyRevenueDiscountBreakdown(
+        r,
+        liveCs !== undefined && liveCs > 0 ? liveCs : undefined,
+      );
 
       totalCeo += bd.ceo;
       totalInvestor += bd.investor;
       totalJustus += bd.justusMember;
       totalDbs += bd.dbs;
       totalMega += bd.mega;
+      totalSatisfaction += bd.satisfaction;
       grandTotalDisc += bd.total;
 
       const bankMap = new Map<string, { amount: number; cover: number }>();
@@ -900,6 +921,7 @@ function appendMenuSection(
         bd.justusMember > 0 ? formatRupiah(bd.justusMember) : '-',
         bd.dbs > 0 ? formatRupiah(bd.dbs) : '-',
         bd.mega > 0 ? formatRupiah(bd.mega) : '-',
+        bd.satisfaction > 0 ? formatRupiah(bd.satisfaction) : '-',
       );
 
       bankCols.forEach((bName, bi) => {
@@ -929,22 +951,6 @@ function appendMenuSection(
       return row;
     });
 
-    const csFiltered = filterMenuRecords(
-      ctx.allRecords,
-      'customerSatisfaction',
-      ctx.outletFilter,
-      ctx.effectiveToday,
-      ctx.period,
-      ctx.dateFilter,
-      ctx.dateRange,
-    );
-    const csBillPeriod = csFiltered.reduce(
-      (sum, r) => sum + parseNumericInput(r.vals?.[2]),
-      0,
-    );
-    const resolvedSatisfaction =
-      csBillPeriod > 0 ? csBillPeriod : legacySatisfactionDisc;
-
     addSectionHeading(
       state,
       'REKAP DISCOUNT — DAILY REVENUE',
@@ -953,7 +959,7 @@ function appendMenuSection(
 
     const discHead = ['No', 'Tanggal'];
     if (includeOutletCol) discHead.push('Outlet');
-    discHead.push('CEO', 'Investor', 'Justus Member', 'DBS', 'Mega');
+    discHead.push('CEO', 'Investor', 'Justus Member', 'DBS', 'Mega', 'Satisfaction');
     for (const bName of bankCols) discHead.push(bName);
     for (const dName of backupCols) discHead.push(dName);
     discHead.push('Total Discount');
@@ -969,6 +975,7 @@ function appendMenuSection(
       formatRupiah(totalJustus),
       formatRupiah(totalDbs),
       formatRupiah(totalMega),
+      formatRupiah(totalSatisfaction),
     );
     totalBanks.forEach((amt, bi) => {
       const cov = totalBankCovers[bi];
@@ -990,13 +997,6 @@ function appendMenuSection(
       fontSize: discFontSize,
       cellPadding: discCellPad,
     });
-
-    if (resolvedSatisfaction > 0) {
-      addSummaryLine(
-        state,
-        `Catatan Customer Satisfaction (Menu Terpisah): ${formatRupiah(resolvedSatisfaction)}`,
-      );
-    }
     return;
   }
 

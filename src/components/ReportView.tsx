@@ -2138,6 +2138,7 @@ export function ReportView({
       discMega +
       discDBS +
       discMember +
+      resolvedSatisfaction +
       discBank +
       discBackup;
     const ceoNames = Array.from(ceoNameSet);
@@ -2216,6 +2217,17 @@ export function ReportView({
       }
     }
 
+    const csByDateOutlet = new Map<string, number>();
+    for (const csRec of allRecordsForPeriod) {
+      if (csRec.menu !== 'customerSatisfaction') continue;
+      if (outletFilter && (csRec.outlet ?? '').trim() !== outletFilter) continue;
+      const key = `${(csRec.date ?? '').trim()}||${(csRec.outlet ?? '').trim().toLowerCase()}`;
+      csByDateOutlet.set(
+        key,
+        (csByDateOutlet.get(key) ?? 0) + parseNumericInput(csRec.vals?.[2]),
+      );
+    }
+
     const aggregateList = (list: SubmissionRecord[]) => {
       let ceo = 0;
       const ceoNameMap = new Map<string, number>();
@@ -2224,12 +2236,18 @@ export function ReportView({
       let justusMember = 0;
       let dbs = 0;
       let mega = 0;
+      let satisfaction = 0;
       const bankMap = new Map<string, { amount: number; cover: number }>();
       const backupMap = new Map<string, number>();
       let rowTotal = 0;
 
       for (const r of list) {
-        const bd = extractDailyRevenueDiscountBreakdown(r);
+        const csKey = `${(r.date ?? '').trim()}||${(r.outlet ?? '').trim().toLowerCase()}`;
+        const liveCs = csByDateOutlet.get(csKey);
+        const bd = extractDailyRevenueDiscountBreakdown(
+          r,
+          liveCs !== undefined && liveCs > 0 ? liveCs : undefined,
+        );
         ceo += bd.ceo;
         if (bd.ceo > 0) {
           ceoNameMap.set(
@@ -2251,6 +2269,7 @@ export function ReportView({
         justusMember += bd.justusMember;
         dbs += bd.dbs;
         mega += bd.mega;
+        satisfaction += bd.satisfaction;
 
         for (const bk of bd.bankDiscounts) {
           const k = normalizeKey(bk.bankName);
@@ -2281,6 +2300,7 @@ export function ReportView({
         justusMember,
         dbs,
         mega,
+        satisfaction,
         bankMap,
         backupMap,
         rowTotal,
@@ -2354,6 +2374,7 @@ export function ReportView({
     const totalJustus = rows.reduce((s, r) => s + r.agg.justusMember, 0);
     const totalDbs = rows.reduce((s, r) => s + r.agg.dbs, 0);
     const totalMega = rows.reduce((s, r) => s + r.agg.mega, 0);
+    const totalSatisfaction = rows.reduce((s, r) => s + r.agg.satisfaction, 0);
     const totalBanks = bankCols.map((bName) => {
       const k = normalizeKey(bName);
       return rows.reduce((s, r) => s + (r.agg.bankMap.get(k)?.amount ?? 0), 0);
@@ -2380,6 +2401,7 @@ export function ReportView({
         totalJustus,
         totalDbs,
         totalMega,
+        totalSatisfaction,
         totalBanks,
         totalBankCovers,
         totalBackups,
@@ -2387,7 +2409,7 @@ export function ReportView({
       },
       normalizeKey,
     };
-  }, [isDailyRevenue, effectiveToday, filteredRecords, dateRange, dateFilter, period]);
+  }, [isDailyRevenue, effectiveToday, filteredRecords, allRecordsForPeriod, outletFilter, dateRange, dateFilter, period]);
 
   const weeklyRevenueImage = useMemo(() => {
     if (!isDailyRevenue) return null;
@@ -3584,6 +3606,9 @@ export function ReportView({
                         <th className="px-2.5 py-2.5 whitespace-nowrap">
                           BANK MEGA
                         </th>
+                        <th className="px-2.5 py-2.5 whitespace-nowrap">
+                          SATISFACTION
+                        </th>
                         {discountRecapTable.bankCols.map((bName) => (
                           <th
                             key={`disc-hdr-bank-${bName}`}
@@ -3610,7 +3635,7 @@ export function ReportView({
                         <tr>
                           <td
                             colSpan={
-                              7 +
+                              8 +
                               discountRecapTable.bankCols.length +
                               discountRecapTable.backupCols.length
                             }
@@ -3692,6 +3717,9 @@ export function ReportView({
                               <td className="px-2.5 py-2 whitespace-nowrap">
                                 {a.mega > 0 ? formatRupiah(a.mega) : '-'}
                               </td>
+                              <td className="px-2.5 py-2 whitespace-nowrap">
+                                {a.satisfaction > 0 ? formatRupiah(a.satisfaction) : '-'}
+                              </td>
                               {discountRecapTable.bankCols.map((bName) => {
                                 const info = a.bankMap.get(
                                   discountRecapTable.normalizeKey(bName),
@@ -3757,6 +3785,9 @@ export function ReportView({
                         </td>
                         <td className="px-2.5 py-2.5 whitespace-nowrap">
                           {formatRupiah(discountRecapTable.totals.totalMega)}
+                        </td>
+                        <td className="px-2.5 py-2.5 whitespace-nowrap">
+                          {formatRupiah(discountRecapTable.totals.totalSatisfaction)}
                         </td>
                         {discountRecapTable.totals.totalBanks.map((amt, bi) => (
                           <td
@@ -4568,9 +4599,9 @@ export function ReportView({
                   <div className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200 py-2.5 text-sm text-slate-600">
                     <span className="flex items-center gap-2">
                       <Smile className="h-3.5 w-3.5 text-emerald-600" />
-                      Satisfaction (Terpisah dari Disc Daily)
+                      Customer Satisfaction
                     </span>
-                    <span className="font-mono font-bold text-slate-700 tabular-nums">
+                    <span className="font-mono font-bold text-[#DC2626] tabular-nums">
                       Rp {dailyReportDetail.discSatisfaction.toLocaleString('id-ID')}
                     </span>
                   </div>
