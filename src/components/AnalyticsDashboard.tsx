@@ -73,6 +73,7 @@ import {
 } from '../utils/reservasiImageExport';
 import { ReservasiAiUploadModal } from './ReservasiAiUploadModal';
 import { DashboardMenuAndLostFoundSection } from './DashboardMenuAndLostFoundSection';
+import { MigrationButtonCard } from './MigrationButtonCard';
 
 interface AnalyticsDashboardProps {
   records: SubmissionRecord[];
@@ -578,6 +579,13 @@ export function AnalyticsDashboard({
           </div>
         </div>
       </div>
+
+      <MigrationButtonCard
+        onMigrated={() => {
+          setBudgetVersion((v) => v + 1);
+          onDataChange?.();
+        }}
+      />
 
       {inputOutlet.trim() && (
         <div
