@@ -17,6 +17,51 @@ import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import type { SubmissionRecord } from '../types/report';
 
 export const CLOUD_DATA_UPDATED_EVENT = 'v2:cloud-updated';
+const SHARED_MENU_CATALOG_STORAGE_KEY = 'menu_strategi_shared_catalog_v1';
+
+function applyIncomingSharedMenuCatalog(rawData: unknown): boolean {
+  if (!rawData || typeof rawData !== 'object') return false;
+  const incoming = rawData as {
+    customItems?: unknown;
+    priceOverrides?: unknown;
+    updatedAt?: unknown;
+  };
+  const incomingTs =
+    typeof incoming.updatedAt === 'number' && Number.isFinite(incoming.updatedAt)
+      ? incoming.updatedAt
+      : 0;
+  try {
+    const existingRaw = localStorage.getItem(SHARED_MENU_CATALOG_STORAGE_KEY);
+    if (existingRaw) {
+      const existing = JSON.parse(existingRaw) as { updatedAt?: number };
+      const existingTs =
+        typeof existing?.updatedAt === 'number' && Number.isFinite(existing.updatedAt)
+          ? existing.updatedAt
+          : 0;
+      if (existingTs >= incomingTs && incomingTs > 0) {
+        return false;
+      }
+      if (incomingTs === 0 && existingTs > 0) {
+        return false;
+      }
+    }
+    const normalizedPayload = {
+      customItems: Array.isArray(incoming.customItems) ? incoming.customItems : [],
+      priceOverrides:
+        incoming.priceOverrides && typeof incoming.priceOverrides === 'object'
+          ? incoming.priceOverrides
+          : {},
+      updatedAt: incomingTs || Date.now(),
+    };
+    localStorage.setItem(
+      SHARED_MENU_CATALOG_STORAGE_KEY,
+      JSON.stringify(normalizedPayload),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 declare global {
   interface Window {
@@ -174,6 +219,12 @@ export async function loadOutletData(
         }
         continue;
       }
+      if (docId === 'menuStrategiCatalog') {
+        if (applyIncomingSharedMenuCatalog(docVal.data)) {
+          menuStrategiUpdated = true;
+        }
+        continue;
+      }
       if (docId.startsWith('menuStrategi_')) {
         if (docVal.storageKey === expectedMenuStrategiKey) {
           try {
@@ -286,6 +337,12 @@ export async function loadDashboardOutletData(
           lostFoundUpdated = true;
         } catch {
           // Ignore storage write error
+        }
+        continue;
+      }
+      if (docId === 'menuStrategiCatalog') {
+        if (applyIncomingSharedMenuCatalog(docVal.data)) {
+          menuStrategiUpdated = true;
         }
         continue;
       }

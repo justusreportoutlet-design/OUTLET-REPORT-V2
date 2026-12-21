@@ -1,8 +1,10 @@
 import { getTodayDateISO } from '../utils/analytics';
-import { syncLocalObjectStoreToCloud } from '../utils/cloudSync';
+import { saveToCloud, syncLocalObjectStoreToCloud } from '../utils/cloudSync';
+import { OUTLETS } from './menus';
 
 export const MENU_STRATEGI_UPDATED_EVENT = 'menustrategi-updated';
 export const NPD_CATEGORY_NAME = 'New Product Development';
+export const SHARED_MENU_CATALOG_STORAGE_KEY = 'menu_strategi_shared_catalog_v1';
 
 export type MenuStrategiRemark = '' | 'NPD' | 'ENHANCMENT';
 
@@ -15,9 +17,13 @@ export interface MenuStrategiItem {
   isCustom?: boolean;
 }
 
-export interface MenuStrategiStorePayload {
+export interface SharedMenuCatalogPayload {
   customItems: MenuStrategiItem[];
   priceOverrides: Record<string, number>;
+  updatedAt: number;
+}
+
+export interface MenuStrategiSalesPayload {
   salesByDate: Record<string, Record<string, number>>;
   updatedAt: number;
 }
@@ -374,28 +380,143 @@ export function getMenuStrategiStorageKey(outlet?: string): string {
   return normalized ? `menuStrategi_${normalized}` : '';
 }
 
-function emptyStore(): MenuStrategiStorePayload {
+function emptyCatalog(): SharedMenuCatalogPayload {
   return {
     customItems: [],
     priceOverrides: {},
-    salesByDate: {},
     updatedAt: 0,
   };
 }
 
-export function loadMenuStrategiStore(outlet?: string): MenuStrategiStorePayload {
-  const key = getMenuStrategiStorageKey(outlet);
-  if (!key) return emptyStore();
+function migrateLegacyPerOutletCatalogIfNeeded(): SharedMenuCatalogPayload {
+  const customMap = new Map<string, MenuStrategiItem>();
+  const priceOverrides: Record<string, number> = {};
+  let latestTs = 0;
+
+  for (const outName of OUTLETS) {
+    try {
+      const raw = localStorage.getItem(`menuStrategi_${outName}`);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw) as {
+        customItems?: MenuStrategiItem[];
+        priceOverrides?: Record<string, number>;
+        updatedAt?: number;
+      };
+      const ts = typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0;
+      if (Array.isArray(parsed.customItems)) {
+        for (const item of parsed.customItems) {
+          if (item && typeof item.id === 'string' && !customMap.has(item.id)) {
+            customMap.set(item.id, { ...item, isCustom: true });
+          }
+        }
+      }
+      if (parsed.priceOverrides && typeof parsed.priceOverrides === 'object') {
+        if (ts >= latestTs) {
+          Object.assign(priceOverrides, parsed.priceOverrides);
+        } else {
+          for (const [k, v] of Object.entries(parsed.priceOverrides)) {
+            if (priceOverrides[k] === undefined) priceOverrides[k] = v;
+          }
+        }
+      }
+      if (ts > latestTs) latestTs = ts;
+    } catch {
+      // Ignore malformed legacy entry
+    }
+  }
+
+  return {
+    customItems: Array.from(customMap.values()),
+    priceOverrides,
+    updatedAt: latestTs,
+  };
+}
+
+export function loadSharedMenuCatalog(): SharedMenuCatalogPayload {
   try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return emptyStore();
-    const parsed = JSON.parse(raw) as Partial<MenuStrategiStorePayload>;
+    const raw = localStorage.getItem(SHARED_MENU_CATALOG_STORAGE_KEY);
+    if (!raw) {
+      const migrated = migrateLegacyPerOutletCatalogIfNeeded();
+      if (
+        migrated.customItems.length > 0 ||
+        Object.keys(migrated.priceOverrides).length > 0
+      ) {
+        localStorage.setItem(
+          SHARED_MENU_CATALOG_STORAGE_KEY,
+          JSON.stringify(migrated),
+        );
+      }
+      return migrated;
+    }
+    const parsed = JSON.parse(raw) as Partial<SharedMenuCatalogPayload>;
     return {
       customItems: Array.isArray(parsed.customItems) ? parsed.customItems : [],
       priceOverrides:
         parsed.priceOverrides && typeof parsed.priceOverrides === 'object'
           ? parsed.priceOverrides
           : {},
+      updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
+    };
+  } catch {
+    return emptyCatalog();
+  }
+}
+
+function persistSharedMenuCatalog(
+  catalog: SharedMenuCatalogPayload,
+  syncViaOutlet?: string,
+): void {
+  const payload: SharedMenuCatalogPayload = {
+    customItems: catalog.customItems,
+    priceOverrides: catalog.priceOverrides,
+    updatedAt: Date.now(),
+  };
+  try {
+    localStorage.setItem(SHARED_MENU_CATALOG_STORAGE_KEY, JSON.stringify(payload));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(MENU_STRATEGI_UPDATED_EVENT));
+    }
+    const activeOutlet =
+      normalizeOutletScope(syncViaOutlet) ||
+      normalizeOutletScope(localStorage.getItem('inputOutlet') ?? undefined);
+    if (activeOutlet) {
+      void saveToCloud('menuStrategiCatalog', { data: payload }, activeOutlet);
+    }
+  } catch {
+    // Ignore storage error
+  }
+}
+
+export function getEffectiveMenuCatalog(_outlet?: string): MenuStrategiItem[] {
+  const shared = loadSharedMenuCatalog();
+  const baseWithOverrides = DEFAULT_MENU_STRATEGI_ITEMS.map((item) => {
+    const override = shared.priceOverrides[item.id];
+    return typeof override === 'number' && Number.isFinite(override) && override >= 0
+      ? { ...item, price: override }
+      : item;
+  });
+  const customWithOverrides = shared.customItems.map((item) => {
+    const override = shared.priceOverrides[item.id];
+    return {
+      ...item,
+      isCustom: true,
+      price:
+        typeof override === 'number' && Number.isFinite(override) && override >= 0
+          ? override
+          : item.price,
+    };
+  });
+  return [...baseWithOverrides, ...customWithOverrides];
+}
+
+function loadOutletSalesStore(outlet?: string): MenuStrategiSalesPayload {
+  const key = getMenuStrategiStorageKey(outlet);
+  if (!key) return { salesByDate: {}, updatedAt: 0 };
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return { salesByDate: {}, updatedAt: 0 };
+    const parsed = JSON.parse(raw) as Partial<MenuStrategiSalesPayload>;
+    return {
       salesByDate:
         parsed.salesByDate && typeof parsed.salesByDate === 'object'
           ? parsed.salesByDate
@@ -403,19 +524,19 @@ export function loadMenuStrategiStore(outlet?: string): MenuStrategiStorePayload
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
     };
   } catch {
-    return emptyStore();
+    return { salesByDate: {}, updatedAt: 0 };
   }
 }
 
-function persistMenuStrategiStore(
+function persistOutletSalesStore(
   outlet: string,
-  store: MenuStrategiStorePayload,
+  salesByDate: Record<string, Record<string, number>>,
 ): void {
   const normalized = normalizeOutletScope(outlet);
   const key = getMenuStrategiStorageKey(normalized);
   if (!key || !normalized) return;
-  const payload: MenuStrategiStorePayload = {
-    ...store,
+  const payload: MenuStrategiSalesPayload = {
+    salesByDate,
     updatedAt: Date.now(),
   };
   try {
@@ -429,33 +550,11 @@ function persistMenuStrategiStore(
   }
 }
 
-export function getEffectiveMenuCatalog(outlet?: string): MenuStrategiItem[] {
-  const store = loadMenuStrategiStore(outlet);
-  const baseWithOverrides = DEFAULT_MENU_STRATEGI_ITEMS.map((item) => {
-    const override = store.priceOverrides[item.id];
-    return typeof override === 'number' && Number.isFinite(override) && override >= 0
-      ? { ...item, price: override }
-      : item;
-  });
-  const customWithOverrides = store.customItems.map((item) => {
-    const override = store.priceOverrides[item.id];
-    return {
-      ...item,
-      isCustom: true,
-      price:
-        typeof override === 'number' && Number.isFinite(override) && override >= 0
-          ? override
-          : item.price,
-    };
-  });
-  return [...baseWithOverrides, ...customWithOverrides];
-}
-
 export function getMenuSalesForDate(
   outlet: string,
   dateISO: string = getTodayDateISO(),
 ): Record<string, number> {
-  const store = loadMenuStrategiStore(outlet);
+  const store = loadOutletSalesStore(outlet);
   const daySales = store.salesByDate[dateISO];
   if (!daySales || typeof daySales !== 'object') return {};
   return { ...daySales };
@@ -468,7 +567,7 @@ export function saveMenuSalesForDate(
 ): void {
   const normalized = normalizeOutletScope(outlet);
   if (!normalized || !dateISO) return;
-  const store = loadMenuStrategiStore(normalized);
+  const store = loadOutletSalesStore(normalized);
   const cleaned: Record<string, number> = {};
   for (const [id, qty] of Object.entries(salesMap)) {
     const num = Math.max(0, Math.round(Number(qty) || 0));
@@ -480,10 +579,7 @@ export function saveMenuSalesForDate(
   } else {
     delete nextSalesByDate[dateISO];
   }
-  persistMenuStrategiStore(normalized, {
-    ...store,
-    salesByDate: nextSalesByDate,
-  });
+  persistOutletSalesStore(normalized, nextSalesByDate);
 }
 
 export function getMenuSalesAggregated(
@@ -492,7 +588,7 @@ export function getMenuSalesAggregated(
 ): Record<string, number> {
   const result: Record<string, number> = {};
   for (const outName of outlets) {
-    const store = loadMenuStrategiStore(outName);
+    const store = loadOutletSalesStore(outName);
     for (const [dateISO, dayMap] of Object.entries(store.salesByDate)) {
       if (!datePredicate(dateISO) || !dayMap || typeof dayMap !== 'object') continue;
       for (const [itemId, qty] of Object.entries(dayMap)) {
@@ -507,7 +603,7 @@ export function getMenuSalesAggregated(
 }
 
 export function addCustomMenuItem(
-  outlet: string,
+  syncViaOutlet: string,
   params: {
     name: string;
     category: string;
@@ -515,9 +611,8 @@ export function addCustomMenuItem(
     remark?: MenuStrategiRemark;
   },
 ): MenuStrategiItem | null {
-  const normalized = normalizeOutletScope(outlet);
-  if (!normalized || !params.name.trim() || !params.category.trim()) return null;
-  const store = loadMenuStrategiStore(normalized);
+  if (!params.name.trim() || !params.category.trim()) return null;
+  const shared = loadSharedMenuCatalog();
   const item: MenuStrategiItem = {
     id: `ms_custom_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
     name: params.name.trim(),
@@ -526,49 +621,56 @@ export function addCustomMenuItem(
     ...(params.remark ? { remark: params.remark } : {}),
     isCustom: true,
   };
-  persistMenuStrategiStore(normalized, {
-    ...store,
-    customItems: [...store.customItems, item],
-  });
+  persistSharedMenuCatalog(
+    {
+      ...shared,
+      customItems: [...shared.customItems, item],
+    },
+    syncViaOutlet,
+  );
   return item;
 }
 
 export function updateMenuItemPrice(
-  outlet: string,
+  syncViaOutlet: string,
   itemId: string,
   newPrice: number,
 ): void {
-  const normalized = normalizeOutletScope(outlet);
-  if (!normalized || !itemId) return;
-  const store = loadMenuStrategiStore(normalized);
+  if (!itemId) return;
+  const shared = loadSharedMenuCatalog();
   const cleanPrice = Math.max(0, Math.round(Number(newPrice) || 0));
-  persistMenuStrategiStore(normalized, {
-    ...store,
-    priceOverrides: {
-      ...store.priceOverrides,
-      [itemId]: cleanPrice,
+  persistSharedMenuCatalog(
+    {
+      ...shared,
+      priceOverrides: {
+        ...shared.priceOverrides,
+        [itemId]: cleanPrice,
+      },
     },
-  });
+    syncViaOutlet,
+  );
 }
 
-export function deleteCustomMenuItem(outlet: string, itemId: string): void {
-  const normalized = normalizeOutletScope(outlet);
-  if (!normalized || !itemId) return;
-  const store = loadMenuStrategiStore(normalized);
-  const nextCustom = store.customItems.filter((item) => item.id !== itemId);
-  const nextOverrides = { ...store.priceOverrides };
+export function deleteCustomMenuItem(syncViaOutlet: string, itemId: string): void {
+  if (!itemId) return;
+  const shared = loadSharedMenuCatalog();
+  const nextCustom = shared.customItems.filter((item) => item.id !== itemId);
+  const nextOverrides = { ...shared.priceOverrides };
   delete nextOverrides[itemId];
-  persistMenuStrategiStore(normalized, {
-    ...store,
-    customItems: nextCustom,
-    priceOverrides: nextOverrides,
-  });
+  persistSharedMenuCatalog(
+    {
+      ...shared,
+      customItems: nextCustom,
+      priceOverrides: nextOverrides,
+    },
+    syncViaOutlet,
+  );
 }
 
 export function getMenuStrategiSalesDates(outlets: readonly string[]): string[] {
   const set = new Set<string>();
   for (const outName of outlets) {
-    const store = loadMenuStrategiStore(outName);
+    const store = loadOutletSalesStore(outName);
     for (const dateISO of Object.keys(store.salesByDate)) {
       if (dateISO) set.add(dateISO);
     }

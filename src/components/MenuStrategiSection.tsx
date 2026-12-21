@@ -3,6 +3,7 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  Globe,
   Pencil,
   Plus,
   Save,
@@ -95,7 +96,10 @@ export function MenuStrategiSection({
     () => (normalizedOutlet ? [normalizedOutlet] : [...OUTLETS]),
     [normalizedOutlet],
   );
-  const catalogOutlet = normalizedOutlet || OUTLETS[0];
+  const catalogOutlet =
+    normalizedOutlet ||
+    (typeof window !== 'undefined' ? localStorage.getItem('inputOutlet')?.trim() : '') ||
+    OUTLETS[0];
 
   const [revision, setRevision] = useState(0);
   const [inputTab, setInputTab] = useState<InputViewTab>('sales');
@@ -511,10 +515,16 @@ export function MenuStrategiSection({
 
       {/* Menu List Table */}
       <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
-        <div className="flex items-center justify-between border-b border-slate-100 bg-[#F4F5F9]/70 px-4 py-3">
-          <h3 className="text-xs font-black tracking-wide text-[#1E2A8A] uppercase">
-            Menu List ({filteredMenuList.length} Item)
-          </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-[#F4F5F9]/70 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-xs font-black tracking-wide text-[#1E2A8A] uppercase">
+              Menu List ({filteredMenuList.length} Item)
+            </h3>
+            <span className="inline-flex items-center gap-1 rounded-md bg-[#EEF2FF] px-2 py-0.5 text-[10px] font-bold text-[#3B5BDB]">
+              <Globe className="h-3 w-3" />
+              Terhubung ke seluruh outlet
+            </span>
+          </div>
           <span className="text-[11px] font-semibold text-slate-500">
             NPD &amp; Enhancment otomatis tergabung ke &ldquo;{NPD_CATEGORY_NAME}&rdquo;
           </span>
@@ -733,6 +743,19 @@ export function MenuStrategiSection({
           renderMenuListView()
         ) : (
           <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C7D2FE]/80 bg-[#EEF2FF]/70 px-4 py-2.5 text-xs">
+              <span className="font-semibold text-[#1E2A8A]">
+                Input Qty Penjualan khusus outlet:{' '}
+                <b className="font-black">{normalizedOutlet || 'Pilih Outlet'}</b>
+                <span className="ml-1.5 text-[11px] text-slate-600">
+                  (terpisah antar outlet)
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1 font-bold text-[#3B5BDB]">
+                <Globe className="h-3.5 w-3.5" />
+                List Menu terhubung semua outlet
+              </span>
+            </div>
             {renderSummaryCards()}
 
             {saveNotice && (
