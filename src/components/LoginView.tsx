@@ -5,8 +5,10 @@ import type { UserSession } from '../types/report';
 import { loginOutletWithGoogle } from '../utils/cloudSync';
 import { fetchManpowerForOutletFromSupabase } from '../utils/supabaseSync';
 import {
+  DEFAULT_REGIONAL_SERVICE_MANAGER_NAME,
   REGIONAL_SERVICE_MANAGER_ROLE,
   getManpowerStaffOptions,
+  type ManpowerStaffOption,
 } from './ManpowerTableSection';
 
 interface LoginViewProps {
@@ -15,16 +17,16 @@ interface LoginViewProps {
 
 const ROLES = [
   'Staff',
-  'Captain',
-  'Server',
-  'Cashier',
-  'Kitchen',
-  'Bar',
-  'Supervisor',
-  'Manager',
   REGIONAL_SERVICE_MANAGER_ROLE,
-  'Regional Manager',
-];
+  'Restaurant Manager',
+  'Asst Restaurant Manager',
+  'Restaurant Supervisor',
+  'Restaurant Captain',
+  'Cashier',
+  'Greeter',
+  'Checker',
+  'Server',
+] as const;
 
 function GoogleLogoIcon() {
   return (
@@ -49,47 +51,66 @@ function GoogleLogoIcon() {
   );
 }
 
-function matchLoginRole(rawRole?: string): string {
-  const clean = (rawRole ?? '').trim().toLowerCase();
-  if (!clean) return 'Staff';
-  const exact = ROLES.find((r) => r.toLowerCase() === clean);
-  if (exact) return exact;
-  if (clean.includes('regional service')) return REGIONAL_SERVICE_MANAGER_ROLE;
-  if (clean.includes('regional')) return 'Regional Manager';
-  if (clean.includes('manager') || clean.includes('mgr')) return 'Manager';
-  if (clean.includes('supervisor') || clean.includes('spv')) return 'Supervisor';
-  if (clean.includes('captain') || clean.includes('capt')) return 'Captain';
-  if (clean.includes('cashier') || clean.includes('kasir')) return 'Cashier';
-  if (clean.includes('bar') || clean.includes('bartender') || clean.includes('barista')) {
-    return 'Bar';
+function matchesSelectedRole(staff: ManpowerStaffOption, selectedRole: string): boolean {
+  const r = (staff.role || '').trim().toLowerCase();
+  const target = selectedRole.trim().toLowerCase();
+  if (!target || target === 'staff') return true;
+
+  if (target === 'restaurant manager') {
+    return (
+      (r.includes('restaurant manager') || r === 'rm' || r.includes('manager')) &&
+      !r.includes('asst') &&
+      !r.includes('ass.') &&
+      !r.includes('assistant') &&
+      !r.includes('regional')
+    );
   }
-  if (
-    clean.includes('kitchen') ||
-    clean.includes('chef') ||
-    clean.includes('cook') ||
-    clean.includes('steward')
-  ) {
-    return 'Kitchen';
+  if (target === 'asst restaurant manager') {
+    return (
+      r.includes('asst') ||
+      r.includes('ass.') ||
+      r.includes('assistant') ||
+      r === 'arm'
+    );
   }
-  if (clean.includes('server') || clean.includes('waiter') || clean.includes('waitress')) {
-    return 'Server';
+  if (target === 'restaurant supervisor') {
+    return r.includes('supervisor') || r.includes('spv');
   }
-  return 'Staff';
+  if (target === 'restaurant captain') {
+    return r.includes('captain') || r.includes('capt');
+  }
+  if (target === 'cashier') {
+    return r.includes('cashier') || r.includes('kasir');
+  }
+  if (target === 'greeter') {
+    return r.includes('greeter') || r.includes('host') || r.includes('hostess');
+  }
+  if (target === 'checker') {
+    return r.includes('checker');
+  }
+  if (target === 'server') {
+    return r.includes('server') || r.includes('waiter') || r.includes('waitress');
+  }
+  return r.includes(target);
 }
 
 export function LoginView({ onLogin }: LoginViewProps) {
+  const roleSelectRef = useRef<HTMLSelectElement>(null);
+  const outletSelectRef = useRef<HTMLSelectElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const nameSelectRef = useRef<HTMLSelectElement>(null);
-  const outletSelectRef = useRef<HTMLSelectElement>(null);
 
+  const [role, setRole] = useState('');
   const [outlet, setOutlet] = useState('');
   const [name, setName] = useState('');
   const [manualNameMode, setManualNameMode] = useState(false);
-  const [role, setRole] = useState('Staff');
   const [mpVersion, setMpVersion] = useState(0);
   const [loadingStaff, setLoadingStaff] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const isRsmSelected =
+    role.trim().toLowerCase() === REGIONAL_SERVICE_MANAGER_ROLE.toLowerCase();
 
   // Sync live updates when manpower cache updates
   useEffect(() => {
@@ -102,10 +123,10 @@ export function LoginView({ onLogin }: LoginViewProps) {
     };
   }, []);
 
-  // Immediately pull Man Power for selected outlet from Supabase so Name options appear right away
+  // Immediately pull Man Power for selected outlet from Supabase (except RSM which appears across all outlets)
   useEffect(() => {
     const selected = outlet.trim();
-    if (!selected) {
+    if (!selected || isRsmSelected) {
       setLoadingStaff(false);
       return;
     }
@@ -120,32 +141,53 @@ export function LoginView({ onLogin }: LoginViewProps) {
     return () => {
       cancelled = true;
     };
-  }, [outlet]);
+  }, [outlet, isRsmSelected]);
 
-  const staffOptions = useMemo(() => {
+  const allOutletStaff = useMemo(() => {
     void mpVersion;
     if (!outlet.trim()) return [];
     return getManpowerStaffOptions(outlet.trim());
   }, [outlet, mpVersion]);
 
-  const showNameDropdown =
-    Boolean(outlet.trim()) && staffOptions.length > 0 && !manualNameMode;
+  const { matchedStaff, otherStaff } = useMemo(() => {
+    if (!role || isRsmSelected || role === 'Staff') {
+      return { matchedStaff: allOutletStaff, otherStaff: [] as ManpowerStaffOption[] };
+    }
+    const matched: ManpowerStaffOption[] = [];
+    const others: ManpowerStaffOption[] = [];
+    for (const s of allOutletStaff) {
+      if (matchesSelectedRole(s, role)) matched.push(s);
+      else others.push(s);
+    }
+    return { matchedStaff: matched, otherStaff: others };
+  }, [allOutletStaff, role, isRsmSelected]);
+
+  const showOutletStaffDropdown =
+    Boolean(role) &&
+    !isRsmSelected &&
+    Boolean(outlet.trim()) &&
+    allOutletStaff.length > 0 &&
+    !manualNameMode;
+
+  const handleRoleChange = (nextRole: string) => {
+    setRole(nextRole);
+    setManualNameMode(false);
+    if (errorMsg) setErrorMsg('');
+    if (nextRole === REGIONAL_SERVICE_MANAGER_ROLE) {
+      setName(DEFAULT_REGIONAL_SERVICE_MANAGER_NAME);
+    } else {
+      setName('');
+    }
+  };
 
   const handleOutletChange = (nextOutlet: string) => {
     setOutlet(nextOutlet);
-    setName('');
     setManualNameMode(false);
     if (errorMsg) setErrorMsg('');
-  };
-
-  const handleSelectStaff = (selectedName: string) => {
-    setName(selectedName);
-    if (errorMsg) setErrorMsg('');
-    const matched = staffOptions.find(
-      (s) => s.name.toLowerCase() === selectedName.trim().toLowerCase(),
-    );
-    if (matched?.role) {
-      setRole(matchLoginRole(matched.role));
+    if (isRsmSelected) {
+      setName(DEFAULT_REGIONAL_SERVICE_MANAGER_NAME);
+    } else {
+      setName('');
     }
   };
 
@@ -153,8 +195,19 @@ export function LoginView({ onLogin }: LoginViewProps) {
     e.preventDefault();
     if (submitting) return;
 
+    const selectedRole = role.trim();
     const selectedOutlet = outlet.trim();
-    const trimmedName = name.trim();
+    const trimmedName = (
+      isRsmSelected && !manualNameMode
+        ? name.trim() || DEFAULT_REGIONAL_SERVICE_MANAGER_NAME
+        : name.trim()
+    );
+
+    if (!selectedRole) {
+      setErrorMsg('Pilih jabatan terlebih dahulu.');
+      roleSelectRef.current?.focus();
+      return;
+    }
 
     if (!selectedOutlet) {
       setErrorMsg('Pilih outlet terlebih dahulu.');
@@ -164,7 +217,7 @@ export function LoginView({ onLogin }: LoginViewProps) {
 
     if (!trimmedName) {
       setErrorMsg('Pilih atau isi nama lengkap terlebih dahulu.');
-      if (showNameDropdown) {
+      if (showOutletStaffDropdown) {
         nameSelectRef.current?.focus();
       } else {
         nameInputRef.current?.focus();
@@ -190,16 +243,13 @@ export function LoginView({ onLogin }: LoginViewProps) {
 
     onLogin({
       name: trimmedName,
-      role,
+      role: selectedRole,
       outlet: selectedOutlet,
       loggedInAt: Date.now(),
       email: res.email,
       uid: res.uid,
     });
   };
-
-  const isRsmSelected =
-    role.trim().toLowerCase() === REGIONAL_SERVICE_MANAGER_ROLE.toLowerCase();
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-[#1E2A8A] to-[#3B5BDB] p-5">
@@ -212,7 +262,7 @@ export function LoginView({ onLogin }: LoginViewProps) {
           REPORT <span className="text-[#3B5BDB]">OUTLET</span>
         </h1>
         <p className="mt-1.5 mb-5 text-[13px] font-medium text-slate-500">
-          Pilih outlet terlebih dahulu agar pilihan nama langsung muncul
+          Pilih jabatan, lalu pilih outlet agar nama langsung muncul
         </p>
 
         {errorMsg && (
@@ -225,22 +275,56 @@ export function LoginView({ onLogin }: LoginViewProps) {
         )}
 
         <form onSubmit={handleSubmit} noValidate className="space-y-3.5 text-left">
-          {/* 1. WAJIB PILIH OUTLET TERLEBIH DAHULU */}
+          {/* 1. POSISI / JABATAN */}
+          <div>
+            <label
+              htmlFor="login-role"
+              className="mb-1 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
+            >
+              1. Posisi / Jabatan <span className="text-[#FF4D2E]">*</span>
+            </label>
+            <select
+              ref={roleSelectRef}
+              id="login-role"
+              value={role}
+              onChange={(e) => handleRoleChange(e.target.value)}
+              className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-bold text-slate-900 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+            >
+              <option value="">-- Pilih Jabatan Terlebih Dahulu --</option>
+              {ROLES.map((item) => (
+                <option key={item} value={item}>
+                  {item === REGIONAL_SERVICE_MANAGER_ROLE
+                    ? `${item} (${DEFAULT_REGIONAL_SERVICE_MANAGER_NAME})`
+                    : item}
+                </option>
+              ))}
+            </select>
+            {isRsmSelected && (
+              <p className="mt-1 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-[10px] font-semibold text-indigo-800">
+                <b>{DEFAULT_REGIONAL_SERVICE_MANAGER_NAME}</b> tersedia di seluruh outlet dan tidak menambah jumlah Man Power outlet.
+              </p>
+            )}
+          </div>
+
+          {/* 2. NAMA OUTLET */}
           <div>
             <label
               htmlFor="login-outlet"
               className="mb-1 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
             >
-              1. Nama Outlet <span className="text-[#FF4D2E]">*</span>
+              2. Nama Outlet <span className="text-[#FF4D2E]">*</span>
             </label>
             <select
               ref={outletSelectRef}
               id="login-outlet"
               value={outlet}
               onChange={(e) => handleOutletChange(e.target.value)}
-              className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-bold text-slate-900 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+              disabled={!role}
+              className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-bold text-slate-900 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
             >
-              <option value="">-- Pilih Outlet Terlebih Dahulu --</option>
+              <option value="">
+                {role ? '-- Pilih Outlet --' : '-- Pilih Jabatan Terlebih Dahulu --'}
+              </option>
               {OUTLETS.map((item) => (
                 <option key={item} value={item}>
                   {item}
@@ -249,16 +333,16 @@ export function LoginView({ onLogin }: LoginViewProps) {
             </select>
           </div>
 
-          {/* 2. NAMA LENGKAP (MUNCUL LANGSUNG DARI DATA MAN POWER SETELAH PILIH OUTLET) */}
+          {/* 3. NAMA LENGKAP */}
           <div>
             <div className="mb-1 flex items-center justify-between gap-2">
               <label
                 htmlFor="login-name"
                 className="block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
               >
-                2. Nama Lengkap <span className="text-[#FF4D2E]">*</span>
+                3. Nama Lengkap <span className="text-[#FF4D2E]">*</span>
               </label>
-              {outlet.trim() && staffOptions.length > 0 && (
+              {!isRsmSelected && outlet.trim() && allOutletStaff.length > 0 && (
                 <button
                   type="button"
                   onClick={() => {
@@ -272,32 +356,88 @@ export function LoginView({ onLogin }: LoginViewProps) {
               )}
             </div>
 
-            {!outlet.trim() ? (
+            {!role ? (
               <div className="flex min-h-[48px] w-full items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3.5 text-xs font-medium text-slate-400">
-                Pilih Nama Outlet terlebih dahulu...
+                Pilih Jabatan terlebih dahulu...
               </div>
-            ) : loadingStaff && staffOptions.length === 0 ? (
+            ) : isRsmSelected ? (
+              <select
+                ref={nameSelectRef}
+                id="login-name"
+                value={name || DEFAULT_REGIONAL_SERVICE_MANAGER_NAME}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (errorMsg) setErrorMsg('');
+                }}
+                className="min-h-[48px] w-full rounded-xl border border-indigo-200 bg-indigo-50/70 p-[13px] text-sm font-bold text-[#1E2A8A] transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+              >
+                <option value={DEFAULT_REGIONAL_SERVICE_MANAGER_NAME}>
+                  {DEFAULT_REGIONAL_SERVICE_MANAGER_NAME} (Seluruh Outlet)
+                </option>
+              </select>
+            ) : !outlet.trim() ? (
+              <div className="flex min-h-[48px] w-full items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3.5 text-xs font-medium text-slate-400">
+                Pilih Outlet agar daftar nama langsung muncul...
+              </div>
+            ) : loadingStaff && allOutletStaff.length === 0 ? (
               <div className="flex min-h-[48px] w-full items-center gap-2 rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 text-xs font-semibold text-slate-500">
                 <Loader2 className="h-4 w-4 animate-spin text-[#3B5BDB]" />
                 Memuat daftar nama dari Data Man Power {outlet}...
               </div>
-            ) : showNameDropdown ? (
-              <select
-                ref={nameSelectRef}
-                id="login-name"
-                value={name}
-                onChange={(e) => handleSelectStaff(e.target.value)}
-                className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-medium text-slate-900 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
-              >
-                <option value="">-- Pilih Nama Staff ({outlet}) --</option>
-                {staffOptions.map((s) => (
-                  <option key={`${s.department}-${s.name}`} value={s.name}>
-                    {s.name}
-                    {s.role ? ` — ${s.role}` : ''}
-                    {s.department ? ` (${s.department})` : ''}
+            ) : showOutletStaffDropdown ? (
+              <>
+                <select
+                  ref={nameSelectRef}
+                  id="login-name"
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (errorMsg) setErrorMsg('');
+                  }}
+                  className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-medium text-slate-900 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+                >
+                  <option value="">
+                    -- Pilih Nama ({role} · {outlet}) --
                   </option>
-                ))}
-              </select>
+                  {matchedStaff.length > 0 && (
+                    <optgroup
+                      label={
+                        role === 'Staff'
+                          ? `Data Man Power (${outlet})`
+                          : `${role} (${outlet})`
+                      }
+                    >
+                      {matchedStaff.map((s) => (
+                        <option key={`m-${s.department}-${s.name}`} value={s.name}>
+                          {s.name}
+                          {s.role ? ` — ${s.role}` : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {otherStaff.length > 0 && (
+                    <optgroup
+                      label={
+                        matchedStaff.length > 0
+                          ? `Staff Man Power Lainnya (${outlet})`
+                          : `Semua Man Power (${outlet}) — Jabatan "${role}" Belum Cocok`
+                      }
+                    >
+                      {otherStaff.map((s) => (
+                        <option key={`o-${s.department}-${s.name}`} value={s.name}>
+                          {s.name}
+                          {s.role ? ` — ${s.role}` : ''}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+                {matchedStaff.length === 0 && (
+                  <p className="mt-1 text-[10px] font-medium text-amber-700">
+                    Belum ada staff berjabatan &ldquo;{role}&rdquo; di Man Power {outlet}. Menampilkan semua nama di outlet ini.
+                  </p>
+                )}
+              </>
             ) : (
               <>
                 <input
@@ -313,40 +453,12 @@ export function LoginView({ onLogin }: LoginViewProps) {
                   autoComplete="name"
                   className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm text-slate-900 placeholder-slate-400 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
                 />
-                {staffOptions.length === 0 && !loadingStaff && (
+                {allOutletStaff.length === 0 && !loadingStaff && (
                   <p className="mt-1 text-[10px] font-medium text-amber-700">
                     Data Man Power {outlet} belum tersedia. Silakan ketik nama lengkap.
                   </p>
                 )}
               </>
-            )}
-          </div>
-
-          {/* 3. POSISI / JABATAN */}
-          <div>
-            <label
-              htmlFor="login-role"
-              className="mb-1 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
-            >
-              3. Posisi / Jabatan
-            </label>
-            <select
-              id="login-role"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              disabled={!outlet.trim()}
-              className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-medium text-slate-900 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {ROLES.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
-            {isRsmSelected && (
-              <p className="mt-1 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-[10px] font-semibold text-indigo-800">
-                Nama &amp; jabatan Anda tampil di posisi Regional Service Manager pada tabel Man Power setiap outlet tanpa menambah jumlah Man Power outlet.
-              </p>
             )}
           </div>
 

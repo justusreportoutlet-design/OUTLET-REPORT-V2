@@ -9,6 +9,7 @@ import {
 } from '../utils/supabaseSync';
 
 export const REGIONAL_SERVICE_MANAGER_ROLE = 'Regional Service Manager';
+export const DEFAULT_REGIONAL_SERVICE_MANAGER_NAME = 'Christian Kaian';
 
 export function isRegionalServiceManagerRole(role?: string): boolean {
   return (
@@ -25,7 +26,7 @@ function countOutletStaff(
   ).length;
 }
 
-export function getActiveRegionalServiceManager(): RegionalServiceManagerProfile | null {
+export function getActiveRegionalServiceManager(): RegionalServiceManagerProfile {
   try {
     const active = getActiveSessionUser();
     if (isRegionalServiceManagerRole(active.role) && active.name.trim()) {
@@ -40,19 +41,24 @@ export function getActiveRegionalServiceManager(): RegionalServiceManagerProfile
   }
   try {
     const raw = localStorage.getItem(RSM_PROFILE_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<RegionalServiceManagerProfile>;
-    if (typeof parsed?.name === 'string' && parsed.name.trim()) {
-      return {
-        name: parsed.name.trim(),
-        role: REGIONAL_SERVICE_MANAGER_ROLE,
-        updatedAt: Number(parsed.updatedAt) || 0,
-      };
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<RegionalServiceManagerProfile>;
+      if (typeof parsed?.name === 'string' && parsed.name.trim()) {
+        return {
+          name: parsed.name.trim(),
+          role: REGIONAL_SERVICE_MANAGER_ROLE,
+          updatedAt: Number(parsed.updatedAt) || 0,
+        };
+      }
     }
   } catch {
     // Ignore storage read error
   }
-  return null;
+  return {
+    name: DEFAULT_REGIONAL_SERVICE_MANAGER_NAME,
+    role: REGIONAL_SERVICE_MANAGER_ROLE,
+    updatedAt: 0,
+  };
 }
 
 export interface ManpowerDepartment {
