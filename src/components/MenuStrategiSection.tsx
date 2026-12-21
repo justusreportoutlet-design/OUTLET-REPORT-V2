@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
@@ -87,11 +87,16 @@ export function MenuStrategiSection({
   editable = true,
   period = 'harian',
   dateRange = null,
-  effectiveToday = new Date(),
+  effectiveToday,
   onDataChange,
 }: MenuStrategiSectionProps) {
+  const effectiveTodayKey = effectiveToday ? effectiveToday.getTime() : -1;
+  const resolvedToday = useMemo(
+    () => (effectiveTodayKey >= 0 ? new Date(effectiveTodayKey) : new Date()),
+    [effectiveTodayKey],
+  );
   const normalizedOutlet = outlet.trim();
-  const activeDate = (date || '').trim() || getTodayDateISO(effectiveToday);
+  const activeDate = (date || '').trim() || getTodayDateISO(resolvedToday);
   const targetOutlets = useMemo(
     () => (normalizedOutlet ? [normalizedOutlet] : [...OUTLETS]),
     [normalizedOutlet],
@@ -110,6 +115,8 @@ export function MenuStrategiSection({
     normalizedOutlet ? getMenuSalesForDate(normalizedOutlet, activeDate) : {},
   );
   const [hasUnsaved, setHasUnsaved] = useState(false);
+  const hasUnsavedRef = useRef(false);
+  hasUnsavedRef.current = hasUnsaved;
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
 
   // Filters
@@ -143,7 +150,15 @@ export function MenuStrategiSection({
       normalizedOutlet ? getMenuSalesForDate(normalizedOutlet, activeDate) : {},
     );
     setHasUnsaved(false);
+    hasUnsavedRef.current = false;
     setSaveNotice(null);
+  }, [mode, normalizedOutlet, activeDate]);
+
+  useEffect(() => {
+    if (mode !== 'input' || revision === 0 || hasUnsavedRef.current) return;
+    setDraftSales(
+      normalizedOutlet ? getMenuSalesForDate(normalizedOutlet, activeDate) : {},
+    );
   }, [mode, normalizedOutlet, activeDate, revision]);
 
   const catalog = useMemo(() => {
@@ -170,8 +185,8 @@ export function MenuStrategiSection({
       const target = date.trim();
       return (d: string) => d === target;
     }
-    return (d: string) => matchesReportPeriod(d, period, effectiveToday);
-  }, [mode, activeDate, dateRange, date, period, effectiveToday]);
+    return (d: string) => matchesReportPeriod(d, period, resolvedToday);
+  }, [mode, activeDate, dateRange, date, period, resolvedToday]);
 
   const todayRevenue = useMemo(() => {
     void revision;
@@ -343,6 +358,7 @@ export function MenuStrategiSection({
     }
     saveMenuSalesForDate(normalizedOutlet, activeDate, draftSales);
     setHasUnsaved(false);
+    hasUnsavedRef.current = false;
     setSaveNotice(`Penjualan Menu Strategi tanggal ${activeDate} berhasil disimpan.`);
     onDataChange?.();
   };

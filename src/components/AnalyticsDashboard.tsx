@@ -72,6 +72,7 @@ import {
   type ReservasiImageExportResult,
 } from '../utils/reservasiImageExport';
 import { ReservasiAiUploadModal } from './ReservasiAiUploadModal';
+import { DashboardMenuAndLostFoundSection } from './DashboardMenuAndLostFoundSection';
 
 interface AnalyticsDashboardProps {
   records: SubmissionRecord[];
@@ -1456,6 +1457,15 @@ export function AnalyticsDashboard({
         records={records}
         selectedOutlet={selectedOutlet}
         dateRange={dateRange}
+        onOpenMenuReport={(menuId) => onOpenMenuReport(menuId)}
+      />
+
+      {/* MENU TERJUAL HARI INI & LOST & FOUND (TODAY / SEMUA PERIODE) */}
+      <DashboardMenuAndLostFoundSection
+        selectedOutlet={selectedOutlet}
+        todayISO={summary.effectiveTodayISO}
+        todayRevenue={summary.todayRevenue}
+        mtdRevenue={summary.mtdRevenue}
         onOpenMenuReport={(menuId) => onOpenMenuReport(menuId)}
       />
 

@@ -427,9 +427,6 @@ const MB_CELL_INPUT_CLS =
 const INV_INPUT_CLS =
   'min-h-[44px] w-full rounded-[10px] border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 placeholder-slate-400 outline-none transition-colors focus:border-[#6C3BFF]';
 
-const INV_NUM_INPUT_CLS =
-  'min-h-[44px] w-full rounded-[10px] border border-slate-200 bg-white px-3 py-2.5 font-mono text-sm font-semibold text-slate-900 tabular-nums placeholder-slate-400 outline-none transition-colors focus:border-[#6C3BFF]';
-
 export function DailyRevenueFormFields({
   values,
   outlet,
@@ -559,9 +556,6 @@ export function DailyRevenueFormFields({
   const inv3Dinner = parseNumericInput(values[43]);
   const inv3Closing = parseNumericInput(values[44]);
 
-  // Customer Satisfaction (Auto-synced from Customer Satisfaction Bills)
-  const csRev = csBillTotals.todayBill;
-
   // Membership Justus & Banking Programs (DBS & Mega)
   const justusCoverLunch = parseNumericInput(values[52]);
   const justusCoverDinner = parseNumericInput(values[53]);
@@ -577,7 +571,6 @@ export function DailyRevenueFormFields({
   const dbsRevLunch = parseNumericInput(values[62]);
   const dbsRevDinner = parseNumericInput(values[63]);
   const dbsRevClosing = parseNumericInput(values[64]);
-  const dbsCustom = parseNumericInput(values[65]);
 
   const megaName = values[66] ?? 'BANK MEGA';
   const megaCoverLunch = parseNumericInput(values[67]);
@@ -586,7 +579,6 @@ export function DailyRevenueFormFields({
   const megaRevLunch = parseNumericInput(values[70]);
   const megaRevDinner = parseNumericInput(values[71]);
   const megaRevClosing = parseNumericInput(values[72]);
-  const megaCustom = parseNumericInput(values[73]);
 
   const ceoRecipientInfo = useMemo(
     () => parseCeoRecipientInfo(values[CEO_RECIPIENT_VAL_INDEX]),
