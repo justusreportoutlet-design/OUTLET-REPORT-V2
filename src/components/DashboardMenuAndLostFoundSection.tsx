@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Check,
@@ -67,6 +67,7 @@ export function DashboardMenuAndLostFoundSection({
 }: DashboardMenuAndLostFoundSectionProps) {
   const [dataVersion, setDataVersion] = useState(0);
   const [lfTab, setLfTab] = useState<LostFoundDashTab>('today');
+  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [promoModalOpen, setPromoModalOpen] = useState(false);
   const [promoData, setPromoData] = useState<DailyPromoRecordData | null>(null);
   const [promoImgUrl, setPromoImgUrl] = useState('');
@@ -175,13 +176,77 @@ export function DashboardMenuAndLostFoundSection({
     const totalSalesToday = rows.reduce((s, r) => s + r.totalSalesToday, 0);
     const totalPctToday = todayRevenue > 0 ? (totalSalesToday / todayRevenue) * 100 : 0;
 
+    // Group sold rows by report category (NPD & ENHANCMENT -> New Product Development)
+    const groupMap = new Map<
+      string,
+      {
+        category: string;
+        isNpd: boolean;
+        rows: typeof rows;
+        totalQtyToday: number;
+        totalSalesToday: number;
+        pctToday: number;
+        totalMtdQty: number;
+        totalMtdSales: number;
+        pctMtd: number;
+      }
+    >();
+
+    for (const row of rows) {
+      const existing = groupMap.get(row.category) ?? {
+        category: row.category,
+        isNpd: row.category === NPD_CATEGORY_NAME,
+        rows: [],
+        totalQtyToday: 0,
+        totalSalesToday: 0,
+        pctToday: 0,
+        totalMtdQty: 0,
+        totalMtdSales: 0,
+        pctMtd: 0,
+      };
+      existing.rows.push(row);
+      existing.totalQtyToday += row.qtyToday;
+      existing.totalSalesToday += row.totalSalesToday;
+      existing.totalMtdQty += row.mtdQty;
+      existing.totalMtdSales += row.mtdSales;
+      groupMap.set(row.category, existing);
+    }
+
+    const categoryGroups = Array.from(groupMap.values())
+      .map((g) => ({
+        ...g,
+        pctToday: todayRevenue > 0 ? (g.totalSalesToday / todayRevenue) * 100 : 0,
+        pctMtd: mtdRevenue > 0 ? (g.totalMtdSales / mtdRevenue) * 100 : 0,
+      }))
+      .sort(
+        (a, b) =>
+          b.totalSalesToday - a.totalSalesToday ||
+          (a.isNpd ? -1 : b.isNpd ? 1 : a.category.localeCompare(b.category)),
+      );
+
     return {
       rows,
+      categoryGroups,
       totalQtyToday,
       totalSalesToday,
       totalPctToday,
     };
   }, [targetOutlets, todayISO, monthPrefix, todayRevenue, mtdRevenue, dataVersion]);
+
+  const activeMenuCategory = useMemo(() => {
+    if (selectedCategory === 'ALL') return 'ALL';
+    const exists = menuSoldData.categoryGroups.some(
+      (g) => g.category === selectedCategory,
+    );
+    return exists ? selectedCategory : 'ALL';
+  }, [selectedCategory, menuSoldData.categoryGroups]);
+
+  const visibleCategoryGroups = useMemo(() => {
+    if (activeMenuCategory === 'ALL') return menuSoldData.categoryGroups;
+    return menuSoldData.categoryGroups.filter(
+      (g) => g.category === activeMenuCategory,
+    );
+  }, [activeMenuCategory, menuSoldData.categoryGroups]);
 
   // Lost & Found Today + All Period calculation
   const lostFoundData = useMemo(() => {
@@ -319,67 +384,166 @@ export function DashboardMenuAndLostFoundSection({
             </p>
           </div>
         ) : (
-          <div className="max-h-[400px] overflow-auto">
-            <table className="w-full min-w-[740px] border-collapse text-xs">
-              <thead className="sticky top-0 z-10 bg-slate-50 text-[10px] font-extrabold tracking-wide text-slate-600 uppercase">
-                <tr className="border-b border-slate-200">
-                  <th className="px-4 py-2.5 text-left">Nama Menu</th>
-                  <th className="px-3 py-2.5 text-center whitespace-nowrap">Qty</th>
-                  <th className="px-3 py-2.5 text-right whitespace-nowrap">
-                    Total Sales
-                  </th>
-                  <th className="px-3 py-2.5 text-right whitespace-nowrap">
-                    Kontribusi to Revenue Today
-                  </th>
-                  <th className="px-3 py-2.5 text-center whitespace-nowrap">
-                    MTD Qty Sales
-                  </th>
-                  <th className="px-4 py-2.5 text-right whitespace-nowrap">
-                    Kontribusi MTD
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {menuSoldData.rows.map((row) => (
-                  <tr
-                    key={row.item.id}
-                    className={`hover:bg-[#F4F5F9]/60 ${
-                      row.isNpd ? 'bg-[#F5F2FF]/45' : ''
+          <>
+            {/* Category Filter Tabs */}
+            <div className="flex items-center gap-1.5 overflow-x-auto border-b border-slate-100 bg-white px-4 py-2.5 sm:px-5">
+              <button
+                type="button"
+                onClick={() => setSelectedCategory('ALL')}
+                className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-extrabold whitespace-nowrap transition-colors ${
+                  activeMenuCategory === 'ALL'
+                    ? 'bg-[#1E2A8A] text-white shadow-xs'
+                    : 'bg-[#F4F5F9] text-slate-600 hover:bg-[#E8EBF4] hover:text-slate-900'
+                }`}
+              >
+                Semua Kategori ({menuSoldData.categoryGroups.length})
+              </button>
+              {menuSoldData.categoryGroups.map((group) => {
+                const isSelected = activeMenuCategory === group.category;
+                return (
+                  <button
+                    key={group.category}
+                    type="button"
+                    onClick={() => setSelectedCategory(group.category)}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap transition-colors ${
+                      isSelected
+                        ? group.isNpd
+                          ? 'bg-[#6C3BFF] text-white shadow-xs'
+                          : 'bg-[#1E2A8A] text-white shadow-xs'
+                        : group.isNpd
+                          ? 'bg-[#F5F2FF] text-[#6C3BFF] hover:bg-[#EDE9FE]'
+                          : 'bg-[#F4F5F9] text-slate-600 hover:bg-[#E8EBF4] hover:text-slate-900'
                     }`}
                   >
-                    <td className="px-4 py-2.5">
-                      <p className="font-bold text-[#1E2A8A]">{row.item.name}</p>
-                      <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-500">
-                        {row.isNpd ? (
-                          <span className="inline-flex items-center gap-0.5 rounded bg-[#6C3BFF]/12 px-1.5 py-0.5 font-bold text-[#6C3BFF]">
-                            <Sparkles className="h-2.5 w-2.5" />
-                            {NPD_CATEGORY_NAME}
-                          </span>
-                        ) : (
-                          <span>{row.category}</span>
-                        )}
-                      </p>
-                    </td>
-                    <td className="px-3 py-2.5 text-center font-mono font-black text-slate-900 tabular-nums">
-                      {row.qtyToday.toLocaleString('id-ID')}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono font-bold text-[#1E2A8A] tabular-nums whitespace-nowrap">
-                      {formatRupiah(row.totalSalesToday)}
-                    </td>
-                    <td className="px-3 py-2.5 text-right font-mono font-extrabold text-[#3B5BDB] tabular-nums whitespace-nowrap">
-                      {todayRevenue > 0 ? formatPct(row.pctToday) : '-'}
-                    </td>
-                    <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-800 tabular-nums">
-                      {row.mtdQty.toLocaleString('id-ID')}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono font-extrabold text-[#6C3BFF] tabular-nums whitespace-nowrap">
-                      {mtdRevenue > 0 ? formatPct(row.pctMtd) : '-'}
-                    </td>
+                    {group.isNpd && <Sparkles className="h-3 w-3 shrink-0" />}
+                    <span>{group.category}</span>
+                    <span
+                      className={`font-mono text-[10px] tabular-nums ${
+                        isSelected ? 'text-white/85' : 'text-slate-400'
+                      }`}
+                    >
+                      ({group.totalQtyToday})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="max-h-[540px] overflow-auto">
+              <table className="w-full min-w-[740px] border-collapse text-xs">
+                <thead className="sticky top-0 z-10 bg-slate-50 text-[10px] font-extrabold tracking-wide text-slate-600 uppercase">
+                  <tr className="border-b border-slate-200">
+                    <th className="px-4 py-2.5 text-left">Nama Menu</th>
+                    <th className="px-3 py-2.5 text-center whitespace-nowrap">Qty</th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap">
+                      Total Sales
+                    </th>
+                    <th className="px-3 py-2.5 text-right whitespace-nowrap">
+                      Kontribusi to Revenue Today
+                    </th>
+                    <th className="px-3 py-2.5 text-center whitespace-nowrap">
+                      MTD Qty Sales
+                    </th>
+                    <th className="px-4 py-2.5 text-right whitespace-nowrap">
+                      Kontribusi MTD
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {visibleCategoryGroups.map((group, gIdx) => (
+                    <Fragment key={group.category}>
+                      {/* Category Header Row with Subtotals */}
+                      <tr
+                        className={`${
+                          gIdx > 0 ? 'border-t-2 border-slate-200' : ''
+                        } border-b ${
+                          group.isNpd
+                            ? 'border-[#6C3BFF]/20 bg-[#F5F2FF]'
+                            : 'border-[#1E2A8A]/12 bg-[#EEF2FF]/80'
+                        }`}
+                      >
+                        <td
+                          className={`border-l-4 px-3.5 py-2 ${
+                            group.isNpd ? 'border-l-[#6C3BFF]' : 'border-l-[#1E2A8A]'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {group.isNpd && (
+                              <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#6C3BFF]" />
+                            )}
+                            <span
+                              className={`text-[11px] font-black tracking-wide uppercase ${
+                                group.isNpd ? 'text-[#5B21B6]' : 'text-[#1E2A8A]'
+                              }`}
+                            >
+                              {group.category}
+                            </span>
+                            <span className="text-[10px] font-bold text-slate-500">
+                              · {group.rows.length} menu
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-center font-mono text-[11px] font-black text-slate-900 tabular-nums">
+                          {group.totalQtyToday.toLocaleString('id-ID')}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono text-[11px] font-black text-[#1E2A8A] tabular-nums whitespace-nowrap">
+                          {formatRupiah(group.totalSalesToday)}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono text-[11px] font-black text-[#3B5BDB] tabular-nums whitespace-nowrap">
+                          {todayRevenue > 0 ? formatPct(group.pctToday) : '-'}
+                        </td>
+                        <td className="px-3 py-2 text-center font-mono text-[11px] font-black text-slate-800 tabular-nums">
+                          {group.totalMtdQty.toLocaleString('id-ID')}
+                        </td>
+                        <td className="px-4 py-2 text-right font-mono text-[11px] font-black text-[#6C3BFF] tabular-nums whitespace-nowrap">
+                          {mtdRevenue > 0 ? formatPct(group.pctMtd) : '-'}
+                        </td>
+                      </tr>
+
+                      {/* Menu Rows inside this Category */}
+                      {group.rows.map((row) => (
+                        <tr
+                          key={row.item.id}
+                          className={`border-b border-slate-100 last:border-b-0 hover:bg-[#F4F5F9]/60 ${
+                            row.isNpd ? 'bg-[#F5F2FF]/25' : 'bg-white'
+                          }`}
+                        >
+                          <td className="py-2.5 pr-4 pl-5">
+                            <p className="font-bold text-slate-900">{row.item.name}</p>
+                            {row.isNpd && (
+                              <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-500">
+                                <span>{row.item.category}</span>
+                                {row.item.remark && (
+                                  <span className="rounded bg-[#6C3BFF]/12 px-1.5 py-0.5 font-bold text-[#6C3BFF]">
+                                    {row.item.remark}
+                                  </span>
+                                )}
+                              </p>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-center font-mono font-black text-slate-900 tabular-nums">
+                            {row.qtyToday.toLocaleString('id-ID')}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-bold text-[#1E2A8A] tabular-nums whitespace-nowrap">
+                            {formatRupiah(row.totalSalesToday)}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-extrabold text-[#3B5BDB] tabular-nums whitespace-nowrap">
+                            {todayRevenue > 0 ? formatPct(row.pctToday) : '-'}
+                          </td>
+                          <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-800 tabular-nums">
+                            {row.mtdQty.toLocaleString('id-ID')}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono font-extrabold text-[#6C3BFF] tabular-nums whitespace-nowrap">
+                            {mtdRevenue > 0 ? formatPct(row.pctMtd) : '-'}
+                          </td>
+                        </tr>
+                      ))}
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
 
