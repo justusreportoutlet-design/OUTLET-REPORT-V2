@@ -66,6 +66,7 @@ const OBJECT_STORE_PREFIXES = new Set([
   'mtd_budget',
   'lostFound',
   'menuStrategi',
+  'qualityAssurance',
 ]);
 
 const warnedErrors = new Set<string>();
@@ -582,6 +583,7 @@ function applyLaporanRowsToLocalCache(
   overtimeUpdated: boolean;
   lostFoundUpdated: boolean;
   menuStrategiUpdated: boolean;
+  qualityAssuranceUpdated: boolean;
 } {
   const activeLoggedInOutlet = (() => {
     try {
@@ -597,6 +599,7 @@ function applyLaporanRowsToLocalCache(
   let overtimeUpdated = false;
   let lostFoundUpdated = false;
   let menuStrategiUpdated = false;
+  let qualityAssuranceUpdated = false;
 
   for (const row of rows) {
     if (row.id.startsWith('v2:')) {
@@ -643,6 +646,7 @@ function applyLaporanRowsToLocalCache(
         if (row.jenis_laporan === 'overtime') overtimeUpdated = true;
         if (row.jenis_laporan === 'lostFound') lostFoundUpdated = true;
         if (row.jenis_laporan === 'menuStrategi') menuStrategiUpdated = true;
+        if (row.jenis_laporan === 'qualityAssurance') qualityAssuranceUpdated = true;
       } catch {
         // Ignore storage write error
       }
@@ -708,6 +712,7 @@ function applyLaporanRowsToLocalCache(
     overtimeUpdated,
     lostFoundUpdated,
     menuStrategiUpdated,
+    qualityAssuranceUpdated,
   };
 }
 
@@ -963,6 +968,7 @@ export async function refreshAllFromSupabase(outlet?: string): Promise<boolean> 
       overtimeUpdated: false,
       lostFoundUpdated: false,
       menuStrategiUpdated: false,
+      qualityAssuranceUpdated: false,
     };
 
     if (laporanRows) {
@@ -981,6 +987,9 @@ export async function refreshAllFromSupabase(outlet?: string): Promise<boolean> 
       if (laporanResult.manpowerUpdated) dispatchSafe('manpower-updated');
       if (laporanResult.overtimeUpdated) dispatchSafe('overtime-updated');
       if (laporanResult.lostFoundUpdated) dispatchSafe('lostfound-updated');
+      if (laporanResult.qualityAssuranceUpdated) {
+        dispatchSafe('qualityassurance-updated');
+      }
       if (menuUpdated || laporanResult.menuStrategiUpdated) {
         dispatchSafe('menustrategi-updated');
       }

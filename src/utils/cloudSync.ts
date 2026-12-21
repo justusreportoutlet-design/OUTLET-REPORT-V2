@@ -324,7 +324,13 @@ export async function syncLocalArrayStoreToCloud(
 }
 
 export async function syncLocalObjectStoreToCloud(
-  docPrefix: 'manpower' | 'overtime' | 'mtd_budget' | 'lostFound' | 'menuStrategi',
+  docPrefix:
+    | 'manpower'
+    | 'overtime'
+    | 'mtd_budget'
+    | 'lostFound'
+    | 'menuStrategi'
+    | 'qualityAssurance',
   storageKey: string,
   outletId?: string,
 ): Promise<void> {

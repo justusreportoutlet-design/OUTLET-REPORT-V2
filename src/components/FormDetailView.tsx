@@ -28,6 +28,7 @@ import { LostFoundSection } from './LostFoundSection';
 import { ManpowerTableSection } from './ManpowerTableSection';
 import { MenuStrategiSection } from './MenuStrategiSection';
 import { MtdBudgetMenuFields } from './MtdBudgetMenuFields';
+import { QualityAssuranceSection } from './QualityAssuranceSection';
 import {
   ReservasiFormFields,
   findReservasiConflicts,
@@ -862,7 +863,8 @@ export function FormDetailView({
             menu.id === 'mtdBudgetMenu' ||
             menu.id === 'manPower' ||
             menu.id === 'overtime' ||
-            menu.id === 'lostFound'
+            menu.id === 'lostFound' ||
+            menu.id === 'qualityAssurance'
               ? ''
               : 'sm:grid-cols-2'
           }`}
@@ -940,7 +942,8 @@ export function FormDetailView({
           {menu.id !== 'mtdBudgetMenu' &&
             menu.id !== 'manPower' &&
             menu.id !== 'overtime' &&
-            menu.id !== 'lostFound' && (
+            menu.id !== 'lostFound' &&
+            menu.id !== 'qualityAssurance' && (
             <div>
               <label
                 htmlFor="date-input"
@@ -1094,6 +1097,13 @@ export function FormDetailView({
             editable
             onDataChange={onDataChange}
           />
+        ) : menu.id === 'qualityAssurance' ? (
+          <QualityAssuranceSection
+            outlet={outlet || lockedOutlet}
+            mode="input"
+            editable
+            onDataChange={onDataChange}
+          />
         ) : menu.id === 'reservasi' ? (
           <ReservasiFormFields
             values={values}
@@ -1189,6 +1199,7 @@ export function FormDetailView({
           menu.id !== 'overtime' &&
           menu.id !== 'lostFound' &&
           menu.id !== 'menuStrategi' &&
+          menu.id !== 'qualityAssurance' &&
           menu.id !== 'googleReview' && (
           <div className="mt-7 space-y-4 border-t border-slate-100 pt-5">
             {reservasiConflictWarning && reservasiConflictWarning.length > 0 && (() => {

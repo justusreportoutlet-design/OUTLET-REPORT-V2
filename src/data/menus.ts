@@ -18,7 +18,8 @@ export type MenuIconName =
   | 'alert'
   | 'target'
   | 'calendar'
-  | 'package';
+  | 'package'
+  | 'shield';
 
 export interface FormFieldConfig {
   label: string;
@@ -413,6 +414,19 @@ export const MENUS: MenuDefinition[] = [
       { label: 'Tanggal Temuan', placeholder: 'YYYY-MM-DD' },
       { label: 'Jenis Barang', placeholder: 'Jenis / Deskripsi Barang' },
       { label: 'PIC / Leader Temuan', placeholder: 'Pilih Leader Man Power' },
+    ],
+  },
+  {
+    id: 'qualityAssurance',
+    label: 'QUALITY ASSURANCE',
+    icon: 'shield',
+    accentColor: '#10B981',
+    type: 'fields',
+    fields: [
+      { label: 'Divisi Service', placeholder: 'Service' },
+      { label: 'Tanggal Visit', placeholder: 'YYYY-MM-DD' },
+      { label: 'Percentage (%)', placeholder: '0 - 100', inputMode: 'decimal' },
+      { label: 'Catatan', placeholder: 'Catatan / Temuan QA', multiline: true },
     ],
   },
 ];

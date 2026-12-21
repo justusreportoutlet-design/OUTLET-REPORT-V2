@@ -85,6 +85,7 @@ import {
 } from './ManpowerTableSection';
 import { MenuStrategiSection } from './MenuStrategiSection';
 import { PettyCashDailyTableBox } from './PettyCashDailyTableBox';
+import { QualityAssuranceSection } from './QualityAssuranceSection';
 import { ReportDateFilterBar } from './ReportDateFilterBar';
 import {
   DailySpecialRecapEyeTable,
@@ -353,6 +354,7 @@ export function ReportView({
   const isOvertime = menu.id === 'overtime';
   const isLostFound = menu.id === 'lostFound';
   const isMenuStrategi = menu.id === 'menuStrategi';
+  const isQualityAssurance = menu.id === 'qualityAssurance';
   const isReservasi = menu.id === 'reservasi';
 
   const scopedMenuRecords = useMemo(() => {
@@ -1817,6 +1819,7 @@ export function ReportView({
       isOvertime ||
       isLostFound ||
       isMenuStrategi ||
+      isQualityAssurance ||
       isMtdBudgetMenu ||
       isReservasi
     ) {
@@ -1971,6 +1974,7 @@ export function ReportView({
     isOvertime,
     isLostFound,
     isMenuStrategi,
+    isQualityAssurance,
     isMtdBudgetMenu,
     isReservasi,
     effectiveToday,
@@ -4762,6 +4766,17 @@ export function ReportView({
           </div>
         )}
 
+        {isQualityAssurance && (
+          <div className="mb-5">
+            <QualityAssuranceSection
+              outlet={outletFilter}
+              mode="report"
+              editable={Boolean(!lockedOutlet || !outletFilter || outletFilter === lockedOutlet)}
+              onDataChange={onDataChange}
+            />
+          </div>
+        )}
+
         {isReservasi && reservasiSummaryData && (
           <div className="mb-5 space-y-4">
             <div className="rounded-[18px] border border-sky-200/90 bg-gradient-to-br from-sky-50/80 to-white p-4 shadow-xs">
@@ -5424,7 +5439,12 @@ export function ReportView({
               })}
             </div>
           </div>
-        ) : isManPower || isOvertime || isLostFound || isMenuStrategi || isMtdBudgetMenu ? (
+        ) : isManPower ||
+          isOvertime ||
+          isLostFound ||
+          isMenuStrategi ||
+          isQualityAssurance ||
+          isMtdBudgetMenu ? (
           filteredRecords.length > 0 ? (
             <div className="space-y-3">
               {filteredRecords.map((item) => {

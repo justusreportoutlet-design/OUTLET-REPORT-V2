@@ -11,6 +11,7 @@ import {
   MessageSquare,
   PackageSearch,
   Receipt,
+  ShieldCheck,
   Smile,
   Star,
   Store,
@@ -69,5 +70,7 @@ export function MenuIcon({ name, className = 'w-6 h-6' }: MenuIconProps) {
       return <CalendarCheck className={className} />;
     case 'package':
       return <PackageSearch className={className} />;
+    case 'shield':
+      return <ShieldCheck className={className} />;
   }
 }
