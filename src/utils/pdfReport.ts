@@ -41,6 +41,19 @@ import {
   getMenuReportCategory,
   getMenuSalesAggregated,
 } from '../data/menuStrategiCatalog';
+import {
+  buildQaMonthlyRows,
+  buildQaQuarterlyRows,
+  formatQaPercent,
+  getQaGrade,
+  loadQualityAssuranceItemsForOutlets,
+} from './qualityAssurance';
+import {
+  buildAssetReportRows,
+  formatAssetDateID,
+  getAssetStockStats,
+  loadListAssetStoresForOutlets,
+} from './listAsset';
 
 export interface PdfExportContext {
   menu: MenuDefinition;
@@ -1143,6 +1156,138 @@ function appendMenuSection(
     return;
   }
 
+  if (menu.id === 'qualityAssurance') {
+    const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+    const targetYear = ctx.effectiveToday.getFullYear();
+    const items = loadQualityAssuranceItemsForOutlets(outletsToExport);
+    const yearItems = items.filter(
+      (it) => Number((it.tanggalVisit || '').slice(0, 4)) === targetYear,
+    );
+    const monthlyRows = buildQaMonthlyRows(yearItems, targetYear);
+    const quarterlyRows = buildQaQuarterlyRows(
+      monthlyRows,
+      outletsToExport,
+      targetYear,
+      'ALL',
+      'ALL',
+    );
+    const avgOverall =
+      yearItems.length > 0
+        ? yearItems.reduce((s, it) => s + it.percentage, 0) / yearItems.length
+        : null;
+
+    addSectionHeading(
+      state,
+      `QUALITY ASSURANCE — ${ctx.outletFilter || 'Semua Outlet'} (${targetYear})`,
+      avgOverall !== null
+        ? `Total Visit: ${yearItems.length} · Rata-rata: ${formatQaPercent(avgOverall)} (${getQaGrade(avgOverall)})`
+        : 'Belum ada data visit QA pada tahun ini.',
+    );
+
+    if (monthlyRows.length > 0) {
+      renderAutoTable(
+        state,
+        [['No', 'Outlet', 'Divisi', 'Bulan', 'Visit', 'Percentage', 'Nilai']],
+        monthlyRows.map((row, idx) => [
+          idx + 1,
+          row.outlet,
+          row.divisi,
+          row.monthLabel,
+          `${row.visitCount}x`,
+          formatQaPercent(row.avgPercentage),
+          row.grade,
+        ]),
+      );
+    }
+
+    addSectionHeading(
+      state,
+      `LAPORAN PER 3 PERIODE (RATA-RATA 3 BULAN) — ${targetYear}`,
+      'P1: Jan-Mar · P2: Apr-Jun · P3: Jul-Sep · P4: Okt-Des',
+    );
+    if (quarterlyRows.length > 0) {
+      renderAutoTable(
+        state,
+        [['Outlet', 'Divisi', 'Periode', 'Bln 1', 'Bln 2', 'Bln 3', 'Rata-Rata', 'Nilai']],
+        quarterlyRows.map((row) => [
+          row.outlet,
+          row.divisi,
+          `${row.period.label} (${row.period.shortRange})`,
+          formatQaPercent(row.monthPercentages[0]),
+          formatQaPercent(row.monthPercentages[1]),
+          formatQaPercent(row.monthPercentages[2]),
+          formatQaPercent(row.avgPercentage),
+          row.grade ?? '-',
+        ]),
+      );
+    } else {
+      renderAutoTable(
+        state,
+        [['Status']],
+        [[`Belum ada data periode Quality Assurance untuk tahun ${targetYear}.`]],
+      );
+    }
+    return;
+  }
+
+  if (menu.id === 'listAsset') {
+    const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+    const { assets, logs } = loadListAssetStoresForOutlets(outletsToExport);
+    const rows = buildAssetReportRows(assets, logs);
+    const totalGood = assets.reduce(
+      (s, a) => s + getAssetStockStats(a, logs).qtyGoodRemaining,
+      0,
+    );
+    const totalRusak = assets.reduce(
+      (s, a) => s + getAssetStockStats(a, logs).totalQtyRusak,
+      0,
+    );
+
+    addSectionHeading(
+      state,
+      `LIST ASSET — ${ctx.outletFilter || 'Semua Outlet'}`,
+      `Total Jenis Barang: ${assets.length} · Sisa Qty Good: ${totalGood} · Total Rusak: ${totalRusak}`,
+    );
+
+    if (rows.length === 0) {
+      renderAutoTable(
+        state,
+        [['Status']],
+        [['Belum ada data List Asset untuk ditampilkan.']],
+      );
+      return;
+    }
+
+    renderAutoTable(
+      state,
+      [
+        [
+          'No',
+          'Outlet',
+          'Nama Barang',
+          'Sisa Good',
+          'Stok Awal / Rusak',
+          'Kondisi',
+          'Tanggal',
+          'Temuan Masalah',
+        ],
+      ],
+      rows.map((row, idx) => [
+        idx + 1,
+        row.outlet,
+        row.namaBarang,
+        `${row.qtyGoodRemaining}`,
+        `${row.qtyStockAwal} / ${row.totalQtyRusak}`,
+        row.kondisi === 'Not Good' && row.qtyRusakRow > 0
+          ? `Not Good (-${row.qtyRusakRow})`
+          : row.kondisi,
+        row.tanggal ? formatAssetDateID(row.tanggal) : '-',
+        row.temuanMasalah || (row.kondisi === 'Good' ? 'Kondisi baik' : '-'),
+      ]),
+    );
+    return;
+  }
+
   if (menu.id === 'menuStrategi') {
     const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
     const datePredicate = (d: string) =>
@@ -1623,6 +1768,43 @@ export function downloadAllMenusReportPdf(ctx: AllMenusPdfExportContext): void {
         m.label,
         `${totalQty} Qty (${formatRupiah(totalSales)})`,
         `${catalog.length} Menu Terdaftar`,
+      ];
+    }
+    if (m.id === 'qualityAssurance') {
+      const outlets = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+      const targetYear = ctx.effectiveToday.getFullYear();
+      const items = loadQualityAssuranceItemsForOutlets(outlets).filter(
+        (it) => Number((it.tanggalVisit || '').slice(0, 4)) === targetYear,
+      );
+      const avg =
+        items.length > 0
+          ? items.reduce((s, it) => s + it.percentage, 0) / items.length
+          : null;
+      return [
+        idx + 1,
+        m.label,
+        `${items.length} Visit`,
+        avg !== null
+          ? `Rata-rata ${formatQaPercent(avg)} (${getQaGrade(avg)})`
+          : 'Belum ada data',
+      ];
+    }
+    if (m.id === 'listAsset') {
+      const outlets = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+      const { assets, logs } = loadListAssetStoresForOutlets(outlets);
+      const totalGood = assets.reduce(
+        (s, a) => s + getAssetStockStats(a, logs).qtyGoodRemaining,
+        0,
+      );
+      const totalRusak = assets.reduce(
+        (s, a) => s + getAssetStockStats(a, logs).totalQtyRusak,
+        0,
+      );
+      return [
+        idx + 1,
+        m.label,
+        `${assets.length} Barang`,
+        `Good: ${totalGood} · Rusak: ${totalRusak}`,
       ];
     }
     if (m.id === 'overtime') {

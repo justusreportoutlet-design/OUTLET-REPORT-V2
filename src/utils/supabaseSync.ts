@@ -67,6 +67,7 @@ const OBJECT_STORE_PREFIXES = new Set([
   'lostFound',
   'menuStrategi',
   'qualityAssurance',
+  'listAsset',
 ]);
 
 const warnedErrors = new Set<string>();
@@ -584,6 +585,7 @@ function applyLaporanRowsToLocalCache(
   lostFoundUpdated: boolean;
   menuStrategiUpdated: boolean;
   qualityAssuranceUpdated: boolean;
+  listAssetUpdated: boolean;
 } {
   const activeLoggedInOutlet = (() => {
     try {
@@ -600,6 +602,7 @@ function applyLaporanRowsToLocalCache(
   let lostFoundUpdated = false;
   let menuStrategiUpdated = false;
   let qualityAssuranceUpdated = false;
+  let listAssetUpdated = false;
 
   for (const row of rows) {
     if (row.id.startsWith('v2:')) {
@@ -647,6 +650,7 @@ function applyLaporanRowsToLocalCache(
         if (row.jenis_laporan === 'lostFound') lostFoundUpdated = true;
         if (row.jenis_laporan === 'menuStrategi') menuStrategiUpdated = true;
         if (row.jenis_laporan === 'qualityAssurance') qualityAssuranceUpdated = true;
+        if (row.jenis_laporan === 'listAsset') listAssetUpdated = true;
       } catch {
         // Ignore storage write error
       }
@@ -713,6 +717,7 @@ function applyLaporanRowsToLocalCache(
     lostFoundUpdated,
     menuStrategiUpdated,
     qualityAssuranceUpdated,
+    listAssetUpdated,
   };
 }
 
@@ -969,6 +974,7 @@ export async function refreshAllFromSupabase(outlet?: string): Promise<boolean> 
       lostFoundUpdated: false,
       menuStrategiUpdated: false,
       qualityAssuranceUpdated: false,
+      listAssetUpdated: false,
     };
 
     if (laporanRows) {
@@ -989,6 +995,9 @@ export async function refreshAllFromSupabase(outlet?: string): Promise<boolean> 
       if (laporanResult.lostFoundUpdated) dispatchSafe('lostfound-updated');
       if (laporanResult.qualityAssuranceUpdated) {
         dispatchSafe('qualityassurance-updated');
+      }
+      if (laporanResult.listAssetUpdated) {
+        dispatchSafe('listasset-updated');
       }
       if (menuUpdated || laporanResult.menuStrategiUpdated) {
         dispatchSafe('menustrategi-updated');

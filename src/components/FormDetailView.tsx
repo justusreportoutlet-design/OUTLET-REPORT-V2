@@ -24,6 +24,7 @@ import {
   GoogleReviewInputBox,
   saveGoogleReviewEntry,
 } from './GoogleReviewInputBox';
+import { ListAssetSection } from './ListAssetSection';
 import { LostFoundSection } from './LostFoundSection';
 import { ManpowerTableSection } from './ManpowerTableSection';
 import { MenuStrategiSection } from './MenuStrategiSection';
@@ -864,7 +865,8 @@ export function FormDetailView({
             menu.id === 'manPower' ||
             menu.id === 'overtime' ||
             menu.id === 'lostFound' ||
-            menu.id === 'qualityAssurance'
+            menu.id === 'qualityAssurance' ||
+            menu.id === 'listAsset'
               ? ''
               : 'sm:grid-cols-2'
           }`}
@@ -943,7 +945,8 @@ export function FormDetailView({
             menu.id !== 'manPower' &&
             menu.id !== 'overtime' &&
             menu.id !== 'lostFound' &&
-            menu.id !== 'qualityAssurance' && (
+            menu.id !== 'qualityAssurance' &&
+            menu.id !== 'listAsset' && (
             <div>
               <label
                 htmlFor="date-input"
@@ -1104,6 +1107,13 @@ export function FormDetailView({
             editable
             onDataChange={onDataChange}
           />
+        ) : menu.id === 'listAsset' ? (
+          <ListAssetSection
+            outlet={outlet || lockedOutlet}
+            mode="input"
+            editable
+            onDataChange={onDataChange}
+          />
         ) : menu.id === 'reservasi' ? (
           <ReservasiFormFields
             values={values}
@@ -1200,6 +1210,7 @@ export function FormDetailView({
           menu.id !== 'lostFound' &&
           menu.id !== 'menuStrategi' &&
           menu.id !== 'qualityAssurance' &&
+          menu.id !== 'listAsset' &&
           menu.id !== 'googleReview' && (
           <div className="mt-7 space-y-4 border-t border-slate-100 pt-5">
             {reservasiConflictWarning && reservasiConflictWarning.length > 0 && (() => {

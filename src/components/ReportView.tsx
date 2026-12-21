@@ -78,6 +78,7 @@ import {
 import { useCurrentDayDate } from '../utils/useCurrentDayDate';
 import { GsiRegionalReportBox } from './GsiRegionalReportBox';
 import { MenuIcon } from './MenuIcon';
+import { ListAssetSection } from './ListAssetSection';
 import { LostFoundSection } from './LostFoundSection';
 import {
   ManpowerTableSection,
@@ -355,6 +356,7 @@ export function ReportView({
   const isLostFound = menu.id === 'lostFound';
   const isMenuStrategi = menu.id === 'menuStrategi';
   const isQualityAssurance = menu.id === 'qualityAssurance';
+  const isListAsset = menu.id === 'listAsset';
   const isReservasi = menu.id === 'reservasi';
 
   const scopedMenuRecords = useMemo(() => {
@@ -1820,6 +1822,7 @@ export function ReportView({
       isLostFound ||
       isMenuStrategi ||
       isQualityAssurance ||
+      isListAsset ||
       isMtdBudgetMenu ||
       isReservasi
     ) {
@@ -1975,6 +1978,7 @@ export function ReportView({
     isLostFound,
     isMenuStrategi,
     isQualityAssurance,
+    isListAsset,
     isMtdBudgetMenu,
     isReservasi,
     effectiveToday,
@@ -4777,6 +4781,17 @@ export function ReportView({
           </div>
         )}
 
+        {isListAsset && (
+          <div className="mb-5">
+            <ListAssetSection
+              outlet={outletFilter}
+              mode="report"
+              editable={Boolean(!lockedOutlet || !outletFilter || outletFilter === lockedOutlet)}
+              onDataChange={onDataChange}
+            />
+          </div>
+        )}
+
         {isReservasi && reservasiSummaryData && (
           <div className="mb-5 space-y-4">
             <div className="rounded-[18px] border border-sky-200/90 bg-gradient-to-br from-sky-50/80 to-white p-4 shadow-xs">
@@ -5444,6 +5459,7 @@ export function ReportView({
           isLostFound ||
           isMenuStrategi ||
           isQualityAssurance ||
+          isListAsset ||
           isMtdBudgetMenu ? (
           filteredRecords.length > 0 ? (
             <div className="space-y-3">

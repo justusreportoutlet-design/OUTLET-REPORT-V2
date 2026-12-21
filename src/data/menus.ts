@@ -19,7 +19,8 @@ export type MenuIconName =
   | 'target'
   | 'calendar'
   | 'package'
-  | 'shield';
+  | 'shield'
+  | 'boxes';
 
 export interface FormFieldConfig {
   label: string;
@@ -427,6 +428,18 @@ export const MENUS: MenuDefinition[] = [
       { label: 'Tanggal Visit', placeholder: 'YYYY-MM-DD' },
       { label: 'Percentage (%)', placeholder: '0 - 100', inputMode: 'decimal' },
       { label: 'Catatan', placeholder: 'Catatan / Temuan QA', multiline: true },
+    ],
+  },
+  {
+    id: 'listAsset',
+    label: 'LIST ASSET',
+    icon: 'boxes',
+    accentColor: '#6366F1',
+    type: 'fields',
+    fields: [
+      { label: 'Nama Barang', placeholder: 'Pilih dari List Asset' },
+      { label: 'Qty Barang Rusak', placeholder: '0', inputMode: 'numeric' },
+      { label: 'Temuan Masalah', placeholder: 'Detail kerusakan', multiline: true },
     ],
   },
 ];

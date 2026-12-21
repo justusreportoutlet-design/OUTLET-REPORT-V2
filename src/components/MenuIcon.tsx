@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Ban,
+  Boxes,
   Building2,
   CalendarCheck,
   ClipboardList,
@@ -72,5 +73,7 @@ export function MenuIcon({ name, className = 'w-6 h-6' }: MenuIconProps) {
       return <PackageSearch className={className} />;
     case 'shield':
       return <ShieldCheck className={className} />;
+    case 'boxes':
+      return <Boxes className={className} />;
   }
 }

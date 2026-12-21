@@ -330,7 +330,8 @@ export async function syncLocalObjectStoreToCloud(
     | 'mtd_budget'
     | 'lostFound'
     | 'menuStrategi'
-    | 'qualityAssurance',
+    | 'qualityAssurance'
+    | 'listAsset',
   storageKey: string,
   outletId?: string,
 ): Promise<void> {
