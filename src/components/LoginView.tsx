@@ -293,15 +293,13 @@ export function LoginView({ onLogin }: LoginViewProps) {
               <option value="">-- Pilih Jabatan Terlebih Dahulu --</option>
               {ROLES.map((item) => (
                 <option key={item} value={item}>
-                  {item === REGIONAL_SERVICE_MANAGER_ROLE
-                    ? `${item} (${DEFAULT_REGIONAL_SERVICE_MANAGER_NAME})`
-                    : item}
+                  {item}
                 </option>
               ))}
             </select>
             {isRsmSelected && (
               <p className="mt-1 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-[10px] font-semibold text-indigo-800">
-                <b>{DEFAULT_REGIONAL_SERVICE_MANAGER_NAME}</b> tersedia di seluruh outlet dan tidak menambah jumlah Man Power outlet.
+                Posisi ini tampil di seluruh outlet dan tidak menambah jumlah Man Power outlet.
               </p>
             )}
           </div>
