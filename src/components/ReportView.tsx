@@ -77,6 +77,7 @@ import {
 import { useCurrentDayDate } from '../utils/useCurrentDayDate';
 import { GsiRegionalReportBox } from './GsiRegionalReportBox';
 import { MenuIcon } from './MenuIcon';
+import { LostFoundSection } from './LostFoundSection';
 import {
   ManpowerTableSection,
   getManpowerSummary,
@@ -348,6 +349,7 @@ export function ReportView({
   const isGoogleReview = menu.id === 'googleReview';
   const isManPower = menu.id === 'manPower';
   const isOvertime = menu.id === 'overtime';
+  const isLostFound = menu.id === 'lostFound';
   const isReservasi = menu.id === 'reservasi';
 
   const scopedMenuRecords = useMemo(() => {
@@ -1807,6 +1809,7 @@ export function ReportView({
       isGoogleReview ||
       isManPower ||
       isOvertime ||
+      isLostFound ||
       isMtdBudgetMenu ||
       isReservasi
     ) {
@@ -1959,6 +1962,7 @@ export function ReportView({
     isGoogleReview,
     isManPower,
     isOvertime,
+    isLostFound,
     isMtdBudgetMenu,
     isReservasi,
     effectiveToday,
@@ -4724,6 +4728,17 @@ export function ReportView({
           </div>
         )}
 
+        {isLostFound && (
+          <div className="mb-5">
+            <LostFoundSection
+              outlet={outletFilter || defaultOutlet}
+              mode="report"
+              editable={Boolean(!lockedOutlet || !outletFilter || outletFilter === lockedOutlet)}
+              onDataChange={onDataChange}
+            />
+          </div>
+        )}
+
         {isReservasi && reservasiSummaryData && (
           <div className="mb-5 space-y-4">
             <div className="rounded-[18px] border border-sky-200/90 bg-gradient-to-br from-sky-50/80 to-white p-4 shadow-xs">
@@ -5386,7 +5401,7 @@ export function ReportView({
               })}
             </div>
           </div>
-        ) : isManPower || isOvertime || isMtdBudgetMenu ? (
+        ) : isManPower || isOvertime || isLostFound || isMtdBudgetMenu ? (
           filteredRecords.length > 0 ? (
             <div className="space-y-3">
               {filteredRecords.map((item) => {

@@ -17,7 +17,8 @@ export type MenuIconName =
   | 'zap'
   | 'alert'
   | 'target'
-  | 'calendar';
+  | 'calendar'
+  | 'package';
 
 export interface FormFieldConfig {
   label: string;
@@ -399,6 +400,19 @@ export const MENUS: MenuDefinition[] = [
       { label: 'Target', placeholder: 'Target', inputMode: 'numeric' },
       { label: 'Actual', placeholder: 'Actual', inputMode: 'numeric' },
       { label: 'Keterangan', placeholder: 'Keterangan', multiline: true },
+    ],
+  },
+  {
+    id: 'lostFound',
+    label: 'LOST & FOUND',
+    icon: 'package',
+    accentColor: '#14B8A6',
+    type: 'fields',
+    fields: [
+      { label: 'Tanggal Input', placeholder: 'YYYY-MM-DD' },
+      { label: 'Tanggal Temuan', placeholder: 'YYYY-MM-DD' },
+      { label: 'Jenis Barang', placeholder: 'Jenis / Deskripsi Barang' },
+      { label: 'PIC / Leader Temuan', placeholder: 'Pilih Leader Man Power' },
     ],
   },
 ];

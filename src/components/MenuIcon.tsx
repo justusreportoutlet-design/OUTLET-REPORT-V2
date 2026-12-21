@@ -9,6 +9,7 @@ import {
   Gift,
   Handshake,
   MessageSquare,
+  PackageSearch,
   Receipt,
   Smile,
   Star,
@@ -66,5 +67,7 @@ export function MenuIcon({ name, className = 'w-6 h-6' }: MenuIconProps) {
       return <Target className={className} />;
     case 'calendar':
       return <CalendarCheck className={className} />;
+    case 'package':
+      return <PackageSearch className={className} />;
   }
 }

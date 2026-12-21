@@ -128,8 +128,10 @@ export async function loadOutletData(
 
     let manpowerUpdated = false;
     let overtimeUpdated = false;
+    let lostFoundUpdated = false;
     const expectedManpowerKey = `manpower_${outlet}`;
     const expectedOvertimeKey = `overtime_${outlet}`;
+    const expectedLostFoundKey = `lostFound_${outlet}`;
     const expectedMtdBudgetKey = `mtd_budget_${outlet}`;
     for (const [docId, docVal] of Object.entries(all)) {
       if (docVal.data === undefined) continue;
@@ -159,6 +161,17 @@ export async function loadOutletData(
         }
         continue;
       }
+      if (docId.startsWith('lostFound_')) {
+        if (docVal.storageKey === expectedLostFoundKey) {
+          try {
+            localStorage.setItem(expectedLostFoundKey, JSON.stringify(docVal.data));
+            lostFoundUpdated = true;
+          } catch {
+            // Ignore storage write error
+          }
+        }
+        continue;
+      }
       if (docId.startsWith('mtd_budget_') && typeof docVal.storageKey === 'string') {
         const key = docVal.storageKey === expectedMtdBudgetKey ? expectedMtdBudgetKey : docVal.storageKey;
         if (key && key.endsWith(`_${outlet}`)) {
@@ -175,6 +188,7 @@ export async function loadOutletData(
       window.dispatchEvent(new Event(CLOUD_DATA_UPDATED_EVENT));
       if (manpowerUpdated) window.dispatchEvent(new Event('manpower-updated'));
       if (overtimeUpdated) window.dispatchEvent(new Event('overtime-updated'));
+      if (lostFoundUpdated) window.dispatchEvent(new Event('lostfound-updated'));
     }
 
     return all;
@@ -234,8 +248,10 @@ export async function loadDashboardOutletData(
     }
 
     const expectedOvertimeKey = `overtime_${outlet}`;
+    const expectedLostFoundKey = `lostFound_${outlet}`;
     const expectedMtdBudgetKey = `mtd_budget_${outlet}`;
     let overtimeUpdated = false;
+    let lostFoundUpdated = false;
     for (const [docId, docVal] of Object.entries(all)) {
       // Strictly never load manpower_* from other outlets into local cache
       if (docId.startsWith('manpower_') || docVal.data === undefined) continue;
@@ -243,6 +259,15 @@ export async function loadDashboardOutletData(
         try {
           localStorage.setItem(expectedOvertimeKey, JSON.stringify(docVal.data));
           overtimeUpdated = true;
+        } catch {
+          // Ignore storage write error
+        }
+        continue;
+      }
+      if (docId.startsWith('lostFound_') && docVal.storageKey === expectedLostFoundKey) {
+        try {
+          localStorage.setItem(expectedLostFoundKey, JSON.stringify(docVal.data));
+          lostFoundUpdated = true;
         } catch {
           // Ignore storage write error
         }
@@ -263,6 +288,7 @@ export async function loadDashboardOutletData(
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event(CLOUD_DATA_UPDATED_EVENT));
       if (overtimeUpdated) window.dispatchEvent(new Event('overtime-updated'));
+      if (lostFoundUpdated) window.dispatchEvent(new Event('lostfound-updated'));
     }
   } catch {
     // Offline or Firestore rules not yet updated for cross-outlet read; keep local cache intact
@@ -343,7 +369,7 @@ export async function syncLocalArrayStoreToCloud(
 }
 
 export async function syncLocalObjectStoreToCloud(
-  docPrefix: 'manpower' | 'overtime' | 'mtd_budget',
+  docPrefix: 'manpower' | 'overtime' | 'mtd_budget' | 'lostFound',
   storageKey: string,
   outletId?: string,
 ): Promise<void> {

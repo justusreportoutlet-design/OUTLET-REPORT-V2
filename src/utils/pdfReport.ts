@@ -28,6 +28,13 @@ import {
   getReservasiStatus,
 } from '../components/ReservasiFormFields';
 import { loadReservasiShowPhonePref } from './reservasiImageExport';
+import {
+  formatLostFoundDateID,
+  getLostFoundExpiryDate,
+  getLostFoundStatus,
+  getLostFoundSummary,
+  loadLostFoundItems,
+} from './lostFound';
 
 export interface PdfExportContext {
   menu: MenuDefinition;
@@ -1069,6 +1076,67 @@ function appendMenuSection(
     return;
   }
 
+  if (menu.id === 'lostFound') {
+    const todayISO = getTodayDateISO(ctx.effectiveToday);
+    const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+    for (const outName of outletsToExport) {
+      const items = loadLostFoundItems(outName);
+      const sum = getLostFoundSummary(outName, todayISO);
+      addSectionHeading(
+        state,
+        `LOST & FOUND — ${outName}`,
+        `Total: ${sum.total} · Sudah Diambil: ${sum.sudahDiambil} · Belum Diambil (-): ${sum.belumDiambil} · Expired (x): ${sum.expired}`,
+      );
+      if (items.length === 0) {
+        renderAutoTable(
+          state,
+          [['Status']],
+          [[`Belum ada data Lost & Found untuk outlet ${outName}.`]],
+        );
+        continue;
+      }
+      const body = items.map((item, i) => {
+        const status = getLostFoundStatus(item, todayISO);
+        const expiryDate = getLostFoundExpiryDate(item.tanggalInput);
+        const statusText =
+          status === 'sudah_diambil'
+            ? `Sudah diambil (${formatLostFoundDateID(item.tanggalPengambilan)})`
+            : status === 'expired'
+              ? `x Expired (Exp: ${formatLostFoundDateID(expiryDate)})`
+              : `- Belum diambil (Exp: ${formatLostFoundDateID(expiryDate)})`;
+        return [
+          i + 1,
+          formatLostFoundDateID(item.tanggalTemuan),
+          item.jenisBarang,
+          item.picTemuan,
+          item.namaTamu
+            ? item.jaminanPengambilan
+              ? `${item.namaTamu} (${item.jaminanPengambilan})`
+              : item.namaTamu
+            : '-',
+          item.picPengambilan || '-',
+          statusText,
+        ];
+      });
+      renderAutoTable(
+        state,
+        [
+          [
+            'No',
+            'Tgl Temuan',
+            'Jenis Barang',
+            'PIC Temuan',
+            'Nama Tamu / Jaminan',
+            'PIC Pengambilan',
+            'Status Barang',
+          ],
+        ],
+        body,
+      );
+    }
+    return;
+  }
+
   if (menu.id === 'overtime') {
     const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
     for (const outName of outletsToExport) {
@@ -1413,6 +1481,20 @@ export function downloadAllMenusReportPdf(ctx: AllMenusPdfExportContext): void {
       const totalAct = outlets.reduce((s, o) => s + getManpowerSummary(o).totalActual, 0);
       const totalBud = outlets.reduce((s, o) => s + getManpowerSummary(o).totalBudget, 0);
       return [idx + 1, m.label, `${totalAct} / ${totalBud} Staff`, 'Data Man Power'];
+    }
+    if (m.id === 'lostFound') {
+      const todayISO = getTodayDateISO(ctx.effectiveToday);
+      const outlets = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+      const total = outlets.reduce((s, o) => s + getLostFoundSummary(o, todayISO).total, 0);
+      const diambil = outlets.reduce((s, o) => s + getLostFoundSummary(o, todayISO).sudahDiambil, 0);
+      const belum = outlets.reduce((s, o) => s + getLostFoundSummary(o, todayISO).belumDiambil, 0);
+      const expired = outlets.reduce((s, o) => s + getLostFoundSummary(o, todayISO).expired, 0);
+      return [
+        idx + 1,
+        m.label,
+        `${total} Barang`,
+        `Diambil: ${diambil} · Belum (-): ${belum} · Expired (x): ${expired}`,
+      ];
     }
     if (m.id === 'overtime') {
       const outlets = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];

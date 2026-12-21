@@ -24,6 +24,7 @@ import {
   GoogleReviewInputBox,
   saveGoogleReviewEntry,
 } from './GoogleReviewInputBox';
+import { LostFoundSection } from './LostFoundSection';
 import { ManpowerTableSection } from './ManpowerTableSection';
 import { MtdBudgetMenuFields } from './MtdBudgetMenuFields';
 import {
@@ -859,7 +860,8 @@ export function FormDetailView({
           className={`mb-6 grid grid-cols-1 gap-4 border-b border-slate-100 pb-6 ${
             menu.id === 'mtdBudgetMenu' ||
             menu.id === 'manPower' ||
-            menu.id === 'overtime'
+            menu.id === 'overtime' ||
+            menu.id === 'lostFound'
               ? ''
               : 'sm:grid-cols-2'
           }`}
@@ -936,7 +938,8 @@ export function FormDetailView({
 
           {menu.id !== 'mtdBudgetMenu' &&
             menu.id !== 'manPower' &&
-            menu.id !== 'overtime' && (
+            menu.id !== 'overtime' &&
+            menu.id !== 'lostFound' && (
             <div>
               <label
                 htmlFor="date-input"
@@ -1075,6 +1078,13 @@ export function FormDetailView({
           <ManpowerTableSection outlet={outlet || lockedOutlet} editable />
         ) : menu.id === 'overtime' ? (
           <WeeklyOvertimeSection outlet={outlet || lockedOutlet} editable />
+        ) : menu.id === 'lostFound' ? (
+          <LostFoundSection
+            outlet={outlet || lockedOutlet}
+            mode="input"
+            editable
+            onDataChange={onDataChange}
+          />
         ) : menu.id === 'reservasi' ? (
           <ReservasiFormFields
             values={values}
@@ -1168,6 +1178,7 @@ export function FormDetailView({
         {/* Submit Footer */}
         {menu.id !== 'manPower' &&
           menu.id !== 'overtime' &&
+          menu.id !== 'lostFound' &&
           menu.id !== 'googleReview' && (
           <div className="mt-7 space-y-4 border-t border-slate-100 pt-5">
             {reservasiConflictWarning && reservasiConflictWarning.length > 0 && (() => {
