@@ -331,7 +331,8 @@ export async function syncLocalObjectStoreToCloud(
     | 'lostFound'
     | 'menuStrategi'
     | 'qualityAssurance'
-    | 'listAsset',
+    | 'listAsset'
+    | 'competencyTest',
   storageKey: string,
   outletId?: string,
 ): Promise<void> {

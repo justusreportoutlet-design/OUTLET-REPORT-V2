@@ -30,12 +30,14 @@ import { ManpowerTableSection } from './ManpowerTableSection';
 import { MenuStrategiSection } from './MenuStrategiSection';
 import { MtdBudgetMenuFields } from './MtdBudgetMenuFields';
 import { QualityAssuranceSection } from './QualityAssuranceSection';
+import { CompetencyTestSection } from './CompetencyTestSection';
 import {
   ReservasiFormFields,
   findReservasiConflicts,
   formatReservasiDateLabel,
   type ReservasiConflict,
 } from './ReservasiFormFields';
+import { SpecialMenuFormFields } from './SpecialMenuFormFields';
 import { WeeklyOvertimeSection } from './WeeklyOvertimeSection';
 import {
   applyAllDailyTargets,
@@ -398,6 +400,24 @@ export function FormDetailView({
     valuesRef.current = next;
     setValues(next);
     persistDraft(outlet, date, next, matrixValues);
+  };
+
+  const handleBatchFieldChange = (updates: Record<number, string>) => {
+    setReservasiConflictWarning(null);
+    const draftNext = [...valuesRef.current];
+    const targetLen = Math.max(draftNext.length, (menu.fields ?? []).length);
+    while (draftNext.length < targetLen) {
+      draftNext.push('');
+    }
+    for (const [idxStr, val] of Object.entries(updates)) {
+      const idx = Number(idxStr);
+      if (Number.isInteger(idx) && idx >= 0) {
+        draftNext[idx] = val;
+      }
+    }
+    valuesRef.current = draftNext;
+    setValues(draftNext);
+    persistDraft(outlet, date, draftNext, matrixValues);
   };
 
   const handleReservasiAutoFill = (payload: {
@@ -866,7 +886,8 @@ export function FormDetailView({
             menu.id === 'overtime' ||
             menu.id === 'lostFound' ||
             menu.id === 'qualityAssurance' ||
-            menu.id === 'listAsset'
+            menu.id === 'listAsset' ||
+            menu.id === 'competencyTest'
               ? ''
               : 'sm:grid-cols-2'
           }`}
@@ -946,7 +967,8 @@ export function FormDetailView({
             menu.id !== 'overtime' &&
             menu.id !== 'lostFound' &&
             menu.id !== 'qualityAssurance' &&
-            menu.id !== 'listAsset' && (
+            menu.id !== 'listAsset' &&
+            menu.id !== 'competencyTest' && (
             <div>
               <label
                 htmlFor="date-input"
@@ -1114,6 +1136,29 @@ export function FormDetailView({
             editable
             onDataChange={onDataChange}
           />
+        ) : menu.id === 'competencyTest' ? (
+          <CompetencyTestSection
+            outlet={outlet || lockedOutlet}
+            mode="input"
+            editable
+            onDataChange={onDataChange}
+          />
+        ) : menu.id === 'customerSatisfaction' ||
+          menu.id === 'cityLedger' ||
+          menu.id === 'complimentary' ? (
+          <SpecialMenuFormFields
+            menuId={menu.id}
+            outlet={
+              isEditing
+                ? outlet || editingRecord?.outlet || lockedOutlet
+                : isOutletLocked
+                  ? lockedOutlet
+                  : outlet
+            }
+            values={values}
+            onChange={handleFieldChange}
+            onBatchChange={handleBatchFieldChange}
+          />
         ) : menu.id === 'reservasi' ? (
           <ReservasiFormFields
             values={values}
@@ -1211,6 +1256,7 @@ export function FormDetailView({
           menu.id !== 'menuStrategi' &&
           menu.id !== 'qualityAssurance' &&
           menu.id !== 'listAsset' &&
+          menu.id !== 'competencyTest' &&
           menu.id !== 'googleReview' && (
           <div className="mt-7 space-y-4 border-t border-slate-100 pt-5">
             {reservasiConflictWarning && reservasiConflictWarning.length > 0 && (() => {

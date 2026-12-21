@@ -54,6 +54,12 @@ import {
   getAssetStockStats,
   loadListAssetStoresForOutlets,
 } from './listAsset';
+import {
+  buildCompetencyStaffSummary,
+  formatCompetencyDateID,
+  formatCompetencyScore,
+  loadCompetencyTestItemsForOutlets,
+} from './competencyTest';
 
 export interface PdfExportContext {
   menu: MenuDefinition;
@@ -1387,6 +1393,94 @@ function appendMenuSection(
     return;
   }
 
+  if (menu.id === 'competencyTest') {
+    const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+    const items = loadCompetencyTestItemsForOutlets(outletsToExport);
+    const staffSummary = buildCompetencyStaffSummary(items);
+    const avg =
+      items.length > 0
+        ? items.reduce((s, it) => s + it.score, 0) / items.length
+        : 0;
+
+    addSectionHeading(
+      state,
+      `COMPETENCY TEST (PRODUCT KNOWLEDGE) — ${ctx.outletFilter || 'Semua Outlet'}`,
+      `Total Pengujian: ${items.length} · Staff Dinilai: ${staffSummary.length} · Rata-rata Skor: ${formatCompetencyScore(avg)}`,
+    );
+
+    if (items.length === 0) {
+      renderAutoTable(
+        state,
+        [['Status']],
+        [['Belum ada data Competency Test untuk ditampilkan.']],
+      );
+      return;
+    }
+
+    renderAutoTable(
+      state,
+      [
+        [
+          'Outlet',
+          'Nama Staff',
+          'Menu Diuji',
+          'Menguasai',
+          'Coaching',
+          'Belum',
+          'Rata-rata',
+          'Status',
+        ],
+      ],
+      staffSummary.map((s) => [
+        s.outlet,
+        s.staffName,
+        s.totalTests,
+        s.menguasaiCount,
+        s.coachingCount,
+        s.belumCount,
+        formatCompetencyScore(s.avgScore),
+        s.status,
+      ]),
+    );
+
+    addSectionHeading(
+      state,
+      'DETAIL PENILAIAN PRODUCT KNOWLEDGE',
+      `${items.length} baris penilaian menu`,
+    );
+
+    renderAutoTable(
+      state,
+      [
+        [
+          'Tanggal',
+          'Outlet',
+          'Nama Staff',
+          'PIC',
+          'Kategori',
+          'Nama Menu',
+          'Harga',
+          'Skor',
+          'Status',
+          'Catatan',
+        ],
+      ],
+      items.map((it) => [
+        formatCompetencyDateID(it.tanggal),
+        it.outlet,
+        it.staffName,
+        it.picName || '-',
+        it.menuCategory,
+        it.menuItemName,
+        formatRupiah(it.menuPrice),
+        formatCompetencyScore(it.score),
+        it.status,
+        it.notes || '-',
+      ]),
+    );
+    return;
+  }
+
   if (menu.id === 'overtime') {
     const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
     for (const outName of outletsToExport) {
@@ -1805,6 +1899,22 @@ export function downloadAllMenusReportPdf(ctx: AllMenusPdfExportContext): void {
         m.label,
         `${assets.length} Barang`,
         `Good: ${totalGood} · Rusak: ${totalRusak}`,
+      ];
+    }
+    if (m.id === 'competencyTest') {
+      const outlets = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+      const items = loadCompetencyTestItemsForOutlets(outlets);
+      const avg =
+        items.length > 0
+          ? items.reduce((s, it) => s + it.score, 0) / items.length
+          : 0;
+      return [
+        idx + 1,
+        m.label,
+        `${items.length} Pengujian`,
+        items.length > 0
+          ? `Rata-rata Skor: ${formatCompetencyScore(avg)}`
+          : 'Belum ada data',
       ];
     }
     if (m.id === 'overtime') {

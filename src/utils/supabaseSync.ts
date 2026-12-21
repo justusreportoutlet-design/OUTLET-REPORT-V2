@@ -68,6 +68,7 @@ const OBJECT_STORE_PREFIXES = new Set([
   'menuStrategi',
   'qualityAssurance',
   'listAsset',
+  'competencyTest',
 ]);
 
 const warnedErrors = new Set<string>();
@@ -586,6 +587,7 @@ function applyLaporanRowsToLocalCache(
   menuStrategiUpdated: boolean;
   qualityAssuranceUpdated: boolean;
   listAssetUpdated: boolean;
+  competencyTestUpdated: boolean;
 } {
   const activeLoggedInOutlet = (() => {
     try {
@@ -603,6 +605,7 @@ function applyLaporanRowsToLocalCache(
   let menuStrategiUpdated = false;
   let qualityAssuranceUpdated = false;
   let listAssetUpdated = false;
+  let competencyTestUpdated = false;
 
   for (const row of rows) {
     if (row.id.startsWith('v2:')) {
@@ -651,6 +654,7 @@ function applyLaporanRowsToLocalCache(
         if (row.jenis_laporan === 'menuStrategi') menuStrategiUpdated = true;
         if (row.jenis_laporan === 'qualityAssurance') qualityAssuranceUpdated = true;
         if (row.jenis_laporan === 'listAsset') listAssetUpdated = true;
+        if (row.jenis_laporan === 'competencyTest') competencyTestUpdated = true;
       } catch {
         // Ignore storage write error
       }
@@ -718,6 +722,7 @@ function applyLaporanRowsToLocalCache(
     menuStrategiUpdated,
     qualityAssuranceUpdated,
     listAssetUpdated,
+    competencyTestUpdated,
   };
 }
 
@@ -975,6 +980,7 @@ export async function refreshAllFromSupabase(outlet?: string): Promise<boolean> 
       menuStrategiUpdated: false,
       qualityAssuranceUpdated: false,
       listAssetUpdated: false,
+      competencyTestUpdated: false,
     };
 
     if (laporanRows) {
@@ -998,6 +1004,9 @@ export async function refreshAllFromSupabase(outlet?: string): Promise<boolean> 
       }
       if (laporanResult.listAssetUpdated) {
         dispatchSafe('listasset-updated');
+      }
+      if (laporanResult.competencyTestUpdated) {
+        dispatchSafe('competencytest-updated');
       }
       if (menuUpdated || laporanResult.menuStrategiUpdated) {
         dispatchSafe('menustrategi-updated');

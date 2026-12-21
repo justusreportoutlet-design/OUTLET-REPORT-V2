@@ -86,6 +86,7 @@ import {
 } from './ManpowerTableSection';
 import { MenuStrategiSection } from './MenuStrategiSection';
 import { PettyCashDailyTableBox } from './PettyCashDailyTableBox';
+import { CompetencyTestSection } from './CompetencyTestSection';
 import { QualityAssuranceSection } from './QualityAssuranceSection';
 import { ReportDateFilterBar } from './ReportDateFilterBar';
 import {
@@ -357,6 +358,7 @@ export function ReportView({
   const isMenuStrategi = menu.id === 'menuStrategi';
   const isQualityAssurance = menu.id === 'qualityAssurance';
   const isListAsset = menu.id === 'listAsset';
+  const isCompetencyTest = menu.id === 'competencyTest';
   const isReservasi = menu.id === 'reservasi';
 
   const scopedMenuRecords = useMemo(() => {
@@ -1823,6 +1825,7 @@ export function ReportView({
       isMenuStrategi ||
       isQualityAssurance ||
       isListAsset ||
+      isCompetencyTest ||
       isMtdBudgetMenu ||
       isReservasi
     ) {
@@ -1979,6 +1982,7 @@ export function ReportView({
     isMenuStrategi,
     isQualityAssurance,
     isListAsset,
+    isCompetencyTest,
     isMtdBudgetMenu,
     isReservasi,
     effectiveToday,
@@ -4792,6 +4796,17 @@ export function ReportView({
           </div>
         )}
 
+        {isCompetencyTest && (
+          <div className="mb-5">
+            <CompetencyTestSection
+              outlet={outletFilter}
+              mode="report"
+              editable={Boolean(!lockedOutlet || !outletFilter || outletFilter === lockedOutlet)}
+              onDataChange={onDataChange}
+            />
+          </div>
+        )}
+
         {isReservasi && reservasiSummaryData && (
           <div className="mb-5 space-y-4">
             <div className="rounded-[18px] border border-sky-200/90 bg-gradient-to-br from-sky-50/80 to-white p-4 shadow-xs">
@@ -5460,6 +5475,7 @@ export function ReportView({
           isMenuStrategi ||
           isQualityAssurance ||
           isListAsset ||
+          isCompetencyTest ||
           isMtdBudgetMenu ? (
           filteredRecords.length > 0 ? (
             <div className="space-y-3">

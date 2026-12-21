@@ -8,6 +8,7 @@ import {
   Clock,
   FlaskConical,
   Gift,
+  GraduationCap,
   Handshake,
   MessageSquare,
   PackageSearch,
@@ -75,5 +76,7 @@ export function MenuIcon({ name, className = 'w-6 h-6' }: MenuIconProps) {
       return <ShieldCheck className={className} />;
     case 'boxes':
       return <Boxes className={className} />;
+    case 'graduation':
+      return <GraduationCap className={className} />;
   }
 }

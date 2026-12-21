@@ -20,7 +20,8 @@ export type MenuIconName =
   | 'calendar'
   | 'package'
   | 'shield'
-  | 'boxes';
+  | 'boxes'
+  | 'graduation';
 
 export interface FormFieldConfig {
   label: string;
@@ -440,6 +441,21 @@ export const MENUS: MenuDefinition[] = [
       { label: 'Nama Barang', placeholder: 'Pilih dari List Asset' },
       { label: 'Qty Barang Rusak', placeholder: '0', inputMode: 'numeric' },
       { label: 'Temuan Masalah', placeholder: 'Detail kerusakan', multiline: true },
+    ],
+  },
+  {
+    id: 'competencyTest',
+    label: 'COMPETENCY TEST',
+    icon: 'graduation',
+    accentColor: '#8B5CF6',
+    type: 'fields',
+    fields: [
+      { label: 'Nama Staff', placeholder: 'Pilih Staff Man Power' },
+      { label: 'PIC / Penguji', placeholder: 'Pilih Leader' },
+      { label: 'Kategori Menu', placeholder: 'Pilih Kategori dari Menu List' },
+      { label: 'Nama Menu', placeholder: 'Pilih Menu dari Menu List' },
+      { label: 'Skor (0 - 100)', placeholder: '0 - 100', inputMode: 'numeric' },
+      { label: 'Catatan', placeholder: 'Catatan Product Knowledge', multiline: true },
     ],
   },
 ];
