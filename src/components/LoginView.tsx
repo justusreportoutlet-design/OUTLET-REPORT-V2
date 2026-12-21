@@ -1,8 +1,13 @@
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Sprout } from 'lucide-react';
 import { OUTLETS } from '../data/menus';
 import type { UserSession } from '../types/report';
 import { loginOutletWithGoogle } from '../utils/cloudSync';
+import { fetchManpowerForOutletFromSupabase } from '../utils/supabaseSync';
+import {
+  REGIONAL_SERVICE_MANAGER_ROLE,
+  getManpowerStaffOptions,
+} from './ManpowerTableSection';
 
 interface LoginViewProps {
   onLogin: (session: UserSession) => void;
@@ -17,6 +22,7 @@ const ROLES = [
   'Bar',
   'Supervisor',
   'Manager',
+  REGIONAL_SERVICE_MANAGER_ROLE,
   'Regional Manager',
 ];
 
@@ -43,32 +49,126 @@ function GoogleLogoIcon() {
   );
 }
 
+function matchLoginRole(rawRole?: string): string {
+  const clean = (rawRole ?? '').trim().toLowerCase();
+  if (!clean) return 'Staff';
+  const exact = ROLES.find((r) => r.toLowerCase() === clean);
+  if (exact) return exact;
+  if (clean.includes('regional service')) return REGIONAL_SERVICE_MANAGER_ROLE;
+  if (clean.includes('regional')) return 'Regional Manager';
+  if (clean.includes('manager') || clean.includes('mgr')) return 'Manager';
+  if (clean.includes('supervisor') || clean.includes('spv')) return 'Supervisor';
+  if (clean.includes('captain') || clean.includes('capt')) return 'Captain';
+  if (clean.includes('cashier') || clean.includes('kasir')) return 'Cashier';
+  if (clean.includes('bar') || clean.includes('bartender') || clean.includes('barista')) {
+    return 'Bar';
+  }
+  if (
+    clean.includes('kitchen') ||
+    clean.includes('chef') ||
+    clean.includes('cook') ||
+    clean.includes('steward')
+  ) {
+    return 'Kitchen';
+  }
+  if (clean.includes('server') || clean.includes('waiter') || clean.includes('waitress')) {
+    return 'Server';
+  }
+  return 'Staff';
+}
+
 export function LoginView({ onLogin }: LoginViewProps) {
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const nameSelectRef = useRef<HTMLSelectElement>(null);
   const outletSelectRef = useRef<HTMLSelectElement>(null);
 
-  const [name, setName] = useState('');
-  const [role, setRole] = useState('Staff');
   const [outlet, setOutlet] = useState('');
+  const [name, setName] = useState('');
+  const [manualNameMode, setManualNameMode] = useState(false);
+  const [role, setRole] = useState('Staff');
+  const [mpVersion, setMpVersion] = useState(0);
+  const [loadingStaff, setLoadingStaff] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // Sync live updates when manpower cache updates
+  useEffect(() => {
+    const bump = () => setMpVersion((v) => v + 1);
+    window.addEventListener('manpower-updated', bump);
+    window.addEventListener('storage', bump);
+    return () => {
+      window.removeEventListener('manpower-updated', bump);
+      window.removeEventListener('storage', bump);
+    };
+  }, []);
+
+  // Immediately pull Man Power for selected outlet from Supabase so Name options appear right away
+  useEffect(() => {
+    const selected = outlet.trim();
+    if (!selected) {
+      setLoadingStaff(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingStaff(true);
+    void fetchManpowerForOutletFromSupabase(selected).finally(() => {
+      if (!cancelled) {
+        setLoadingStaff(false);
+        setMpVersion((v) => v + 1);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [outlet]);
+
+  const staffOptions = useMemo(() => {
+    void mpVersion;
+    if (!outlet.trim()) return [];
+    return getManpowerStaffOptions(outlet.trim());
+  }, [outlet, mpVersion]);
+
+  const showNameDropdown =
+    Boolean(outlet.trim()) && staffOptions.length > 0 && !manualNameMode;
+
+  const handleOutletChange = (nextOutlet: string) => {
+    setOutlet(nextOutlet);
+    setName('');
+    setManualNameMode(false);
+    if (errorMsg) setErrorMsg('');
+  };
+
+  const handleSelectStaff = (selectedName: string) => {
+    setName(selectedName);
+    if (errorMsg) setErrorMsg('');
+    const matched = staffOptions.find(
+      (s) => s.name.toLowerCase() === selectedName.trim().toLowerCase(),
+    );
+    if (matched?.role) {
+      setRole(matchLoginRole(matched.role));
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
 
-    const trimmedName = name.trim();
     const selectedOutlet = outlet.trim();
-
-    if (!trimmedName) {
-      setErrorMsg('Isi nama lengkap terlebih dahulu.');
-      nameInputRef.current?.focus();
-      return;
-    }
+    const trimmedName = name.trim();
 
     if (!selectedOutlet) {
       setErrorMsg('Pilih outlet terlebih dahulu.');
       outletSelectRef.current?.focus();
+      return;
+    }
+
+    if (!trimmedName) {
+      setErrorMsg('Pilih atau isi nama lengkap terlebih dahulu.');
+      if (showNameDropdown) {
+        nameSelectRef.current?.focus();
+      } else {
+        nameInputRef.current?.focus();
+      }
       return;
     }
 
@@ -82,7 +182,9 @@ export function LoginView({ onLogin }: LoginViewProps) {
     setSubmitting(false);
 
     if (!res.ok) {
-      setErrorMsg(res.error || 'Login Google gagal. Periksa koneksi atau pengaturan Firebase.');
+      setErrorMsg(
+        res.error || 'Login Google gagal. Periksa koneksi atau pengaturan Firebase.',
+      );
       return;
     }
 
@@ -96,6 +198,9 @@ export function LoginView({ onLogin }: LoginViewProps) {
     });
   };
 
+  const isRsmSelected =
+    role.trim().toLowerCase() === REGIONAL_SERVICE_MANAGER_ROLE.toLowerCase();
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-[#1E2A8A] to-[#3B5BDB] p-5">
       <div className="w-full max-w-[400px] rounded-[22px] bg-white px-6 py-7 text-center shadow-[0_10px_30px_rgba(0,0,0,0.2)]">
@@ -107,7 +212,7 @@ export function LoginView({ onLogin }: LoginViewProps) {
           REPORT <span className="text-[#3B5BDB]">OUTLET</span>
         </h1>
         <p className="mt-1.5 mb-5 text-[13px] font-medium text-slate-500">
-          Isi nama, jabatan &amp; outlet lalu masuk dengan Google
+          Pilih outlet terlebih dahulu agar pilihan nama langsung muncul
         </p>
 
         {errorMsg && (
@@ -120,40 +225,117 @@ export function LoginView({ onLogin }: LoginViewProps) {
         )}
 
         <form onSubmit={handleSubmit} noValidate className="space-y-3.5 text-left">
+          {/* 1. WAJIB PILIH OUTLET TERLEBIH DAHULU */}
           <div>
             <label
-              htmlFor="login-name"
+              htmlFor="login-outlet"
               className="mb-1 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
             >
-              Nama Lengkap
+              1. Nama Outlet <span className="text-[#FF4D2E]">*</span>
             </label>
-            <input
-              ref={nameInputRef}
-              id="login-name"
-              type="text"
-              value={name}
-              onChange={(e) => {
-                setName(e.target.value);
-                if (errorMsg) setErrorMsg('');
-              }}
-              placeholder="Contoh: Budi Santoso"
-              autoComplete="name"
-              className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm text-slate-900 placeholder-slate-400 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
-            />
+            <select
+              ref={outletSelectRef}
+              id="login-outlet"
+              value={outlet}
+              onChange={(e) => handleOutletChange(e.target.value)}
+              className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-bold text-slate-900 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+            >
+              <option value="">-- Pilih Outlet Terlebih Dahulu --</option>
+              {OUTLETS.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
           </div>
 
+          {/* 2. NAMA LENGKAP (MUNCUL LANGSUNG DARI DATA MAN POWER SETELAH PILIH OUTLET) */}
+          <div>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label
+                htmlFor="login-name"
+                className="block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
+              >
+                2. Nama Lengkap <span className="text-[#FF4D2E]">*</span>
+              </label>
+              {outlet.trim() && staffOptions.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManualNameMode((v) => !v);
+                    setName('');
+                  }}
+                  className="text-[10px] font-bold text-[#3B5BDB] hover:underline"
+                >
+                  {manualNameMode ? 'Pilih dari daftar' : 'Ketik manual'}
+                </button>
+              )}
+            </div>
+
+            {!outlet.trim() ? (
+              <div className="flex min-h-[48px] w-full items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3.5 text-xs font-medium text-slate-400">
+                Pilih Nama Outlet terlebih dahulu...
+              </div>
+            ) : loadingStaff && staffOptions.length === 0 ? (
+              <div className="flex min-h-[48px] w-full items-center gap-2 rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 text-xs font-semibold text-slate-500">
+                <Loader2 className="h-4 w-4 animate-spin text-[#3B5BDB]" />
+                Memuat daftar nama dari Data Man Power {outlet}...
+              </div>
+            ) : showNameDropdown ? (
+              <select
+                ref={nameSelectRef}
+                id="login-name"
+                value={name}
+                onChange={(e) => handleSelectStaff(e.target.value)}
+                className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-medium text-slate-900 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+              >
+                <option value="">-- Pilih Nama Staff ({outlet}) --</option>
+                {staffOptions.map((s) => (
+                  <option key={`${s.department}-${s.name}`} value={s.name}>
+                    {s.name}
+                    {s.role ? ` — ${s.role}` : ''}
+                    {s.department ? ` (${s.department})` : ''}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <>
+                <input
+                  ref={nameInputRef}
+                  id="login-name"
+                  type="text"
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (errorMsg) setErrorMsg('');
+                  }}
+                  placeholder="Contoh: Budi Santoso"
+                  autoComplete="name"
+                  className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm text-slate-900 placeholder-slate-400 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+                />
+                {staffOptions.length === 0 && !loadingStaff && (
+                  <p className="mt-1 text-[10px] font-medium text-amber-700">
+                    Data Man Power {outlet} belum tersedia. Silakan ketik nama lengkap.
+                  </p>
+                )}
+              </>
+            )}
+          </div>
+
+          {/* 3. POSISI / JABATAN */}
           <div>
             <label
               htmlFor="login-role"
               className="mb-1 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
             >
-              Posisi / Jabatan
+              3. Posisi / Jabatan
             </label>
             <select
               id="login-role"
               value={role}
               onChange={(e) => setRole(e.target.value)}
-              className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-medium text-slate-900 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+              disabled={!outlet.trim()}
+              className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-medium text-slate-900 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
             >
               {ROLES.map((item) => (
                 <option key={item} value={item}>
@@ -161,32 +343,11 @@ export function LoginView({ onLogin }: LoginViewProps) {
                 </option>
               ))}
             </select>
-          </div>
-
-          <div>
-            <label
-              htmlFor="login-outlet"
-              className="mb-1 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
-            >
-              Nama Outlet
-            </label>
-            <select
-              ref={outletSelectRef}
-              id="login-outlet"
-              value={outlet}
-              onChange={(e) => {
-                setOutlet(e.target.value);
-                if (errorMsg) setErrorMsg('');
-              }}
-              className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-medium text-slate-900 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
-            >
-              <option value="">-- Pilih Outlet --</option>
-              {OUTLETS.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
+            {isRsmSelected && (
+              <p className="mt-1 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-[10px] font-semibold text-indigo-800">
+                Nama &amp; jabatan Anda tampil di posisi Regional Service Manager pada tabel Man Power setiap outlet tanpa menambah jumlah Man Power outlet.
+              </p>
+            )}
           </div>
 
           <button

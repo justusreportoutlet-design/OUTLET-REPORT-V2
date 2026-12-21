@@ -321,7 +321,7 @@ export function SpecialMenuFormFields({
                 <optgroup key={group.category} label={group.category}>
                   {group.items.map((item) => (
                     <option key={item.id} value={item.name}>
-                      {item.name} — {formatRupiah(item.price)}
+                      {item.name}
                     </option>
                   ))}
                 </optgroup>
@@ -329,8 +329,7 @@ export function SpecialMenuFormFields({
             </select>
             {matchedMenuItem && (
               <p className="text-[10px] font-semibold text-emerald-700">
-                Kategori: {matchedMenuItem.category} · Harga Menu List:{' '}
-                {formatRupiah(matchedMenuItem.price)}
+                Kategori: {matchedMenuItem.category}
               </p>
             )}
           </div>

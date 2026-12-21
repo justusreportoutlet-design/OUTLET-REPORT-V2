@@ -69,6 +69,7 @@ const OBJECT_STORE_PREFIXES = new Set([
   'qualityAssurance',
   'listAsset',
   'competencyTest',
+  'regionalServiceManager',
 ]);
 
 const warnedErrors = new Set<string>();
@@ -459,6 +460,133 @@ export async function fetchLaporanRowsFromSupabase(
   }
 }
 
+export const RSM_PROFILE_STORAGE_KEY = 'regional_service_manager_profile_v1';
+
+export interface RegionalServiceManagerProfile {
+  name: string;
+  role: 'Regional Service Manager';
+  updatedAt: number;
+}
+
+export async function fetchManpowerForOutletFromSupabase(
+  outlet: string,
+): Promise<boolean> {
+  const cleanOutlet = outlet.trim();
+  if (!cleanOutlet || cleanOutlet === 'ALL' || cleanOutlet === 'default') {
+    return false;
+  }
+  try {
+    const { data, error } = await supabase
+      .from('laporan')
+      .select('id, jenis_laporan, outlet, tanggal, data, ts, updated_at')
+      .eq('jenis_laporan', 'manpower')
+      .eq('outlet', cleanOutlet)
+      .limit(1);
+    if (error) {
+      handleSupabaseError('fetch manpower outlet', error);
+      return false;
+    }
+    markSupabaseHealthy();
+    const row = Array.isArray(data) && data.length > 0 ? data[0] : null;
+    if (!row) return false;
+    const rawObj = row.data as { storageKey?: unknown; data?: unknown };
+    if (rawObj?.data === undefined) return false;
+    const key =
+      typeof rawObj.storageKey === 'string' && rawObj.storageKey
+        ? rawObj.storageKey
+        : `manpower_${cleanOutlet}`;
+    try {
+      localStorage.setItem(key, JSON.stringify(rawObj.data));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('manpower-updated'));
+      }
+    } catch {
+      // Ignore storage write error
+    }
+    return true;
+  } catch (err) {
+    handleSupabaseError('fetch manpower outlet', err);
+    return false;
+  }
+}
+
+export async function saveRegionalServiceManagerToSupabase(
+  name: string,
+): Promise<void> {
+  const trimmed = name.trim();
+  if (!trimmed) return;
+  const profile: RegionalServiceManagerProfile = {
+    name: trimmed,
+    role: 'Regional Service Manager',
+    updatedAt: Date.now(),
+  };
+  try {
+    localStorage.setItem(RSM_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('manpower-updated'));
+    }
+  } catch {
+    // Ignore storage write error
+  }
+  try {
+    const { error } = await supabase.from('laporan').upsert(
+      [
+        {
+          id: 'obj:regionalServiceManager:ALL',
+          jenis_laporan: 'regionalServiceManager',
+          outlet: 'ALL',
+          tanggal: '',
+          data: {
+            storageKey: RSM_PROFILE_STORAGE_KEY,
+            data: profile,
+          },
+          ts: profile.updatedAt,
+          updated_at: new Date().toISOString(),
+        },
+      ],
+      { onConflict: 'id' },
+    );
+    if (error) {
+      handleSupabaseError('save regional service manager', error);
+      return;
+    }
+    markSupabaseHealthy();
+  } catch (err) {
+    handleSupabaseError('save regional service manager', err);
+  }
+}
+
+export async function fetchRegionalServiceManagerFromSupabase(): Promise<boolean> {
+  try {
+    const { data, error } = await supabase
+      .from('laporan')
+      .select('data')
+      .eq('id', 'obj:regionalServiceManager:ALL')
+      .limit(1);
+    if (error) {
+      handleSupabaseError('fetch regional service manager', error);
+      return false;
+    }
+    markSupabaseHealthy();
+    const row = Array.isArray(data) && data.length > 0 ? data[0] : null;
+    if (!row) return false;
+    const rawObj = row.data as { data?: unknown };
+    if (!rawObj?.data) return false;
+    try {
+      localStorage.setItem(RSM_PROFILE_STORAGE_KEY, JSON.stringify(rawObj.data));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('manpower-updated'));
+      }
+    } catch {
+      // Ignore storage write error
+    }
+    return true;
+  } catch (err) {
+    handleSupabaseError('fetch regional service manager', err);
+    return false;
+  }
+}
+
 export async function deleteSubmissionFromSupabase(
   record: Pick<SubmissionRecord, 'id' | 'menu' | 'outlet' | 'ts'>,
 ): Promise<boolean> {
@@ -648,7 +776,9 @@ function applyLaporanRowsToLocalCache(
           : `${row.jenis_laporan}_${row.outlet}`;
       try {
         localStorage.setItem(key, JSON.stringify(rawObj.data));
-        if (row.jenis_laporan === 'manpower') manpowerUpdated = true;
+        if (row.jenis_laporan === 'manpower' || row.jenis_laporan === 'regionalServiceManager') {
+          manpowerUpdated = true;
+        }
         if (row.jenis_laporan === 'overtime') overtimeUpdated = true;
         if (row.jenis_laporan === 'lostFound') lostFoundUpdated = true;
         if (row.jenis_laporan === 'menuStrategi') menuStrategiUpdated = true;

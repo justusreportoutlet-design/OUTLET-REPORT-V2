@@ -27,6 +27,7 @@ import {
   loadOutletData,
   logoutOutlet,
 } from './utils/cloudSync';
+import { saveRegionalServiceManagerToSupabase } from './utils/supabaseSync';
 import type { SubmissionRecord, UserSession } from './types/report';
 
 type DetailMode = 'input' | 'laporan';
@@ -133,6 +134,12 @@ export default function App() {
     localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(newSession));
     localStorage.setItem('inputOutlet', newSession.outlet);
     localStorage.setItem('selectedOutlet', newSession.outlet);
+    if (
+      newSession.role.trim().toLowerCase() === 'regional service manager' &&
+      newSession.name.trim()
+    ) {
+      void saveRegionalServiceManagerToSupabase(newSession.name);
+    }
     setSession(newSession);
     refreshRecords();
     void loadAllOutletsDashboardData(OUTLETS, newSession.outlet);

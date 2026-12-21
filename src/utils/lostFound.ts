@@ -1,4 +1,5 @@
 import {
+  getActiveRegionalServiceManager,
   getManpowerStaffOptions,
   type ManpowerStaffOption,
 } from '../components/ManpowerTableSection';
@@ -113,10 +114,21 @@ export function getManpowerLeaderOptions(outlet?: string): {
   const all = getManpowerStaffOptions(outlet);
   const leaders: ManpowerStaffOption[] = [];
   const others: ManpowerStaffOption[] = [];
+  const rsm = getActiveRegionalServiceManager();
+  if (rsm?.name) {
+    leaders.push({
+      department: 'REGIONAL',
+      name: rsm.name,
+      role: rsm.role,
+    });
+  }
+  const seenLeader = new Set(leaders.map((l) => l.name.toLowerCase()));
   for (const staff of all) {
+    if (seenLeader.has(staff.name.toLowerCase())) continue;
     const roleText = `${staff.role} ${staff.department}`.trim();
     if (LEADER_ROLE_REGEX.test(staff.role) || /\bleader\b/i.test(roleText)) {
       leaders.push(staff);
+      seenLeader.add(staff.name.toLowerCase());
     } else {
       others.push(staff);
     }

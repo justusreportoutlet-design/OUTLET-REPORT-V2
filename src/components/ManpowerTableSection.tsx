@@ -2,6 +2,58 @@ import { useEffect, useState } from 'react';
 import { Check, Pencil, Plus, X } from 'lucide-react';
 import { getActiveSessionUser } from '../utils/analytics';
 import { syncLocalObjectStoreToCloud } from '../utils/cloudSync';
+import {
+  RSM_PROFILE_STORAGE_KEY,
+  fetchRegionalServiceManagerFromSupabase,
+  type RegionalServiceManagerProfile,
+} from '../utils/supabaseSync';
+
+export const REGIONAL_SERVICE_MANAGER_ROLE = 'Regional Service Manager';
+
+export function isRegionalServiceManagerRole(role?: string): boolean {
+  return (
+    (role ?? '').trim().toLowerCase() ===
+    REGIONAL_SERVICE_MANAGER_ROLE.toLowerCase()
+  );
+}
+
+function countOutletStaff(
+  staffList?: Array<[string, string] | [string, string, string]>,
+): number {
+  return (staffList ?? []).filter(
+    (row) => !isRegionalServiceManagerRole(row[1]),
+  ).length;
+}
+
+export function getActiveRegionalServiceManager(): RegionalServiceManagerProfile | null {
+  try {
+    const active = getActiveSessionUser();
+    if (isRegionalServiceManagerRole(active.role) && active.name.trim()) {
+      return {
+        name: active.name.trim(),
+        role: REGIONAL_SERVICE_MANAGER_ROLE,
+        updatedAt: Date.now(),
+      };
+    }
+  } catch {
+    // Ignore session read error
+  }
+  try {
+    const raw = localStorage.getItem(RSM_PROFILE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<RegionalServiceManagerProfile>;
+    if (typeof parsed?.name === 'string' && parsed.name.trim()) {
+      return {
+        name: parsed.name.trim(),
+        role: REGIONAL_SERVICE_MANAGER_ROLE,
+        updatedAt: Number(parsed.updatedAt) || 0,
+      };
+    }
+  } catch {
+    // Ignore storage read error
+  }
+  return null;
+}
 
 export interface ManpowerDepartment {
   name: string;
@@ -100,7 +152,7 @@ export function getManpowerStaffOptions(outlet?: string): ManpowerStaffOption[] 
 export function getManpowerTotalStaff(outlet?: string): number {
   const payload = loadManpowerData(outlet);
   return (payload.departments ?? []).reduce(
-    (sum, dep) => sum + (dep.staff?.length ?? 0),
+    (sum, dep) => sum + countOutletStaff(dep.staff),
     0,
   );
 }
@@ -113,7 +165,10 @@ export function getManpowerSummary(outlet?: string): {
   const payload = loadManpowerData(outlet);
   const deps = payload.departments ?? [];
   const totalBudget = deps.reduce((sum, dep) => sum + (dep.budget || 0), 0);
-  const totalActual = deps.reduce((sum, dep) => sum + (dep.staff?.length ?? 0), 0);
+  const totalActual = deps.reduce(
+    (sum, dep) => sum + countOutletStaff(dep.staff),
+    0,
+  );
   return {
     totalBudget,
     totalActual,
@@ -168,6 +223,7 @@ export function ManpowerTableSection({
 
   useEffect(() => {
     setData(loadManpowerData(outlet));
+    void fetchRegionalServiceManagerFromSupabase();
   }, [outlet]);
 
   useEffect(() => {
@@ -187,8 +243,9 @@ export function ManpowerTableSection({
 
   const departments = data.departments ?? [];
 
+  const rsmProfile = getActiveRegionalServiceManager();
   const totB = departments.reduce((sum, dep) => sum + (dep.budget || 0), 0);
-  const totA = departments.reduce((sum, dep) => sum + dep.staff.length, 0);
+  const totA = departments.reduce((sum, dep) => sum + countOutletStaff(dep.staff), 0);
   const totV = totB - totA;
   const totPrev = departments.reduce(
     (sum, dep) => sum + (dep.prevBudget ?? dep.budget ?? 0),
@@ -479,6 +536,43 @@ export function ManpowerTableSection({
             </tr>
           </thead>
           <tbody>
+            {/* Position: Regional Service Manager (Non-Count for Outlet Man Power) */}
+            <tr className="bg-indigo-50/90 text-[#1E2A8A]">
+              <td className="border border-slate-300 border-l-4 border-l-[#3B5BDB] px-2.5 py-2 text-left">
+                <p className="text-[10px] font-black tracking-wide text-[#3B5BDB] uppercase">
+                  REGIONAL SERVICE MANAGER
+                </p>
+                <p className="mt-0.5 text-xs font-extrabold text-slate-900">
+                  {rsmProfile?.name ? (
+                    rsmProfile.name
+                  ) : (
+                    <span className="font-medium text-slate-400 italic">
+                      Belum ada login Regional Service Manager
+                    </span>
+                  )}
+                </p>
+              </td>
+              <td className="border border-slate-300 px-2.5 py-2 text-center font-bold text-[#1E2A8A] whitespace-nowrap">
+                {REGIONAL_SERVICE_MANAGER_ROLE}
+              </td>
+              <td className="border border-slate-300 px-2.5 py-2 text-center font-mono text-slate-400">
+                -
+              </td>
+              <td className="border border-slate-300 px-2.5 py-2 text-center font-mono text-slate-400">
+                -
+              </td>
+              <td className="border border-slate-300 px-2.5 py-2 text-center font-mono text-slate-400">
+                -
+              </td>
+              <td className="border border-slate-300 px-2.5 py-2 text-left text-[10px] font-semibold text-indigo-800">
+                Tidak menambah jumlah Man Power outlet
+              </td>
+              {editable && (
+                <td className="border border-slate-300 px-2 py-2 text-center text-[10px] text-slate-400">
+                  Auto
+                </td>
+              )}
+            </tr>
             {departments.length === 0 ? (
               <tr>
                 <td
@@ -492,7 +586,7 @@ export function ManpowerTableSection({
               </tr>
             ) : (
               departments.flatMap((dep) => {
-                const actual = dep.staff.length;
+                const actual = countOutletStaff(dep.staff);
                 const budget = dep.budget || 0;
                 const variance = budget - actual;
 
@@ -761,7 +855,7 @@ export function ManpowerTableSection({
               </tr>
             ) : (
               departments.map((dep, idx) => {
-                const actual = dep.staff.length;
+                const actual = countOutletStaff(dep.staff);
                 const budget = dep.budget || 0;
                 const prevBudget = dep.prevBudget ?? budget;
                 return (
