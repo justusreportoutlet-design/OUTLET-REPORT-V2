@@ -18,6 +18,7 @@ import { FormDetailView } from './components/FormDetailView';
 import { LoginView } from './components/LoginView';
 import { ReportView } from './components/ReportView';
 import { MenuIcon } from './components/MenuIcon';
+import { SupabaseErrorToast } from './components/SupabaseErrorToast';
 import { loadAllSubmissions } from './utils/analytics';
 import {
   CLOUD_DATA_UPDATED_EVENT,
@@ -235,7 +236,12 @@ export default function App() {
   };
 
   if (!session) {
-    return <LoginView onLogin={handleLogin} />;
+    return (
+      <>
+        <LoginView onLogin={handleLogin} />
+        <SupabaseErrorToast />
+      </>
+    );
   }
 
   return (
@@ -514,6 +520,7 @@ export default function App() {
           />
         )}
       </main>
+      <SupabaseErrorToast />
     </div>
   );
 }

@@ -4,8 +4,18 @@ import type { SubmissionRecord } from '../types/report';
 
 export const SHARED_MENU_CATALOG_STORAGE_KEY = 'menu_strategi_shared_catalog_v1';
 export const SUPABASE_SYNC_UPDATED_EVENT = 'v2:cloud-updated';
+export const SUPABASE_ERROR_EVENT = 'supabase:error';
+export const SUPABASE_OK_EVENT = 'supabase:ok';
 
 export type RealtimeSource = 'menu' | 'laporan';
+
+export interface SupabaseErrorDetail {
+  context: string;
+  code: string;
+  message: string;
+  hint?: string;
+  ts: number;
+}
 
 export interface SupabaseMenuRow {
   id: string;
@@ -80,21 +90,77 @@ function isMissingTableError(error: unknown): boolean {
   return false;
 }
 
+function emitSupabaseError(detail: SupabaseErrorDetail): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent<SupabaseErrorDetail>(SUPABASE_ERROR_EVENT, { detail }),
+    );
+  }
+}
+
+function markSupabaseHealthy(): void {
+  const wasMissing = schemaMissingDetected;
+  schemaMissingDetected = false;
+  if (hadErrorState || wasMissing) {
+    hadErrorState = false;
+    dispatchSafe(SUPABASE_OK_EVENT);
+  }
+}
+
+let hadErrorState = false;
+
 function handleSupabaseError(context: string, error: unknown): void {
+  hadErrorState = true;
+  const errObj =
+    error && typeof error === 'object'
+      ? (error as { code?: unknown; message?: unknown; hint?: unknown })
+      : null;
+  const code = errObj?.code ? String(errObj.code) : '';
+  const msg =
+    error instanceof Error
+      ? error.message
+      : errObj?.message
+        ? String(errObj.message)
+        : String(error);
+
+  if (code === '42501' || msg.toLowerCase().includes('permission denied')) {
+    emitSupabaseError({
+      context,
+      code: '42501',
+      message: `${context}: ${msg}`,
+      hint: 'Jalankan ulang perintah GRANT di bagian bawah file supabase_schema.sql pada Supabase Dashboard > SQL Editor agar role anon/authenticated diizinkan membaca dan menyimpan data.',
+      ts: Date.now(),
+    });
+    warnOnce(
+      `perm:${context}`,
+      `Supabase (${context}) [42501]: ${msg}. Jalankan perintah GRANT di supabase_schema.sql.`,
+    );
+    return;
+  }
+
   if (isMissingTableError(error)) {
     schemaMissingDetected = true;
+    emitSupabaseError({
+      context,
+      code: code || 'PGRST205',
+      message: `${context}: ${msg}`,
+      hint: 'Tabel menu / laporan / dashboard_stats belum ditemukan di Supabase. Jalankan file supabase_schema.sql di Supabase Dashboard > SQL Editor.',
+      ts: Date.now(),
+    });
     warnOnce(
       'missing-schema',
       'Tabel Supabase (menu / laporan / dashboard_stats) belum dibuat. Jalankan file supabase_schema.sql di Supabase SQL Editor. Sementara aplikasi berjalan dengan penyimpanan lokal.',
     );
     return;
   }
-  const msg =
-    error instanceof Error
-      ? error.message
-      : typeof error === 'object' && error && 'message' in error
-        ? String((error as { message?: unknown }).message)
-        : String(error);
+
+  emitSupabaseError({
+    context,
+    code,
+    message: msg,
+    hint: errObj?.hint ? String(errObj.hint) : undefined,
+    ts: Date.now(),
+  });
   warnOnce(`sb:${context}:${msg.slice(0, 80)}`, `Supabase (${context}): ${msg}`);
 }
 
@@ -162,7 +228,7 @@ export async function fetchMenuRowsFromSupabase(): Promise<SupabaseMenuRow[] | n
       handleSupabaseError('fetch menu', error);
       return null;
     }
-    schemaMissingDetected = false;
+    markSupabaseHealthy();
     return (Array.isArray(data) ? data : []).map((row) => ({
       id: String(row.id ?? ''),
       name: String(row.name ?? ''),
@@ -202,7 +268,7 @@ export async function upsertMenuRowsToSupabase(
       handleSupabaseError('upsert menu', error);
       return false;
     }
-    schemaMissingDetected = false;
+    markSupabaseHealthy();
     return true;
   } catch (err) {
     handleSupabaseError('upsert menu', err);
@@ -218,7 +284,7 @@ export async function deleteMenuRowFromSupabase(itemId: string): Promise<boolean
       handleSupabaseError('delete menu', error);
       return false;
     }
-    schemaMissingDetected = false;
+    markSupabaseHealthy();
     return true;
   } catch (err) {
     handleSupabaseError('delete menu', err);
@@ -374,7 +440,7 @@ export async function fetchLaporanRowsFromSupabase(
       handleSupabaseError('fetch laporan', error);
       return null;
     }
-    schemaMissingDetected = false;
+    markSupabaseHealthy();
     return (Array.isArray(data) ? data : []).map((row) => ({
       id: String(row.id ?? ''),
       jenis_laporan: String(row.jenis_laporan ?? ''),
@@ -400,7 +466,7 @@ export async function deleteSubmissionFromSupabase(
       handleSupabaseError('delete laporan', error);
       return false;
     }
-    schemaMissingDetected = false;
+    markSupabaseHealthy();
     return true;
   } catch (err) {
     handleSupabaseError('delete laporan', err);
@@ -467,7 +533,7 @@ export async function syncSubmissionsForOutletToSupabase(
       }
     }
 
-    schemaMissingDetected = false;
+    markSupabaseHealthy();
     return true;
   } catch (err) {
     handleSupabaseError('sync submissions', err);
@@ -499,7 +565,7 @@ export async function syncAuxiliaryStoreToSupabase(
       handleSupabaseError(`upsert ${jenis}`, error);
       return false;
     }
-    schemaMissingDetected = false;
+    markSupabaseHealthy();
     return true;
   } catch (err) {
     handleSupabaseError(`upsert ${jenis}`, err);
@@ -807,7 +873,7 @@ export async function recomputeAndSaveDashboardStatsToSupabase(
       handleSupabaseError('upsert dashboard_stats', error);
       return false;
     }
-    schemaMissingDetected = false;
+    markSupabaseHealthy();
     return true;
   } catch (err) {
     handleSupabaseError('recompute dashboard_stats', err);
@@ -834,7 +900,7 @@ export async function fetchDashboardStatsFromSupabase(
       handleSupabaseError('fetch dashboard_stats', error);
       return null;
     }
-    schemaMissingDetected = false;
+    markSupabaseHealthy();
     return (Array.isArray(data) ? data : []) as SupabaseDashboardStatsRow[];
   } catch (err) {
     handleSupabaseError('fetch dashboard_stats', err);

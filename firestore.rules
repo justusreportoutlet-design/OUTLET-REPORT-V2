@@ -51,7 +51,8 @@ service cloud.firestore {
       allow create, update: if isSignedIn() &&
         request.resource.data.keys().hasOnly(['updatedAt', 'source']) &&
         request.resource.data.updatedAt is number &&
-        request.resource.data.source in ['menu', 'laporan'];
+        (!('source' in request.resource.data) ||
+          request.resource.data.source in ['menu', 'laporan']);
       allow delete: if false;
     }
 

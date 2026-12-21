@@ -72,3 +72,10 @@ create policy "allow_all_dashboard_stats" on public.dashboard_stats
   for all to anon, authenticated
   using (true)
   with check (true);
+
+-- Wajib di proyek Supabase terbaru agar publishable/anon key tidak terkena error 42501 (permission denied)
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on table public.menu to anon, authenticated;
+grant select, insert, update, delete on table public.laporan to anon, authenticated;
+grant select, insert, update, delete on table public.dashboard_stats to anon, authenticated;
+

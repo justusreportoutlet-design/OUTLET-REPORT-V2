@@ -1,8 +1,6 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, type Auth } from 'firebase/auth';
 import {
-  doc,
-  getDocFromServer,
   getFirestore,
   initializeFirestore,
   type Firestore,
@@ -85,40 +83,4 @@ export function handleFirestoreError(
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
-}
-
-async function testConnection(): Promise<void> {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-    return;
-  }
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message.includes('the client is offline')
-    ) {
-      // Distinguish real configuration errors (400/404) from transient network/WebChannel timeouts
-      try {
-        const res = await fetch(
-          `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/(default)/documents/test/connection?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
-          { method: 'GET' },
-        );
-        if (res.status === 400 || res.status === 404) {
-          console.error('Please check your Firebase configuration.');
-          return;
-        }
-      } catch {
-        // Network unreachable or blocked by client/proxy; avoid misleading config error
-        return;
-      }
-      console.warn(
-        'Koneksi Firestore sedang lambat atau terhambat jaringan. Aplikasi berjalan sementara dengan data lokal.',
-      );
-    }
-  }
-}
-
-if (typeof window !== 'undefined') {
-  void testConnection();
 }
