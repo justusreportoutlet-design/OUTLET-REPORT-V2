@@ -372,7 +372,7 @@ export function LoginView({ onLogin }: LoginViewProps) {
                 className="min-h-[48px] w-full rounded-xl border border-indigo-200 bg-indigo-50/70 p-[13px] text-sm font-bold text-[#1E2A8A] transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
               >
                 <option value={DEFAULT_REGIONAL_SERVICE_MANAGER_NAME}>
-                  {DEFAULT_REGIONAL_SERVICE_MANAGER_NAME} (Seluruh Outlet)
+                  {DEFAULT_REGIONAL_SERVICE_MANAGER_NAME}
                 </option>
               </select>
             ) : !outlet.trim() ? (
