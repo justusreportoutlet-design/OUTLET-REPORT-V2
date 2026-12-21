@@ -1,10 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Check,
   CheckCircle2,
+  Copy,
+  Download,
+  Image as ImageIcon,
   PackageSearch,
+  Send,
   Sparkles,
   UtensilsCrossed,
+  X,
 } from 'lucide-react';
 import {
   MENU_STRATEGI_UPDATED_EVENT,
@@ -17,6 +23,15 @@ import {
 import { OUTLETS } from '../data/menus';
 import { formatRupiah } from '../utils/analytics';
 import { CLOUD_DATA_UPDATED_EVENT } from '../utils/cloudSync';
+import {
+  buildDailyPromoRecordData,
+  buildDailyPromoWhatsAppText,
+  copyPromoImageToClipboard,
+  downloadPromoImagePng,
+  renderDailyPromoCanvasDataUrl,
+  type DailyPromoRecordData,
+} from '../utils/dailyPromoExport';
+import { copyPlainTextSyncOrAsync } from '../utils/reservasiImageExport';
 import {
   LOST_FOUND_UPDATED_EVENT,
   formatLostFoundDateID,
@@ -52,6 +67,51 @@ export function DashboardMenuAndLostFoundSection({
 }: DashboardMenuAndLostFoundSectionProps) {
   const [dataVersion, setDataVersion] = useState(0);
   const [lfTab, setLfTab] = useState<LostFoundDashTab>('today');
+  const [promoModalOpen, setPromoModalOpen] = useState(false);
+  const [promoData, setPromoData] = useState<DailyPromoRecordData | null>(null);
+  const [promoImgUrl, setPromoImgUrl] = useState('');
+  const [promoWaText, setPromoWaText] = useState('');
+  const [copiedText, setCopiedText] = useState(false);
+  const [copiedImage, setCopiedImage] = useState(false);
+  const [copyImageFailed, setCopyImageFailed] = useState(false);
+
+  const handleOpenPromoModal = () => {
+    const data = buildDailyPromoRecordData(selectedOutlet, todayISO);
+    const waText = buildDailyPromoWhatsAppText(data);
+    const imgUrl = renderDailyPromoCanvasDataUrl(data);
+    setPromoData(data);
+    setPromoWaText(waText);
+    setPromoImgUrl(imgUrl);
+    setCopiedText(false);
+    setCopiedImage(false);
+    setCopyImageFailed(false);
+    setPromoModalOpen(true);
+  };
+
+  const handleCopyPromoText = () => {
+    if (!promoWaText) return;
+    copyPlainTextSyncOrAsync(promoWaText);
+    setCopiedText(true);
+    window.setTimeout(() => setCopiedText(false), 2000);
+  };
+
+  const handleCopyPromoImage = async () => {
+    if (!promoImgUrl) return;
+    const ok = await copyPromoImageToClipboard(promoImgUrl);
+    if (ok) {
+      setCopyImageFailed(false);
+      setCopiedImage(true);
+      window.setTimeout(() => setCopiedImage(false), 2000);
+    } else {
+      setCopyImageFailed(true);
+      window.setTimeout(() => setCopyImageFailed(false), 3000);
+    }
+  };
+
+  const handleDownloadPromoImage = () => {
+    if (!promoImgUrl || !promoData) return;
+    downloadPromoImagePng(promoImgUrl, promoData.outletLabel, promoData.dateISO);
+  };
 
   useEffect(() => {
     const bump = () => setDataVersion((v) => v + 1);
@@ -201,14 +261,24 @@ export function DashboardMenuAndLostFoundSection({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onOpenMenuReport('menuStrategi')}
-            className="inline-flex items-center gap-1 rounded-lg bg-[#EEF2FF] px-3 py-1.5 text-xs font-bold text-[#1E2A8A] transition-colors hover:bg-[#E0E7FF]"
-          >
-            Lihat Laporan
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleOpenPromoModal}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white shadow-xs transition-colors hover:bg-emerald-700"
+            >
+              <ImageIcon className="h-3.5 w-3.5" />
+              HTML GAMBAR - WA
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenMenuReport('menuStrategi')}
+              className="inline-flex items-center gap-1 rounded-lg bg-[#EEF2FF] px-3 py-1.5 text-xs font-bold text-[#1E2A8A] transition-colors hover:bg-[#E0E7FF]"
+            >
+              Lihat Laporan
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
 
         {/* Summary strip */}
@@ -490,6 +560,147 @@ export function DashboardMenuAndLostFoundSection({
           </div>
         )}
       </section>
+
+      {/* MODAL PREVIEW HTML GAMBAR - WA (DAILY PROMO RECORD) */}
+      {promoModalOpen && promoData && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-xs sm:p-5"
+          onClick={() => setPromoModalOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Daily Promo Record HTML Gambar dan WhatsApp"
+        >
+          <div
+            className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-gradient-to-r from-[#1E2A8A] via-[#3B5BDB] to-[#6C3BFF] px-4 py-3.5 text-white sm:px-5">
+              <div>
+                <h3 className="text-sm font-black tracking-wide sm:text-base">
+                  DAILY PROMO RECORD — HTML GAMBAR &amp; WA
+                </h3>
+                <p className="text-[11px] font-semibold text-indigo-100">
+                  {promoData.outletLabel} · {promoData.dateFormattedEN}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPromoModalOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 text-white transition-colors hover:bg-white/25"
+                aria-label="Tutup modal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 lg:grid-cols-12 sm:p-5">
+              {/* Image Preview */}
+              <div className="space-y-2.5 lg:col-span-7">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-extrabold tracking-wide text-slate-700 uppercase">
+                    Preview Gambar (PNG)
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleCopyPromoImage}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 transition-colors hover:bg-slate-50"
+                    >
+                      {copiedImage ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                          Gambar Disalin
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          Salin Gambar
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadPromoImage}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#1E2A8A] px-2.5 py-1.5 text-[11px] font-bold text-white transition-colors hover:bg-[#17216D]"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Download PNG
+                    </button>
+                  </div>
+                </div>
+                {copyImageFailed && (
+                  <p className="rounded-lg bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-800">
+                    Browser memblokir salin gambar langsung. Silakan klik &ldquo;Download PNG&rdquo; lalu lampirkan ke WhatsApp.
+                  </p>
+                )}
+                <div className="overflow-hidden rounded-xl border border-slate-200 bg-[#F4F5F9] p-2">
+                  {promoImgUrl ? (
+                    <img
+                      src={promoImgUrl}
+                      alt={`Daily Promo Record ${promoData.outletLabel} ${promoData.dateISO}`}
+                      className="h-auto w-full rounded-lg shadow-xs"
+                    />
+                  ) : (
+                    <div className="flex h-64 items-center justify-center text-xs font-semibold text-slate-500">
+                      Gagal membuat pratinjau gambar.
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* WhatsApp Text Preview */}
+              <div className="flex flex-col space-y-2.5 lg:col-span-5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-extrabold tracking-wide text-slate-700 uppercase">
+                    Format Pesan WhatsApp
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleCopyPromoText}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 transition-colors hover:bg-emerald-100"
+                  >
+                    {copiedText ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" />
+                        Teks Disalin
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        Salin Teks WA
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <textarea
+                  readOnly
+                  value={promoWaText}
+                  rows={22}
+                  onFocus={(e) => e.currentTarget.select()}
+                  className="w-full flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 p-3 font-mono text-[11px] leading-relaxed text-slate-800 focus:border-[#3B5BDB] focus:bg-white focus:outline-hidden"
+                />
+
+                <a
+                  href={`https://api.whatsapp.com/send?text=${encodeURIComponent(promoWaText)}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={handleCopyPromoText}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-xs transition-colors hover:bg-emerald-700"
+                >
+                  <Send className="h-4 w-4" />
+                  Kirim ke WhatsApp
+                </a>
+                <p className="text-center text-[10px] font-medium text-slate-500">
+                  Klik &ldquo;Download PNG&rdquo; untuk melampirkan gambar ke chat WhatsApp. Teks juga otomatis disalin saat membuka WA.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
