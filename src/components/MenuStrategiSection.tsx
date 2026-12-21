@@ -25,7 +25,8 @@ import {
   getMenuSalesForDate,
   isNpdOrEnhancement,
   saveMenuSalesForDate,
-  updateMenuItemPrice,
+  updateMenuItemDetails,
+  updateMenuItemRemark,
   type MenuStrategiRemark,
 } from '../data/menuStrategiCatalog';
 import { OUTLETS } from '../data/menus';
@@ -133,6 +134,8 @@ export function MenuStrategiSection({
   const [newRemark, setNewRemark] = useState<MenuStrategiRemark>('');
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
   const [editingPriceVal, setEditingPriceVal] = useState('');
+  const [editingRemarkVal, setEditingRemarkVal] = useState<MenuStrategiRemark>('');
+  const [editingRemarkOnlyId, setEditingRemarkOnlyId] = useState<string | null>(null);
 
   const reload = useCallback(() => {
     setRevision((n) => n + 1);
@@ -380,12 +383,21 @@ export function MenuStrategiSection({
     onDataChange?.();
   };
 
-  const handleSaveEditedPrice = (itemId: string) => {
+  const handleSaveEditedItem = (itemId: string) => {
     const priceNum = parseNumericInput(editingPriceVal);
-    updateMenuItemPrice(catalogOutlet, itemId, priceNum);
+    updateMenuItemDetails(catalogOutlet, itemId, {
+      price: priceNum,
+      remark: editingRemarkVal,
+    });
     setEditingPriceId(null);
     setEditingPriceVal('');
-    reload();
+    setEditingRemarkVal('');
+    onDataChange?.();
+  };
+
+  const handleSaveRemarkOnly = (itemId: string, nextRemark: MenuStrategiRemark) => {
+    updateMenuItemRemark(catalogOutlet, itemId, nextRemark);
+    setEditingRemarkOnlyId(null);
     onDataChange?.();
   };
 
@@ -588,31 +600,81 @@ export function MenuStrategiSection({
                             inputMode="numeric"
                             value={editingPriceVal}
                             onChange={(e) => setEditingPriceVal(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleSaveEditedItem(item.id);
+                              if (e.key === 'Escape') {
+                                setEditingPriceId(null);
+                                setEditingPriceVal('');
+                                setEditingRemarkVal('');
+                              }
+                            }}
+                            aria-label="Edit harga"
                             className="w-24 rounded-lg border border-[#3B5BDB] bg-white px-2 py-1 text-right font-mono text-xs tabular-nums focus:outline-none"
                           />
-                          <button
-                            type="button"
-                            onClick={() => handleSaveEditedPrice(item.id)}
-                            aria-label="Simpan harga"
-                            className="rounded-md bg-emerald-600 p-1 text-white hover:bg-emerald-700"
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingPriceId(null)}
-                            aria-label="Batal edit harga"
-                            className="rounded-md border border-slate-200 bg-white p-1 text-slate-500 hover:bg-slate-50"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
                         </div>
                       ) : (
                         formatRupiah(item.price)
                       )}
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
-                      {item.remark ? (
+                      {isEditing ? (
+                        <select
+                          value={editingRemarkVal}
+                          onChange={(e) =>
+                            setEditingRemarkVal(e.target.value as MenuStrategiRemark)
+                          }
+                          aria-label="Edit remark"
+                          className="rounded-lg border border-[#3B5BDB] bg-white px-2 py-1 text-[11px] font-bold text-[#1E2A8A] focus:outline-none"
+                        >
+                          <option value="">Menu Regular</option>
+                          <option value="NPD">NPD</option>
+                          <option value="ENHANCMENT">Enhancment</option>
+                        </select>
+                      ) : editable && editingRemarkOnlyId === item.id ? (
+                        <div className="inline-flex items-center gap-1">
+                          <select
+                            autoFocus
+                            value={item.remark ?? ''}
+                            onChange={(e) =>
+                              handleSaveRemarkOnly(
+                                item.id,
+                                e.target.value as MenuStrategiRemark,
+                              )
+                            }
+                            onBlur={() => setEditingRemarkOnlyId(null)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') setEditingRemarkOnlyId(null);
+                            }}
+                            aria-label="Ubah remark menu"
+                            className="rounded-lg border border-[#3B5BDB] bg-white px-2 py-1 text-[11px] font-bold text-[#1E2A8A] focus:outline-none"
+                          >
+                            <option value="">Menu Regular</option>
+                            <option value="NPD">NPD</option>
+                            <option value="ENHANCMENT">Enhancment</option>
+                          </select>
+                        </div>
+                      ) : editable ? (
+                        <button
+                          type="button"
+                          title="Klik untuk ubah remark"
+                          onClick={() => {
+                            setEditingPriceId(null);
+                            setEditingRemarkOnlyId(item.id);
+                          }}
+                          className="group inline-flex items-center gap-1 rounded-md transition-colors hover:bg-[#EEF2FF]"
+                        >
+                          {item.remark ? (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-[#6C3BFF]/12 px-2 py-0.5 text-[10px] font-extrabold text-[#6C3BFF] group-hover:bg-[#6C3BFF]/20">
+                              <Sparkles className="h-3 w-3" />
+                              {item.remark}
+                            </span>
+                          ) : (
+                            <span className="rounded-md px-2 py-0.5 text-[11px] font-semibold text-slate-400 group-hover:text-[#3B5BDB]">
+                              - Edit
+                            </span>
+                          )}
+                        </button>
+                      ) : item.remark ? (
                         <span className="inline-flex items-center gap-1 rounded-md bg-[#6C3BFF]/12 px-2 py-0.5 text-[10px] font-extrabold text-[#6C3BFF]">
                           <Sparkles className="h-3 w-3" />
                           {item.remark}
@@ -624,17 +686,46 @@ export function MenuStrategiSection({
                     {editable && (
                       <td className="px-3 py-2.5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            title="Edit harga"
-                            onClick={() => {
-                              setEditingPriceId(item.id);
-                              setEditingPriceVal(String(item.price));
-                            }}
-                            className="rounded-md p-1.5 text-slate-500 hover:bg-[#EEF2FF] hover:text-[#1E2A8A]"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
+                          {isEditing ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleSaveEditedItem(item.id)}
+                                aria-label="Simpan harga dan remark"
+                                title="Simpan perubahan"
+                                className="rounded-md bg-emerald-600 p-1.5 text-white hover:bg-emerald-700"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingPriceId(null);
+                                  setEditingPriceVal('');
+                                  setEditingRemarkVal('');
+                                }}
+                                aria-label="Batal edit"
+                                title="Batal"
+                                className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:bg-slate-50"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              title="Edit harga & remark"
+                              onClick={() => {
+                                setEditingRemarkOnlyId(null);
+                                setEditingPriceId(item.id);
+                                setEditingPriceVal(String(item.price));
+                                setEditingRemarkVal(item.remark ?? '');
+                              }}
+                              className="rounded-md p-1.5 text-slate-500 hover:bg-[#EEF2FF] hover:text-[#1E2A8A]"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                           {item.isCustom && (
                             <button
                               type="button"

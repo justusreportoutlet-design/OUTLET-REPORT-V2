@@ -24,6 +24,7 @@ function applyIncomingSharedMenuCatalog(rawData: unknown): boolean {
   const incoming = rawData as {
     customItems?: unknown;
     priceOverrides?: unknown;
+    remarkOverrides?: unknown;
     updatedAt?: unknown;
   };
   const incomingTs =
@@ -45,12 +46,23 @@ function applyIncomingSharedMenuCatalog(rawData: unknown): boolean {
         return false;
       }
     }
+    const remarkOverrides: Record<string, '' | 'NPD' | 'ENHANCMENT'> = {};
+    if (incoming.remarkOverrides && typeof incoming.remarkOverrides === 'object') {
+      for (const [k, v] of Object.entries(
+        incoming.remarkOverrides as Record<string, unknown>,
+      )) {
+        if (k && (v === '' || v === 'NPD' || v === 'ENHANCMENT')) {
+          remarkOverrides[k] = v;
+        }
+      }
+    }
     const normalizedPayload = {
       customItems: Array.isArray(incoming.customItems) ? incoming.customItems : [],
       priceOverrides:
         incoming.priceOverrides && typeof incoming.priceOverrides === 'object'
           ? incoming.priceOverrides
           : {},
+      remarkOverrides,
       updatedAt: incomingTs || Date.now(),
     };
     localStorage.setItem(

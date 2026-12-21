@@ -20,6 +20,7 @@ export interface MenuStrategiItem {
 export interface SharedMenuCatalogPayload {
   customItems: MenuStrategiItem[];
   priceOverrides: Record<string, number>;
+  remarkOverrides: Record<string, MenuStrategiRemark>;
   updatedAt: number;
 }
 
@@ -380,10 +381,29 @@ export function getMenuStrategiStorageKey(outlet?: string): string {
   return normalized ? `menuStrategi_${normalized}` : '';
 }
 
+function normalizeRemark(val: unknown): MenuStrategiRemark {
+  if (val === 'NPD' || val === 'ENHANCMENT') return val;
+  return '';
+}
+
+function sanitizeRemarkOverrides(
+  raw: unknown,
+): Record<string, MenuStrategiRemark> {
+  if (!raw || typeof raw !== 'object') return {};
+  const result: Record<string, MenuStrategiRemark> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (k && (v === '' || v === 'NPD' || v === 'ENHANCMENT')) {
+      result[k] = v;
+    }
+  }
+  return result;
+}
+
 function emptyCatalog(): SharedMenuCatalogPayload {
   return {
     customItems: [],
     priceOverrides: {},
+    remarkOverrides: {},
     updatedAt: 0,
   };
 }
@@ -428,6 +448,7 @@ function migrateLegacyPerOutletCatalogIfNeeded(): SharedMenuCatalogPayload {
   return {
     customItems: Array.from(customMap.values()),
     priceOverrides,
+    remarkOverrides: {},
     updatedAt: latestTs,
   };
 }
@@ -455,6 +476,7 @@ export function loadSharedMenuCatalog(): SharedMenuCatalogPayload {
         parsed.priceOverrides && typeof parsed.priceOverrides === 'object'
           ? parsed.priceOverrides
           : {},
+      remarkOverrides: sanitizeRemarkOverrides(parsed.remarkOverrides),
       updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,
     };
   } catch {
@@ -469,6 +491,7 @@ function persistSharedMenuCatalog(
   const payload: SharedMenuCatalogPayload = {
     customItems: catalog.customItems,
     priceOverrides: catalog.priceOverrides,
+    remarkOverrides: sanitizeRemarkOverrides(catalog.remarkOverrides),
     updatedAt: Date.now(),
   };
   try {
@@ -487,25 +510,45 @@ function persistSharedMenuCatalog(
   }
 }
 
+function applyItemOverrides(
+  item: MenuStrategiItem,
+  shared: SharedMenuCatalogPayload,
+  isCustom = false,
+): MenuStrategiItem {
+  const priceOverride = shared.priceOverrides[item.id];
+  const hasPriceOverride =
+    typeof priceOverride === 'number' &&
+    Number.isFinite(priceOverride) &&
+    priceOverride >= 0;
+  const hasRemarkOverride = Object.prototype.hasOwnProperty.call(
+    shared.remarkOverrides,
+    item.id,
+  );
+  const resolvedRemark: MenuStrategiRemark = hasRemarkOverride
+    ? normalizeRemark(shared.remarkOverrides[item.id])
+    : normalizeRemark(item.remark);
+
+  const next: MenuStrategiItem = {
+    ...item,
+    price: hasPriceOverride ? priceOverride : item.price,
+    ...(isCustom ? { isCustom: true } : {}),
+  };
+  if (resolvedRemark) {
+    next.remark = resolvedRemark;
+  } else {
+    delete next.remark;
+  }
+  return next;
+}
+
 export function getEffectiveMenuCatalog(_outlet?: string): MenuStrategiItem[] {
   const shared = loadSharedMenuCatalog();
-  const baseWithOverrides = DEFAULT_MENU_STRATEGI_ITEMS.map((item) => {
-    const override = shared.priceOverrides[item.id];
-    return typeof override === 'number' && Number.isFinite(override) && override >= 0
-      ? { ...item, price: override }
-      : item;
-  });
-  const customWithOverrides = shared.customItems.map((item) => {
-    const override = shared.priceOverrides[item.id];
-    return {
-      ...item,
-      isCustom: true,
-      price:
-        typeof override === 'number' && Number.isFinite(override) && override >= 0
-          ? override
-          : item.price,
-    };
-  });
+  const baseWithOverrides = DEFAULT_MENU_STRATEGI_ITEMS.map((item) =>
+    applyItemOverrides(item, shared, false),
+  );
+  const customWithOverrides = shared.customItems.map((item) =>
+    applyItemOverrides(item, shared, true),
+  );
   return [...baseWithOverrides, ...customWithOverrides];
 }
 
@@ -651,17 +694,65 @@ export function updateMenuItemPrice(
   );
 }
 
+export function updateMenuItemRemark(
+  syncViaOutlet: string,
+  itemId: string,
+  newRemark: MenuStrategiRemark,
+): void {
+  if (!itemId) return;
+  const shared = loadSharedMenuCatalog();
+  const cleanRemark = normalizeRemark(newRemark);
+  persistSharedMenuCatalog(
+    {
+      ...shared,
+      remarkOverrides: {
+        ...shared.remarkOverrides,
+        [itemId]: cleanRemark,
+      },
+    },
+    syncViaOutlet,
+  );
+}
+
+export function updateMenuItemDetails(
+  syncViaOutlet: string,
+  itemId: string,
+  updates: { price?: number; remark?: MenuStrategiRemark },
+): void {
+  if (!itemId) return;
+  const shared = loadSharedMenuCatalog();
+  const nextPriceOverrides = { ...shared.priceOverrides };
+  const nextRemarkOverrides = { ...shared.remarkOverrides };
+  if (typeof updates.price === 'number') {
+    nextPriceOverrides[itemId] = Math.max(0, Math.round(updates.price || 0));
+  }
+  if (updates.remark !== undefined) {
+    nextRemarkOverrides[itemId] = normalizeRemark(updates.remark);
+  }
+  persistSharedMenuCatalog(
+    {
+      ...shared,
+      priceOverrides: nextPriceOverrides,
+      remarkOverrides: nextRemarkOverrides,
+    },
+    syncViaOutlet,
+  );
+}
+
 export function deleteCustomMenuItem(syncViaOutlet: string, itemId: string): void {
   if (!itemId) return;
   const shared = loadSharedMenuCatalog();
   const nextCustom = shared.customItems.filter((item) => item.id !== itemId);
   const nextOverrides = { ...shared.priceOverrides };
+  const nextRemarkOverrides = { ...shared.remarkOverrides };
   delete nextOverrides[itemId];
+  delete nextRemarkOverrides[itemId];
   persistSharedMenuCatalog(
     {
       ...shared,
       customItems: nextCustom,
       priceOverrides: nextOverrides,
+      remarkOverrides: nextRemarkOverrides,
     },
     syncViaOutlet,
   );
