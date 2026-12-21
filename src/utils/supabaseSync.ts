@@ -70,6 +70,7 @@ const OBJECT_STORE_PREFIXES = new Set([
   'listAsset',
   'competencyTest',
   'regionalServiceManager',
+  'competencyMateri',
 ]);
 
 const warnedErrors = new Set<string>();
@@ -785,6 +786,13 @@ function applyLaporanRowsToLocalCache(
         if (row.jenis_laporan === 'qualityAssurance') qualityAssuranceUpdated = true;
         if (row.jenis_laporan === 'listAsset') listAssetUpdated = true;
         if (row.jenis_laporan === 'competencyTest') competencyTestUpdated = true;
+        if (row.jenis_laporan === 'competencyMateri') {
+          try {
+            window.dispatchEvent(new Event('competencymateri-updated'));
+          } catch {
+            // Ignore dispatch error
+          }
+        }
       } catch {
         // Ignore storage write error
       }

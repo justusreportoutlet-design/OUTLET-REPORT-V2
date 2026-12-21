@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   ChevronRight,
   FilePlus2,
   FileText,
@@ -14,6 +15,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from './firebase';
 import { MENUS, OUTLETS } from './data/menus';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard';
+import { CompetencyMateriView } from './components/CompetencyMateriView';
 import { FormDetailView } from './components/FormDetailView';
 import { LoginView } from './components/LoginView';
 import { ReportView } from './components/ReportView';
@@ -30,7 +32,7 @@ import {
 import { saveRegionalServiceManagerToSupabase } from './utils/supabaseSync';
 import type { SubmissionRecord, UserSession } from './types/report';
 
-type DetailMode = 'input' | 'laporan';
+type DetailMode = 'input' | 'laporan' | 'materi';
 
 const SESSION_STORAGE_KEY = 'v2_session';
 
@@ -456,6 +458,19 @@ export default function App() {
                           </span>
                           <ChevronRight className="h-3.5 w-3.5 text-[#3B5BDB]/60" />
                         </button>
+                        {menu.id === 'competencyTest' && (
+                          <button
+                            type="button"
+                            onClick={() => openMenu(menu.id, 'materi')}
+                            className="flex min-h-[42px] w-full items-center justify-between rounded-xl bg-[#F5F2FF] px-3.5 py-2 text-xs font-bold text-[#6C3BFF] transition-colors hover:bg-[#EDE9FE]"
+                          >
+                            <span className="flex items-center gap-2">
+                              <BookOpen className="h-3.5 w-3.5 text-[#6C3BFF]" />
+                              Materi
+                            </span>
+                            <ChevronRight className="h-3.5 w-3.5 text-[#6C3BFF]/60" />
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -478,7 +493,10 @@ export default function App() {
 
       <main
         className={`mx-auto px-4 py-6 sm:px-6 sm:py-8 lg:px-8 ${
-          !activeMenu || detailMode === 'laporan' || activeMenu?.id === 'dailyRevenue'
+          !activeMenu ||
+          detailMode === 'laporan' ||
+          detailMode === 'materi' ||
+          activeMenu?.id === 'dailyRevenue'
             ? 'max-w-[1600px]'
             : 'max-w-5xl'
         }`}
@@ -512,6 +530,12 @@ export default function App() {
             }}
             onDraftChange={refreshDrafts}
             onDataChange={refreshRecords}
+          />
+        ) : activeMenu.id === 'competencyTest' && detailMode === 'materi' ? (
+          <CompetencyMateriView
+            onBack={goHome}
+            onOpenInput={() => openMenu('competencyTest', 'input')}
+            onOpenReport={() => openMenu('competencyTest', 'laporan')}
           />
         ) : (
           <ReportView
