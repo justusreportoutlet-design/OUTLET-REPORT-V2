@@ -5,14 +5,19 @@ import {
   GraduationCap,
   Pencil,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import {
   BASE_MENU_CATEGORIES,
   MENU_STRATEGI_UPDATED_EVENT,
+  NPD_CATEGORY_NAME,
   getEffectiveMenuCatalog,
+  isNpdOrEnhancement,
 } from '../data/menuStrategiCatalog';
+
+const NPD_ENHANCMENT_CATEGORY = 'New Product Development & Enhancment';
 import { OUTLETS } from '../data/menus';
 import { formatRupiah, getTodayDateISO } from '../utils/analytics';
 import {
@@ -132,6 +137,18 @@ export function CompetencyTestSection({
     return Array.from(set);
   }, [menuCatalog]);
 
+  const npdItemRemarkMap = useMemo(() => {
+    const map = new Map<string, 'NPD' | 'ENHANCMENT'>();
+    for (const item of menuCatalog) {
+      if (isNpdOrEnhancement(item) && item.remark) {
+        map.set(item.id, item.remark);
+      }
+    }
+    return map;
+  }, [menuCatalog]);
+
+  const npdMenuCount = npdItemRemarkMap.size;
+
   // Staff from Data Man Power & PIC from Data Leader
   const staffOptions: ManpowerStaffOption[] = useMemo(() => {
     void version;
@@ -152,13 +169,16 @@ export function CompetencyTestSection({
   const filteredInputMenus = useMemo(() => {
     const q = inputSearch.trim().toLowerCase();
     return menuCatalog.filter((item) => {
-      if (inputCategory !== 'ALL' && item.category !== inputCategory) {
+      if (inputCategory === NPD_ENHANCMENT_CATEGORY) {
+        if (!isNpdOrEnhancement(item)) return false;
+      } else if (inputCategory !== 'ALL' && item.category !== inputCategory) {
         return false;
       }
       if (!q) return true;
       return (
         item.name.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q)
+        item.category.toLowerCase().includes(q) ||
+        (item.remark ?? '').toLowerCase().includes(q)
       );
     });
   }, [menuCatalog, inputCategory, inputSearch]);
@@ -202,7 +222,13 @@ export function CompetencyTestSection({
   const filteredReportItems = useMemo(() => {
     const q = reportSearch.trim().toLowerCase();
     return storedItems.filter((it) => {
-      if (reportCategory !== 'ALL' && it.menuCategory !== reportCategory) {
+      if (reportCategory === NPD_ENHANCMENT_CATEGORY) {
+        const isNpd =
+          npdItemRemarkMap.has(it.menuItemId) ||
+          it.menuCategory === NPD_CATEGORY_NAME ||
+          it.menuCategory === NPD_ENHANCMENT_CATEGORY;
+        if (!isNpd) return false;
+      } else if (reportCategory !== 'ALL' && it.menuCategory !== reportCategory) {
         return false;
       }
       if (reportStatus !== 'ALL' && it.status !== reportStatus) {
@@ -212,7 +238,7 @@ export function CompetencyTestSection({
       const hay = `${it.staffName} ${it.picName ?? ''} ${it.menuItemName} ${it.menuCategory} ${it.outlet} ${it.notes ?? ''}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [storedItems, reportSearch, reportCategory, reportStatus]);
+  }, [storedItems, reportSearch, reportCategory, reportStatus, npdItemRemarkMap]);
 
   const staffSummary = useMemo(
     () => buildCompetencyStaffSummary(filteredReportItems),
@@ -520,12 +546,34 @@ export function CompetencyTestSection({
                 <option value="ALL">
                   Semua Kategori ({menuCatalog.length} Menu)
                 </option>
+                <option value={NPD_ENHANCMENT_CATEGORY}>
+                  {NPD_ENHANCMENT_CATEGORY} ({npdMenuCount} Menu)
+                </option>
                 {categories.map((cat) => (
                   <option key={cat} value={cat}>
                     {cat}
                   </option>
                 ))}
               </select>
+
+              <button
+                type="button"
+                onClick={() =>
+                  setInputCategory((prev) =>
+                    prev === NPD_ENHANCMENT_CATEGORY
+                      ? 'ALL'
+                      : NPD_ENHANCMENT_CATEGORY,
+                  )
+                }
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold whitespace-nowrap transition-colors ${
+                  inputCategory === NPD_ENHANCMENT_CATEGORY
+                    ? 'border-[#6C3BFF] bg-[#6C3BFF] text-white shadow-xs'
+                    : 'border-[#6C3BFF]/30 bg-[#F5F2FF] text-[#6C3BFF] hover:bg-[#EDE9FE]'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                NPD &amp; Enhancment ({npdMenuCount})
+              </button>
 
               <div className="relative">
                 <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -583,8 +631,14 @@ export function CompetencyTestSection({
                     >
                       <td className="px-4 py-2.5">
                         <p className="font-bold text-slate-900">{item.name}</p>
-                        <p className="text-[10px] font-semibold text-slate-500">
-                          {item.category}
+                        <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] font-semibold text-slate-500">
+                          <span>{item.category}</span>
+                          {isNpdOrEnhancement(item) && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-[#6C3BFF]/12 px-1.5 py-0.5 font-extrabold text-[#6C3BFF]">
+                              <Sparkles className="h-2.5 w-2.5" />
+                              {item.remark}
+                            </span>
+                          )}
                         </p>
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono font-semibold text-slate-700 tabular-nums whitespace-nowrap">
@@ -770,6 +824,9 @@ export function CompetencyTestSection({
             className="min-h-[36px] rounded-xl border border-slate-200 bg-[#F4F5F9] px-2.5 py-1.5 text-xs font-bold text-slate-700 focus:border-violet-500 focus:bg-white focus:outline-none"
           >
             <option value="ALL">Semua Kategori</option>
+            <option value={NPD_ENHANCMENT_CATEGORY}>
+              {NPD_ENHANCMENT_CATEGORY} ({npdMenuCount})
+            </option>
             {categories.map((cat) => (
               <option key={cat} value={cat}>
                 {cat}
@@ -946,8 +1003,16 @@ export function CompetencyTestSection({
                         <p className="font-bold text-slate-900">
                           {it.menuItemName}
                         </p>
-                        <p className="text-[10px] text-slate-500">
-                          {it.menuCategory} · {formatRupiah(it.menuPrice)}
+                        <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-500">
+                          <span>
+                            {it.menuCategory} · {formatRupiah(it.menuPrice)}
+                          </span>
+                          {npdItemRemarkMap.has(it.menuItemId) && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-[#6C3BFF]/12 px-1.5 py-0.5 font-extrabold text-[#6C3BFF]">
+                              <Sparkles className="h-2.5 w-2.5" />
+                              {npdItemRemarkMap.get(it.menuItemId)}
+                            </span>
+                          )}
                         </p>
                       </td>
                       <td className="px-3 py-2.5 text-center font-mono font-black text-violet-900 tabular-nums">
