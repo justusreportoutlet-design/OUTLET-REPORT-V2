@@ -26,6 +26,7 @@ import {
 } from './GoogleReviewInputBox';
 import { LostFoundSection } from './LostFoundSection';
 import { ManpowerTableSection } from './ManpowerTableSection';
+import { MenuStrategiSection } from './MenuStrategiSection';
 import { MtdBudgetMenuFields } from './MtdBudgetMenuFields';
 import {
   ReservasiFormFields,
@@ -1085,6 +1086,14 @@ export function FormDetailView({
             editable
             onDataChange={onDataChange}
           />
+        ) : menu.id === 'menuStrategi' ? (
+          <MenuStrategiSection
+            outlet={outlet || lockedOutlet}
+            date={date}
+            mode="input"
+            editable
+            onDataChange={onDataChange}
+          />
         ) : menu.id === 'reservasi' ? (
           <ReservasiFormFields
             values={values}
@@ -1179,6 +1188,7 @@ export function FormDetailView({
         {menu.id !== 'manPower' &&
           menu.id !== 'overtime' &&
           menu.id !== 'lostFound' &&
+          menu.id !== 'menuStrategi' &&
           menu.id !== 'googleReview' && (
           <div className="mt-7 space-y-4 border-t border-slate-100 pt-5">
             {reservasiConflictWarning && reservasiConflictWarning.length > 0 && (() => {

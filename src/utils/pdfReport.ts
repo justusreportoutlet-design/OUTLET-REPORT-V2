@@ -35,6 +35,12 @@ import {
   getLostFoundSummary,
   loadLostFoundItems,
 } from './lostFound';
+import {
+  NPD_CATEGORY_NAME,
+  getEffectiveMenuCatalog,
+  getMenuReportCategory,
+  getMenuSalesAggregated,
+} from '../data/menuStrategiCatalog';
 
 export interface PdfExportContext {
   menu: MenuDefinition;
@@ -1137,6 +1143,105 @@ function appendMenuSection(
     return;
   }
 
+  if (menu.id === 'menuStrategi') {
+    const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+    const datePredicate = (d: string) =>
+      ctx.dateRange
+        ? matchesReportDateRange(d, ctx.dateRange)
+        : ctx.dateFilter
+          ? d === ctx.dateFilter
+          : matchesReportPeriod(d, ctx.period, ctx.effectiveToday);
+    const salesMap = getMenuSalesAggregated(outletsToExport, datePredicate);
+    const catalog = getEffectiveMenuCatalog(ctx.outletFilter || OUTLETS[0]);
+    const todayRevenue = ctx.allRecords
+      .filter(
+        (r) =>
+          r.menu === 'dailyRevenue' &&
+          outletsToExport.includes((r.outlet ?? '').trim()) &&
+          datePredicate(r.date || ''),
+      )
+      .reduce((sum, r) => {
+        const lunchRev = parseNumericInput(r.vals?.[1]);
+        const dinnerRev = parseNumericInput(r.vals?.[4]);
+        const closingRev = parseNumericInput(r.vals?.[11]);
+        return sum + (closingRev > 0 ? closingRev : lunchRev + dinnerRev);
+      }, 0);
+
+    const rows = catalog
+      .map((item) => {
+        const qty = Math.max(0, Number(salesMap[item.id]) || 0);
+        const total = qty * item.price;
+        const pct = todayRevenue > 0 ? (total / todayRevenue) * 100 : 0;
+        return {
+          name: item.name,
+          category: getMenuReportCategory(item),
+          price: item.price,
+          qty,
+          total,
+          pct,
+        };
+      })
+      .filter((r) => r.qty > 0)
+      .sort((a, b) => b.total - a.total);
+
+    const totalQty = rows.reduce((s, r) => s + r.qty, 0);
+    const totalSales = rows.reduce((s, r) => s + r.total, 0);
+    const totalPct = todayRevenue > 0 ? (totalSales / todayRevenue) * 100 : 0;
+
+    addSectionHeading(
+      state,
+      `MENU STRATEGI — ${ctx.outletFilter || 'Semua Outlet'}`,
+      `Today Revenue: ${formatRupiah(todayRevenue)} · Terjual: ${totalQty} Qty (${formatRupiah(totalSales)}) · NPD & Enhancment = ${NPD_CATEGORY_NAME}`,
+    );
+
+    if (rows.length === 0) {
+      renderAutoTable(
+        state,
+        [['Status']],
+        [['Belum ada data Qty Penjualan Menu Strategi pada periode ini.']],
+      );
+      return;
+    }
+
+    renderAutoTable(
+      state,
+      [
+        [
+          'No',
+          'Nama Menu',
+          'Kategori',
+          'Harga',
+          'Qty',
+          'Total Penjualan',
+          'Kontribusi %',
+        ],
+      ],
+      rows.map((r, i) => [
+        i + 1,
+        r.name,
+        r.category,
+        formatRupiah(r.price),
+        r.qty,
+        formatRupiah(r.total),
+        todayRevenue > 0 ? `${r.pct.toFixed(2)}%` : '-',
+      ]),
+      {
+        foot: [
+          [
+            '',
+            'TOTAL',
+            `${rows.length} Menu`,
+            '',
+            totalQty,
+            formatRupiah(totalSales),
+            todayRevenue > 0 ? `${totalPct.toFixed(2)}%` : '-',
+          ],
+        ],
+      },
+    );
+    return;
+  }
+
   if (menu.id === 'overtime') {
     const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
     for (const outName of outletsToExport) {
@@ -1494,6 +1599,30 @@ export function downloadAllMenusReportPdf(ctx: AllMenusPdfExportContext): void {
         m.label,
         `${total} Barang`,
         `Diambil: ${diambil} · Belum (-): ${belum} · Expired (x): ${expired}`,
+      ];
+    }
+    if (m.id === 'menuStrategi') {
+      const outlets = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+      const datePredicate = (d: string) =>
+        ctx.dateRange
+          ? matchesReportDateRange(d, ctx.dateRange)
+          : matchesReportPeriod(d, ctx.period ?? 'harian', ctx.effectiveToday);
+      const salesMap = getMenuSalesAggregated(outlets, datePredicate);
+      const catalog = getEffectiveMenuCatalog(ctx.outletFilter || OUTLETS[0]);
+      let totalQty = 0;
+      let totalSales = 0;
+      for (const item of catalog) {
+        const qty = Math.max(0, Number(salesMap[item.id]) || 0);
+        if (qty > 0) {
+          totalQty += qty;
+          totalSales += qty * item.price;
+        }
+      }
+      return [
+        idx + 1,
+        m.label,
+        `${totalQty} Qty (${formatRupiah(totalSales)})`,
+        `${catalog.length} Menu Terdaftar`,
       ];
     }
     if (m.id === 'overtime') {

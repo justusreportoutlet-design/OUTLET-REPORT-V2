@@ -129,9 +129,11 @@ export async function loadOutletData(
     let manpowerUpdated = false;
     let overtimeUpdated = false;
     let lostFoundUpdated = false;
+    let menuStrategiUpdated = false;
     const expectedManpowerKey = `manpower_${outlet}`;
     const expectedOvertimeKey = `overtime_${outlet}`;
     const expectedLostFoundKey = `lostFound_${outlet}`;
+    const expectedMenuStrategiKey = `menuStrategi_${outlet}`;
     const expectedMtdBudgetKey = `mtd_budget_${outlet}`;
     for (const [docId, docVal] of Object.entries(all)) {
       if (docVal.data === undefined) continue;
@@ -172,6 +174,17 @@ export async function loadOutletData(
         }
         continue;
       }
+      if (docId.startsWith('menuStrategi_')) {
+        if (docVal.storageKey === expectedMenuStrategiKey) {
+          try {
+            localStorage.setItem(expectedMenuStrategiKey, JSON.stringify(docVal.data));
+            menuStrategiUpdated = true;
+          } catch {
+            // Ignore storage write error
+          }
+        }
+        continue;
+      }
       if (docId.startsWith('mtd_budget_') && typeof docVal.storageKey === 'string') {
         const key = docVal.storageKey === expectedMtdBudgetKey ? expectedMtdBudgetKey : docVal.storageKey;
         if (key && key.endsWith(`_${outlet}`)) {
@@ -189,6 +202,7 @@ export async function loadOutletData(
       if (manpowerUpdated) window.dispatchEvent(new Event('manpower-updated'));
       if (overtimeUpdated) window.dispatchEvent(new Event('overtime-updated'));
       if (lostFoundUpdated) window.dispatchEvent(new Event('lostfound-updated'));
+      if (menuStrategiUpdated) window.dispatchEvent(new Event('menustrategi-updated'));
     }
 
     return all;
@@ -249,9 +263,11 @@ export async function loadDashboardOutletData(
 
     const expectedOvertimeKey = `overtime_${outlet}`;
     const expectedLostFoundKey = `lostFound_${outlet}`;
+    const expectedMenuStrategiKey = `menuStrategi_${outlet}`;
     const expectedMtdBudgetKey = `mtd_budget_${outlet}`;
     let overtimeUpdated = false;
     let lostFoundUpdated = false;
+    let menuStrategiUpdated = false;
     for (const [docId, docVal] of Object.entries(all)) {
       // Strictly never load manpower_* from other outlets into local cache
       if (docId.startsWith('manpower_') || docVal.data === undefined) continue;
@@ -273,6 +289,15 @@ export async function loadDashboardOutletData(
         }
         continue;
       }
+      if (docId.startsWith('menuStrategi_') && docVal.storageKey === expectedMenuStrategiKey) {
+        try {
+          localStorage.setItem(expectedMenuStrategiKey, JSON.stringify(docVal.data));
+          menuStrategiUpdated = true;
+        } catch {
+          // Ignore storage write error
+        }
+        continue;
+      }
       if (docId.startsWith('mtd_budget_') && typeof docVal.storageKey === 'string') {
         const key = docVal.storageKey === expectedMtdBudgetKey ? expectedMtdBudgetKey : docVal.storageKey;
         if (key && key.endsWith(`_${outlet}`)) {
@@ -289,6 +314,7 @@ export async function loadDashboardOutletData(
       window.dispatchEvent(new Event(CLOUD_DATA_UPDATED_EVENT));
       if (overtimeUpdated) window.dispatchEvent(new Event('overtime-updated'));
       if (lostFoundUpdated) window.dispatchEvent(new Event('lostfound-updated'));
+      if (menuStrategiUpdated) window.dispatchEvent(new Event('menustrategi-updated'));
     }
   } catch {
     // Offline or Firestore rules not yet updated for cross-outlet read; keep local cache intact
@@ -369,7 +395,7 @@ export async function syncLocalArrayStoreToCloud(
 }
 
 export async function syncLocalObjectStoreToCloud(
-  docPrefix: 'manpower' | 'overtime' | 'mtd_budget' | 'lostFound',
+  docPrefix: 'manpower' | 'overtime' | 'mtd_budget' | 'lostFound' | 'menuStrategi',
   storageKey: string,
   outletId?: string,
 ): Promise<void> {
