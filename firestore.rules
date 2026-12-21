@@ -46,6 +46,15 @@ service cloud.firestore {
         resource.data.uid == request.auth.uid;
     }
 
+    match /system/realtime_sync {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+        request.resource.data.keys().hasOnly(['updatedAt', 'source']) &&
+        request.resource.data.updatedAt is number &&
+        request.resource.data.source in ['menu', 'laporan'];
+      allow delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

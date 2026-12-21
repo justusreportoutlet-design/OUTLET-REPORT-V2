@@ -1,5 +1,13 @@
 import { getTodayDateISO } from '../utils/analytics';
-import { saveToCloud, syncLocalObjectStoreToCloud } from '../utils/cloudSync';
+import {
+  emitRealtimeSignal,
+  syncLocalObjectStoreToCloud,
+} from '../utils/cloudSync';
+import {
+  deleteMenuRowFromSupabase,
+  registerMenuCatalogBase,
+  upsertMenuRowsToSupabase,
+} from '../utils/supabaseSync';
 import { OUTLETS } from './menus';
 
 export const MENU_STRATEGI_UPDATED_EVENT = 'menustrategi-updated';
@@ -355,6 +363,8 @@ export const BASE_MENU_CATEGORIES: string[] = Array.from(
   new Set(DEFAULT_MENU_STRATEGI_ITEMS.map((item) => item.category)),
 );
 
+registerMenuCatalogBase({ defaultItems: DEFAULT_MENU_STRATEGI_ITEMS });
+
 export function getMenuReportCategory(item: MenuStrategiItem): string {
   if (item.remark === 'NPD' || item.remark === 'ENHANCMENT') {
     return NPD_CATEGORY_NAME;
@@ -486,7 +496,9 @@ export function loadSharedMenuCatalog(): SharedMenuCatalogPayload {
 
 function persistSharedMenuCatalog(
   catalog: SharedMenuCatalogPayload,
-  syncViaOutlet?: string,
+  _syncViaOutlet?: string,
+  changedItem?: MenuStrategiItem | null,
+  deletedItemId?: string,
 ): void {
   const payload: SharedMenuCatalogPayload = {
     customItems: catalog.customItems,
@@ -499,11 +511,24 @@ function persistSharedMenuCatalog(
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new Event(MENU_STRATEGI_UPDATED_EVENT));
     }
-    const activeOutlet =
-      normalizeOutletScope(syncViaOutlet) ||
-      normalizeOutletScope(localStorage.getItem('inputOutlet') ?? undefined);
-    if (activeOutlet) {
-      void saveToCloud('menuStrategiCatalog', { data: payload }, activeOutlet);
+    if (deletedItemId) {
+      void deleteMenuRowFromSupabase(deletedItemId).then(() =>
+        emitRealtimeSignal('menu'),
+      );
+    } else if (changedItem) {
+      void upsertMenuRowsToSupabase([
+        {
+          id: changedItem.id,
+          name: changedItem.name,
+          category: changedItem.category,
+          price: changedItem.price,
+          remark: normalizeRemark(changedItem.remark),
+          is_custom: Boolean(changedItem.isCustom),
+          is_deleted: false,
+        },
+      ]).then(() => emitRealtimeSignal('menu'));
+    } else {
+      void emitRealtimeSignal('menu');
     }
   } catch {
     // Ignore storage error
@@ -670,8 +695,20 @@ export function addCustomMenuItem(
       customItems: [...shared.customItems, item],
     },
     syncViaOutlet,
+    item,
   );
   return item;
+}
+
+function findEffectiveItemById(
+  shared: SharedMenuCatalogPayload,
+  itemId: string,
+): MenuStrategiItem | null {
+  const base = DEFAULT_MENU_STRATEGI_ITEMS.find((i) => i.id === itemId);
+  if (base) return applyItemOverrides(base, shared, false);
+  const custom = shared.customItems.find((i) => i.id === itemId);
+  if (custom) return applyItemOverrides(custom, shared, true);
+  return null;
 }
 
 export function updateMenuItemPrice(
@@ -682,15 +719,17 @@ export function updateMenuItemPrice(
   if (!itemId) return;
   const shared = loadSharedMenuCatalog();
   const cleanPrice = Math.max(0, Math.round(Number(newPrice) || 0));
-  persistSharedMenuCatalog(
-    {
-      ...shared,
-      priceOverrides: {
-        ...shared.priceOverrides,
-        [itemId]: cleanPrice,
-      },
+  const nextShared: SharedMenuCatalogPayload = {
+    ...shared,
+    priceOverrides: {
+      ...shared.priceOverrides,
+      [itemId]: cleanPrice,
     },
+  };
+  persistSharedMenuCatalog(
+    nextShared,
     syncViaOutlet,
+    findEffectiveItemById(nextShared, itemId),
   );
 }
 
@@ -702,15 +741,17 @@ export function updateMenuItemRemark(
   if (!itemId) return;
   const shared = loadSharedMenuCatalog();
   const cleanRemark = normalizeRemark(newRemark);
-  persistSharedMenuCatalog(
-    {
-      ...shared,
-      remarkOverrides: {
-        ...shared.remarkOverrides,
-        [itemId]: cleanRemark,
-      },
+  const nextShared: SharedMenuCatalogPayload = {
+    ...shared,
+    remarkOverrides: {
+      ...shared.remarkOverrides,
+      [itemId]: cleanRemark,
     },
+  };
+  persistSharedMenuCatalog(
+    nextShared,
     syncViaOutlet,
+    findEffectiveItemById(nextShared, itemId),
   );
 }
 
@@ -729,13 +770,15 @@ export function updateMenuItemDetails(
   if (updates.remark !== undefined) {
     nextRemarkOverrides[itemId] = normalizeRemark(updates.remark);
   }
+  const nextShared: SharedMenuCatalogPayload = {
+    ...shared,
+    priceOverrides: nextPriceOverrides,
+    remarkOverrides: nextRemarkOverrides,
+  };
   persistSharedMenuCatalog(
-    {
-      ...shared,
-      priceOverrides: nextPriceOverrides,
-      remarkOverrides: nextRemarkOverrides,
-    },
+    nextShared,
     syncViaOutlet,
+    findEffectiveItemById(nextShared, itemId),
   );
 }
 
@@ -755,6 +798,8 @@ export function deleteCustomMenuItem(syncViaOutlet: string, itemId: string): voi
       remarkOverrides: nextRemarkOverrides,
     },
     syncViaOutlet,
+    null,
+    itemId,
   );
 }
 

@@ -21,6 +21,7 @@ import { MenuIcon } from './components/MenuIcon';
 import { loadAllSubmissions } from './utils/analytics';
 import {
   CLOUD_DATA_UPDATED_EVENT,
+  initHybridRealtimeSync,
   loadAllOutletsDashboardData,
   loadOutletData,
   logoutOutlet,
@@ -113,6 +114,7 @@ export default function App() {
   useEffect(() => {
     const onCloudUpdated = () => refreshRecords();
     window.addEventListener(CLOUD_DATA_UPDATED_EVENT, onCloudUpdated);
+    const stopHybridSync = initHybridRealtimeSync();
     const unsub = onAuthStateChanged(auth, (user) => {
       if (user && session?.outlet) {
         void loadOutletData(session.outlet);
@@ -121,6 +123,7 @@ export default function App() {
     });
     return () => {
       window.removeEventListener(CLOUD_DATA_UPDATED_EVENT, onCloudUpdated);
+      stopHybridSync();
       unsub();
     };
   }, [session?.outlet, refreshRecords]);

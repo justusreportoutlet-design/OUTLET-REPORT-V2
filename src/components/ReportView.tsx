@@ -67,6 +67,7 @@ import {
 } from '../utils/analytics';
 import {
   CLOUD_DATA_UPDATED_EVENT,
+  deleteSubmissionFromSupabase,
   syncLocalArrayStoreToCloud,
 } from '../utils/cloudSync';
 import {
@@ -435,6 +436,9 @@ export function ReportView({
           .filter((item) => item.menu === menu.id)
           .sort((a, b) => (a.date || '').localeCompare(b.date || '') || a.ts - b.ts),
       );
+      if (targetItem) {
+        void deleteSubmissionFromSupabase(targetItem);
+      }
       void syncLocalArrayStoreToCloud(
         'v2_data',
         targetItem?.outlet || outletFilter || defaultOutlet,
