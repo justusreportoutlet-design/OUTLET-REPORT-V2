@@ -776,31 +776,32 @@ export function loadAllSubmissions(): SubmissionRecord[] {
 export function computeGsiScore(records: SubmissionRecord[]): { score: number | null; responses: number } {
   // Columns: EXCELLENT (4 poin), GOOD (3 poin), AVERAGE (2 poin), POOR (1 poin), ABSTAIN (0 poin)
   const weights = [100, 75, 50, 25];
-  const pointWeights = [4, 3, 2, 1];
   let weightedSum = 0;
-  let totalPoints = 0;
-  let rawResponses = 0;
+  let scoredResponses = 0;
+  let allResponses = 0;
 
   for (const rec of records) {
     if (!rec.matrix?.values) continue;
     for (const row of rec.matrix.values) {
-      for (let ci = 0; ci < 4; ci++) {
+      for (let ci = 0; ci < 5; ci++) {
         const count = Number(row[ci] ?? 0);
         if (count > 0) {
-          weightedSum += count * weights[ci];
-          totalPoints += count * pointWeights[ci];
-          rawResponses += count;
+          allResponses += count;
+          if (ci < 4) {
+            weightedSum += count * weights[ci];
+            scoredResponses += count;
+          }
         }
       }
     }
   }
 
-  if (rawResponses === 0) {
+  if (allResponses === 0) {
     return { score: null, responses: 0 };
   }
   return {
-    score: weightedSum / rawResponses,
-    responses: Math.round((totalPoints / 6) * 10) / 10,
+    score: scoredResponses > 0 ? weightedSum / scoredResponses : null,
+    responses: Math.round((allResponses / 6) * 10) / 10,
   };
 }
 
@@ -1962,13 +1963,10 @@ export function computeRecapSubjectSummary(
   const gsiColTotals = GSI_COLS.map((_, ci) =>
     gsiRows.reduce((s, r) => s + r.cols[ci], 0),
   );
-  const gsiPointWeights = [4, 3, 2, 1];
   const gsiGrandRawResp = gsiColTotals.slice(0, 4).reduce((s, v) => s + v, 0);
-  const gsiGrandPoints = gsiColTotals
-    .slice(0, 4)
-    .reduce((s, v, ci) => s + v * gsiPointWeights[ci], 0);
+  const gsiGrandAllResp = gsiColTotals.reduce((s, v) => s + v, 0);
   const gsiGrandResp =
-    gsiGrandRawResp > 0 ? Math.round((gsiGrandPoints / 6) * 10) / 10 : 0;
+    gsiGrandAllResp > 0 ? Math.round((gsiGrandAllResp / 6) * 10) / 10 : 0;
   const gsiGrandWeighted = gsiColTotals
     .slice(0, 4)
     .reduce((s, v, ci) => s + v * gsiWeights[ci], 0);
