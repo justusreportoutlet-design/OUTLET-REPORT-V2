@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  BookOpen,
   CheckCircle2,
   ClipboardCheck,
+  ClipboardList,
   GraduationCap,
   Pencil,
   Search,
@@ -15,12 +17,21 @@ import {
   NPD_CATEGORY_NAME,
   getEffectiveMenuCatalog,
   isNpdOrEnhancement,
+  type MenuStrategiItem,
 } from '../data/menuStrategiCatalog';
-
-const NPD_ENHANCMENT_CATEGORY = 'New Product Development & Enhancment';
+import {
+  DEFAULT_NPD_SEED_LIST,
+  DEFAULT_NPD_SEED_MAP,
+} from '../data/npdDefaultDescriptions';
 import { OUTLETS } from '../data/menus';
 import { formatRupiah, getTodayDateISO } from '../utils/analytics';
 import {
+  COMPETENCY_MATERI_UPDATED_EVENT,
+  getEffectiveMenuDescription,
+  loadCompetencyMateriStore,
+} from '../utils/competencyMateri';
+import {
+  COMPETENCY_TEST_TYPES,
   COMPETENCY_TEST_UPDATED_EVENT,
   addCompetencyTestItems,
   buildCompetencyStaffSummary,
@@ -30,17 +41,22 @@ import {
   formatCompetencyScore,
   getCompetencyStatus,
   getCompetencyStatusBadgeClasses,
+  getCompetencyTestTypeBadgeClasses,
+  getCompetencyTestTypeShortLabel,
   loadCompetencyTestItems,
   loadCompetencyTestItemsForOutlets,
   updateCompetencyTestItem,
   type CompetencyStatus,
   type CompetencyTestItem,
+  type CompetencyTestType,
 } from '../utils/competencyTest';
 import { getManpowerLeaderOptions } from '../utils/lostFound';
 import {
   getManpowerStaffOptions,
   type ManpowerStaffOption,
 } from './ManpowerTableSection';
+
+const NPD_ENHANCMENT_CATEGORY = 'New Product Development & Enhancment';
 
 interface CompetencyTestSectionProps {
   outlet?: string;
@@ -52,6 +68,18 @@ interface CompetencyTestSectionProps {
 interface DraftScoreRow {
   score: string;
   notes: string;
+}
+
+interface EvaluableItem {
+  id: string;
+  name: string;
+  category: string;
+  price: number;
+  subtitle?: string;
+  badge?: string;
+  stepNumber?: number;
+  sla?: string;
+  hint?: string;
 }
 
 type ReportTab = 'staff' | 'detail';
@@ -66,6 +94,46 @@ function normalizeOutlet(outlet?: string): string {
   return trimmed;
 }
 
+function getTestTypeActiveButtonClasses(testType: CompetencyTestType): string {
+  switch (testType) {
+    case 'SOS':
+      return 'border-emerald-600 bg-emerald-600 text-white shadow-xs';
+    case 'NPD Menu Description':
+      return 'border-[#6C3BFF] bg-[#6C3BFF] text-white shadow-xs';
+    case 'Product Knowledge':
+    default:
+      return 'border-[#1E2A8A] bg-[#1E2A8A] text-white shadow-xs';
+  }
+}
+
+function getTestTypeInactiveButtonClasses(testType: CompetencyTestType): string {
+  switch (testType) {
+    case 'SOS':
+      return 'border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100';
+    case 'NPD Menu Description':
+      return 'border-[#6C3BFF]/25 bg-[#F5F2FF] text-[#6C3BFF] hover:bg-[#EDE9FE]';
+    case 'Product Knowledge':
+    default:
+      return 'border-[#C7D2FE] bg-[#EEF2FF] text-[#1E2A8A] hover:bg-[#E0E7FF]';
+  }
+}
+
+function renderTestTypeIcon(testType: CompetencyTestType, className = 'h-4 w-4') {
+  switch (testType) {
+    case 'SOS':
+      return <ClipboardList className={className} />;
+    case 'NPD Menu Description':
+      return <Sparkles className={className} />;
+    case 'Product Knowledge':
+    default:
+      return <BookOpen className={className} />;
+  }
+}
+
+function draftKey(testType: CompetencyTestType, itemId: string): string {
+  return `${testType}::${itemId}`;
+}
+
 export function CompetencyTestSection({
   outlet,
   mode,
@@ -77,15 +145,19 @@ export function CompetencyTestSection({
 
   const [version, setVersion] = useState(0);
   const [tanggal, setTanggal] = useState<string>(() => getTodayDateISO());
+  const [selectedTestType, setSelectedTestType] =
+    useState<CompetencyTestType>('Product Knowledge');
   const [selectedStaff, setSelectedStaff] = useState('');
   const [manualStaff, setManualStaff] = useState('');
   const [selectedPic, setSelectedPic] = useState('');
   const [manualPic, setManualPic] = useState('');
 
-  // Menu List filter for Input
+  // Input filters & draft scores (isolated per testType::itemId)
   const [inputCategory, setInputCategory] = useState<string>('ALL');
   const [inputSearch, setInputSearch] = useState('');
-  const [draftScores, setDraftScores] = useState<Record<string, DraftScoreRow>>({});
+  const [draftScores, setDraftScores] = useState<Record<string, DraftScoreRow>>(
+    {},
+  );
   const [banner, setBanner] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -93,23 +165,34 @@ export function CompetencyTestSection({
 
   // Report state
   const [reportTab, setReportTab] = useState<ReportTab>('staff');
+  const [reportTestType, setReportTestType] = useState<
+    'ALL' | CompetencyTestType
+  >('ALL');
   const [reportSearch, setReportSearch] = useState('');
   const [reportCategory, setReportCategory] = useState('ALL');
-  const [reportStatus, setReportStatus] = useState<'ALL' | CompetencyStatus>('ALL');
-  const [editingItem, setEditingItem] = useState<CompetencyTestItem | null>(null);
+  const [reportStatus, setReportStatus] = useState<'ALL' | CompetencyStatus>(
+    'ALL',
+  );
+  const [editingItem, setEditingItem] = useState<CompetencyTestItem | null>(
+    null,
+  );
   const [editScore, setEditScore] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editPic, setEditPic] = useState('');
-  const [confirmDelete, setConfirmDelete] = useState<CompetencyTestItem | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<CompetencyTestItem | null>(
+    null,
+  );
 
   useEffect(() => {
     const bump = () => setVersion((v) => v + 1);
     window.addEventListener(COMPETENCY_TEST_UPDATED_EVENT, bump);
+    window.addEventListener(COMPETENCY_MATERI_UPDATED_EVENT, bump);
     window.addEventListener(MENU_STRATEGI_UPDATED_EVENT, bump);
     window.addEventListener('manpower-updated', bump);
     window.addEventListener('storage', bump);
     return () => {
       window.removeEventListener(COMPETENCY_TEST_UPDATED_EVENT, bump);
+      window.removeEventListener(COMPETENCY_MATERI_UPDATED_EVENT, bump);
       window.removeEventListener(MENU_STRATEGI_UPDATED_EVENT, bump);
       window.removeEventListener('manpower-updated', bump);
       window.removeEventListener('storage', bump);
@@ -123,10 +206,15 @@ export function CompetencyTestSection({
     }, 3500);
   };
 
-  // Catalog from Menu List
+  // Catalog & Materi stores
   const menuCatalog = useMemo(() => {
     void version;
     return getEffectiveMenuCatalog();
+  }, [version]);
+
+  const materiStore = useMemo(() => {
+    void version;
+    return loadCompetencyMateriStore();
   }, [version]);
 
   const categories = useMemo(() => {
@@ -147,7 +235,139 @@ export function CompetencyTestSection({
     return map;
   }, [menuCatalog]);
 
-  const npdMenuCount = npdItemRemarkMap.size;
+  const npdOrderedItems = useMemo(() => {
+    const byId = new Map<string, MenuStrategiItem>();
+    for (const item of menuCatalog) byId.set(item.id, item);
+
+    const ordered: MenuStrategiItem[] = [];
+    const seen = new Set<string>();
+    for (const seed of DEFAULT_NPD_SEED_LIST) {
+      const live = byId.get(seed.menuItemId);
+      if (live) {
+        ordered.push(live);
+        seen.add(live.id);
+      }
+    }
+    for (const item of menuCatalog) {
+      if (!seen.has(item.id) && isNpdOrEnhancement(item)) {
+        ordered.push(item);
+        seen.add(item.id);
+      }
+    }
+    return ordered;
+  }, [menuCatalog]);
+
+  const npdMenuCount = npdOrderedItems.length;
+
+  // Build evaluable items for the currently selected Test Type
+  const activePool: EvaluableItem[] = useMemo(() => {
+    if (selectedTestType === 'SOS') {
+      return materiStore.sosSteps.map((step, idx) => ({
+        id: step.id,
+        name: `${idx + 1}. ${step.title}`,
+        category: 'SOS',
+        price: 0,
+        stepNumber: idx + 1,
+        sla: step.targetTime || '-',
+        subtitle: step.standard,
+      }));
+    }
+
+    if (selectedTestType === 'NPD Menu Description') {
+      return npdOrderedItems.map((item) => {
+        const desc = getEffectiveMenuDescription(materiStore, item.id);
+        const hintParts: string[] = [];
+        if (desc?.alatSaji) hintParts.push('Alat Saji');
+        if (desc?.tasteNote) hintParts.push('Taste Note');
+        if (desc?.criticalPoint) hintParts.push('Critical Point');
+        return {
+          id: item.id,
+          name: item.name,
+          category: item.category,
+          price: item.price,
+          badge:
+            item.remark ||
+            (DEFAULT_NPD_SEED_MAP[item.id] ? 'NPD GUIDE' : undefined),
+          hint: hintParts.join(' · '),
+        };
+      });
+    }
+
+    return menuCatalog.map((item) => ({
+      id: item.id,
+      name: item.name,
+      category: item.category,
+      price: item.price,
+      badge: isNpdOrEnhancement(item) ? item.remark : undefined,
+    }));
+  }, [selectedTestType, materiStore, npdOrderedItems, menuCatalog]);
+
+  // Filtered input rows for active test type
+  const filteredInputItems = useMemo(() => {
+    const q = inputSearch.trim().toLowerCase();
+    return activePool.filter((item) => {
+      if (selectedTestType === 'Product Knowledge') {
+        if (inputCategory === NPD_ENHANCMENT_CATEGORY) {
+          if (!npdItemRemarkMap.has(item.id) && !DEFAULT_NPD_SEED_MAP[item.id]) {
+            return false;
+          }
+        } else if (inputCategory !== 'ALL' && item.category !== inputCategory) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      const hay = `${item.name} ${item.category} ${item.subtitle ?? ''} ${item.sla ?? ''} ${item.badge ?? ''} ${item.hint ?? ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [activePool, selectedTestType, inputCategory, inputSearch, npdItemRemarkMap]);
+
+  // Draft entries filled for the currently active testType
+  const filledDraftEntries = useMemo(() => {
+    const list: Array<{
+      menuCategory: string;
+      menuItemId: string;
+      menuItemName: string;
+      menuPrice: number;
+      score: number;
+      notes?: string;
+    }> = [];
+    for (const item of activePool) {
+      const d = draftScores[draftKey(selectedTestType, item.id)];
+      if (!d || d.score.trim() === '') continue;
+      const num = Number(d.score.replace(',', '.'));
+      if (!Number.isFinite(num)) continue;
+      list.push({
+        menuCategory: item.category,
+        menuItemId: item.id,
+        menuItemName: item.name,
+        menuPrice: item.price,
+        score: clampCompetencyScore(num),
+        ...(d.notes.trim() ? { notes: d.notes.trim() } : {}),
+      });
+    }
+    return list;
+  }, [activePool, draftScores, selectedTestType]);
+
+  // Count filled items per test type (shown as badge on the 3 selector buttons)
+  const filledCountByTestType = useMemo(() => {
+    const counts: Record<CompetencyTestType, number> = {
+      SOS: 0,
+      'NPD Menu Description': 0,
+      'Product Knowledge': 0,
+    };
+    for (const [k, v] of Object.entries(draftScores)) {
+      if (!v || v.score.trim() === '') continue;
+      const num = Number(v.score.replace(',', '.'));
+      if (!Number.isFinite(num)) continue;
+      if (k.startsWith('SOS::')) counts.SOS += 1;
+      else if (k.startsWith('NPD Menu Description::')) {
+        counts['NPD Menu Description'] += 1;
+      } else if (k.startsWith('Product Knowledge::')) {
+        counts['Product Knowledge'] += 1;
+      }
+    }
+    return counts;
+  }, [draftScores]);
 
   // Staff from Data Man Power & PIC from Data Leader
   const staffOptions: ManpowerStaffOption[] = useMemo(() => {
@@ -165,52 +385,7 @@ export function CompetencyTestSection({
     [leaderOpts],
   );
 
-  // Filtered menu items for Product Knowledge input
-  const filteredInputMenus = useMemo(() => {
-    const q = inputSearch.trim().toLowerCase();
-    return menuCatalog.filter((item) => {
-      if (inputCategory === NPD_ENHANCMENT_CATEGORY) {
-        if (!isNpdOrEnhancement(item)) return false;
-      } else if (inputCategory !== 'ALL' && item.category !== inputCategory) {
-        return false;
-      }
-      if (!q) return true;
-      return (
-        item.name.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q) ||
-        (item.remark ?? '').toLowerCase().includes(q)
-      );
-    });
-  }, [menuCatalog, inputCategory, inputSearch]);
-
-  // Count how many menu items have been given a valid numeric score
-  const filledDraftEntries = useMemo(() => {
-    const list: Array<{
-      menuCategory: string;
-      menuItemId: string;
-      menuItemName: string;
-      menuPrice: number;
-      score: number;
-      notes?: string;
-    }> = [];
-    for (const item of menuCatalog) {
-      const d = draftScores[item.id];
-      if (!d || d.score.trim() === '') continue;
-      const num = Number(d.score.replace(',', '.'));
-      if (!Number.isFinite(num)) continue;
-      list.push({
-        menuCategory: item.category,
-        menuItemId: item.id,
-        menuItemName: item.name,
-        menuPrice: item.price,
-        score: clampCompetencyScore(num),
-        ...(d.notes.trim() ? { notes: d.notes.trim() } : {}),
-      });
-    }
-    return list;
-  }, [menuCatalog, draftScores]);
-
-  // Stored items for report / recent history
+  // Stored items for report
   const storedItems = useMemo(() => {
     void version;
     if (isAllOutlets) {
@@ -219,12 +394,59 @@ export function CompetencyTestSection({
     return loadCompetencyTestItems(normalizedOutlet);
   }, [isAllOutlets, normalizedOutlet, version]);
 
+  // Summary per Test Type (SOS, NPD Menu Description, Product Knowledge) across all stored items
+  const testTypeSummary = useMemo(() => {
+    const map: Record<
+      CompetencyTestType,
+      { total: number; avg: number; menguasai: number; needFollowUp: number }
+    > = {
+      SOS: { total: 0, avg: 0, menguasai: 0, needFollowUp: 0 },
+      'NPD Menu Description': {
+        total: 0,
+        avg: 0,
+        menguasai: 0,
+        needFollowUp: 0,
+      },
+      'Product Knowledge': {
+        total: 0,
+        avg: 0,
+        menguasai: 0,
+        needFollowUp: 0,
+      },
+    };
+    const scoreSums: Record<CompetencyTestType, number> = {
+      SOS: 0,
+      'NPD Menu Description': 0,
+      'Product Knowledge': 0,
+    };
+
+    for (const it of storedItems) {
+      const bucket = map[it.testType];
+      bucket.total += 1;
+      scoreSums[it.testType] += it.score;
+      if (it.status === 'Menguasai') bucket.menguasai += 1;
+      else bucket.needFollowUp += 1;
+    }
+
+    for (const t of COMPETENCY_TEST_TYPES) {
+      if (map[t].total > 0) {
+        map[t].avg =
+          Math.round((scoreSums[t] / map[t].total) * 10) / 10;
+      }
+    }
+    return map;
+  }, [storedItems]);
+
   const filteredReportItems = useMemo(() => {
     const q = reportSearch.trim().toLowerCase();
     return storedItems.filter((it) => {
+      if (reportTestType !== 'ALL' && it.testType !== reportTestType) {
+        return false;
+      }
       if (reportCategory === NPD_ENHANCMENT_CATEGORY) {
         const isNpd =
           npdItemRemarkMap.has(it.menuItemId) ||
+          Boolean(DEFAULT_NPD_SEED_MAP[it.menuItemId]) ||
           it.menuCategory === NPD_CATEGORY_NAME ||
           it.menuCategory === NPD_ENHANCMENT_CATEGORY;
         if (!isNpd) return false;
@@ -235,10 +457,17 @@ export function CompetencyTestSection({
         return false;
       }
       if (!q) return true;
-      const hay = `${it.staffName} ${it.picName ?? ''} ${it.menuItemName} ${it.menuCategory} ${it.outlet} ${it.notes ?? ''}`.toLowerCase();
+      const hay = `${it.testType} ${it.staffName} ${it.picName ?? ''} ${it.menuItemName} ${it.menuCategory} ${it.outlet} ${it.notes ?? ''}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [storedItems, reportSearch, reportCategory, reportStatus, npdItemRemarkMap]);
+  }, [
+    storedItems,
+    reportTestType,
+    reportSearch,
+    reportCategory,
+    reportStatus,
+    npdItemRemarkMap,
+  ]);
 
   const staffSummary = useMemo(
     () => buildCompetencyStaffSummary(filteredReportItems),
@@ -261,21 +490,23 @@ export function CompetencyTestSection({
     return { total, avg, menguasai, needFollowUp };
   }, [filteredReportItems]);
 
-  const updateDraftScore = (menuId: string, score: string) => {
+  const updateDraftScore = (itemId: string, score: string) => {
+    const key = draftKey(selectedTestType, itemId);
     setDraftScores((prev) => ({
       ...prev,
-      [menuId]: {
+      [key]: {
         score,
-        notes: prev[menuId]?.notes ?? '',
+        notes: prev[key]?.notes ?? '',
       },
     }));
   };
 
-  const updateDraftNotes = (menuId: string, notes: string) => {
+  const updateDraftNotes = (itemId: string, notes: string) => {
+    const key = draftKey(selectedTestType, itemId);
     setDraftScores((prev) => ({
       ...prev,
-      [menuId]: {
-        score: prev[menuId]?.score ?? '',
+      [key]: {
+        score: prev[key]?.score ?? '',
         notes,
       },
     }));
@@ -295,7 +526,7 @@ export function CompetencyTestSection({
     if (filledDraftEntries.length === 0) {
       showBanner(
         'error',
-        'Isi minimal 1 skor Product Knowledge (0 - 100) pada daftar menu.',
+        `Isi minimal 1 skor ${selectedTestType} (0 - 100) pada daftar di bawah.`,
       );
       return;
     }
@@ -312,6 +543,7 @@ export function CompetencyTestSection({
     const created = addCompetencyTestItems({
       outlet: normalizedOutlet,
       tanggal: tanggal || getTodayDateISO(),
+      testType: selectedTestType,
       staffName: finalStaffName,
       staffRole: staffObj?.role,
       staffDepartment: staffObj?.department,
@@ -325,11 +557,19 @@ export function CompetencyTestSection({
       return;
     }
 
-    setDraftScores({});
+    // Clear only saved drafts for active testType
+    setDraftScores((prev) => {
+      const next: Record<string, DraftScoreRow> = {};
+      const prefix = `${selectedTestType}::`;
+      for (const [k, v] of Object.entries(prev)) {
+        if (!k.startsWith(prefix)) next[k] = v;
+      }
+      return next;
+    });
     onDataChange?.();
     showBanner(
       'success',
-      `Tersimpan ${created.length} penilaian Product Knowledge untuk ${finalStaffName}.`,
+      `Tersimpan ${created.length} penilaian ${selectedTestType} untuk ${finalStaffName}.`,
     );
   };
 
@@ -373,7 +613,29 @@ export function CompetencyTestSection({
     }
   };
 
+  const handleSwitchTestType = (nextType: CompetencyTestType) => {
+    setSelectedTestType(nextType);
+    setInputSearch('');
+    setInputCategory('ALL');
+  };
+
   if (mode === 'input') {
+    const activeSubtitle =
+      selectedTestType === 'SOS'
+        ? 'Penilaian langkah Sequence of Service (SLA & standar pelayanan) · Sumber: Materi SOS'
+        : selectedTestType === 'NPD Menu Description'
+          ? 'Penilaian penguasaan deskripsi, taste note, alat saji & critical point menu NPD / Enhancement'
+          : 'Menu & kategori otomatis dari Menu List · Nama Staff dari Data Man Power · Nama PIC dari Data Leader';
+
+    const saveButtonClasses =
+      selectedTestType === 'SOS'
+        ? 'bg-emerald-600 hover:bg-emerald-700'
+        : selectedTestType === 'NPD Menu Description'
+          ? 'bg-[#6C3BFF] hover:bg-[#5A2EE0]'
+          : 'bg-[#1E2A8A] hover:bg-[#16206E]';
+
+    const unitLabel = selectedTestType === 'SOS' ? 'Langkah' : 'Menu';
+
     return (
       <div className="space-y-5">
         {banner && (
@@ -389,18 +651,65 @@ export function CompetencyTestSection({
           </div>
         )}
 
-        <div className="rounded-2xl border border-violet-200/80 bg-gradient-to-br from-violet-50/70 to-white p-4 sm:p-5">
+        <div className="rounded-2xl border border-slate-200 bg-gradient-to-br from-[#F5F2FF]/60 via-white to-[#EEF2FF]/40 p-4 sm:p-5">
           <div className="mb-4 flex items-center gap-2.5">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-600 text-white">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#6C3BFF] to-[#1E2A8A] text-white">
               <GraduationCap className="h-5 w-5" />
             </span>
             <div>
               <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
-                Product Knowledge — Competency Test
+                {selectedTestType} — Competency Test
               </h2>
               <p className="text-[11px] font-medium text-slate-500">
-                Menu &amp; kategori otomatis dari Menu List · Nama Staff dari Data Man Power · Nama PIC dari Data Leader
+                {activeSubtitle}
               </p>
+            </div>
+          </div>
+
+          {/* Pilihan Kategori Test (3 options) */}
+          <div className="mb-4">
+            <p className="mb-2 text-[11px] font-extrabold tracking-wide text-slate-600 uppercase">
+              Pilih Kategori Test <span className="text-[#FF4D2E]">*</span>
+            </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {COMPETENCY_TEST_TYPES.map((t) => {
+                const isActive = selectedTestType === t;
+                const draftCount = filledCountByTestType[t];
+                const poolCount =
+                  t === 'SOS'
+                    ? materiStore.sosSteps.length
+                    : t === 'NPD Menu Description'
+                      ? npdMenuCount
+                      : menuCatalog.length;
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => handleSwitchTestType(t)}
+                    className={`flex min-h-[48px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition-colors ${
+                      isActive
+                        ? getTestTypeActiveButtonClasses(t)
+                        : getTestTypeInactiveButtonClasses(t)
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      {renderTestTypeIcon(t, 'h-4 w-4 shrink-0')}
+                      <span className="truncate text-xs font-extrabold sm:text-[13px]">
+                        {t}
+                      </span>
+                    </span>
+                    <span
+                      className={`shrink-0 rounded-lg px-2 py-0.5 font-mono text-[10px] font-black tabular-nums ${
+                        isActive
+                          ? 'bg-white/20 text-white'
+                          : 'bg-white/80 text-slate-700'
+                      }`}
+                    >
+                      {draftCount > 0 ? `${draftCount}/${poolCount}` : poolCount}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -424,7 +733,7 @@ export function CompetencyTestSection({
                 type="date"
                 value={tanggal}
                 onChange={(e) => setTanggal(e.target.value)}
-                className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 font-mono text-sm text-slate-900 tabular-nums focus:border-violet-500 focus:outline-none"
+                className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 font-mono text-sm text-slate-900 tabular-nums focus:border-[#6C3BFF] focus:outline-none"
               />
             </div>
 
@@ -441,7 +750,7 @@ export function CompetencyTestSection({
                   id="ct-staff"
                   value={selectedStaff}
                   onChange={(e) => setSelectedStaff(e.target.value)}
-                  className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-violet-500 focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-[#6C3BFF] focus:outline-none"
                 >
                   <option value="">-- Pilih Staff Man Power --</option>
                   {staffOptions.map((s) => (
@@ -460,7 +769,7 @@ export function CompetencyTestSection({
                     value={manualStaff}
                     onChange={(e) => setManualStaff(e.target.value)}
                     placeholder="Ketik nama staff"
-                    className="min-h-[44px] w-full rounded-xl border border-amber-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-violet-500 focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-amber-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#6C3BFF] focus:outline-none"
                   />
                   <p className="mt-1 text-[10px] font-medium text-amber-700">
                     Data Man Power outlet ini belum diisi. Isi menu Man Power Outlet agar muncul otomatis.
@@ -483,7 +792,7 @@ export function CompetencyTestSection({
                     id="ct-pic"
                     value={selectedPic}
                     onChange={(e) => setSelectedPic(e.target.value)}
-                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-violet-500 focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-[#6C3BFF] focus:outline-none"
                   >
                     <option value="">-- Pilih PIC / Leader --</option>
                     {leaderOpts.leaders.length > 0 && (
@@ -526,54 +835,58 @@ export function CompetencyTestSection({
                   value={manualPic}
                   onChange={(e) => setManualPic(e.target.value)}
                   placeholder="Ketik nama PIC / Leader"
-                  className="min-h-[44px] w-full rounded-xl border border-amber-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-violet-500 focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-amber-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#6C3BFF] focus:outline-none"
                 />
               )}
             </div>
           </div>
         </div>
 
-        {/* Menu List Filter & Scoring Table */}
+        {/* Scoring Table */}
         <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
           <div className="flex flex-col gap-3 border-b border-slate-100 bg-[#F4F5F9]/60 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={inputCategory}
-                onChange={(e) => setInputCategory(e.target.value)}
-                aria-label="Filter kategori menu"
-                className="min-h-[38px] rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 focus:border-violet-500 focus:outline-none"
-              >
-                <option value="ALL">
-                  Semua Kategori ({menuCatalog.length} Menu)
-                </option>
-                <option value={NPD_ENHANCMENT_CATEGORY}>
-                  {NPD_ENHANCMENT_CATEGORY} ({npdMenuCount} Menu)
-                </option>
-                {categories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
+              {selectedTestType === 'Product Knowledge' && (
+                <>
+                  <select
+                    value={inputCategory}
+                    onChange={(e) => setInputCategory(e.target.value)}
+                    aria-label="Filter kategori menu"
+                    className="min-h-[38px] rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-800 focus:border-[#1E2A8A] focus:outline-none"
+                  >
+                    <option value="ALL">
+                      Semua Kategori ({menuCatalog.length} Menu)
+                    </option>
+                    <option value={NPD_ENHANCMENT_CATEGORY}>
+                      {NPD_ENHANCMENT_CATEGORY} ({npdMenuCount} Menu)
+                    </option>
+                    {categories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
 
-              <button
-                type="button"
-                onClick={() =>
-                  setInputCategory((prev) =>
-                    prev === NPD_ENHANCMENT_CATEGORY
-                      ? 'ALL'
-                      : NPD_ENHANCMENT_CATEGORY,
-                  )
-                }
-                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold whitespace-nowrap transition-colors ${
-                  inputCategory === NPD_ENHANCMENT_CATEGORY
-                    ? 'border-[#6C3BFF] bg-[#6C3BFF] text-white shadow-xs'
-                    : 'border-[#6C3BFF]/30 bg-[#F5F2FF] text-[#6C3BFF] hover:bg-[#EDE9FE]'
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5 shrink-0" />
-                NPD &amp; Enhancment ({npdMenuCount})
-              </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setInputCategory((prev) =>
+                        prev === NPD_ENHANCMENT_CATEGORY
+                          ? 'ALL'
+                          : NPD_ENHANCMENT_CATEGORY,
+                      )
+                    }
+                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold whitespace-nowrap transition-colors ${
+                      inputCategory === NPD_ENHANCMENT_CATEGORY
+                        ? 'border-[#6C3BFF] bg-[#6C3BFF] text-white shadow-xs'
+                        : 'border-[#6C3BFF]/30 bg-[#F5F2FF] text-[#6C3BFF] hover:bg-[#EDE9FE]'
+                    }`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                    NPD &amp; Enhancment ({npdMenuCount})
+                  </button>
+                </>
+              )}
 
               <div className="relative">
                 <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -581,27 +894,35 @@ export function CompetencyTestSection({
                   type="text"
                   value={inputSearch}
                   onChange={(e) => setInputSearch(e.target.value)}
-                  placeholder="Cari nama menu..."
-                  className="min-h-[38px] w-56 rounded-xl border border-slate-200 bg-white py-1.5 pr-3 pl-8 text-xs text-slate-900 focus:border-violet-500 focus:outline-none"
+                  placeholder={
+                    selectedTestType === 'SOS'
+                      ? 'Cari langkah SOS...'
+                      : 'Cari nama menu...'
+                  }
+                  className="min-h-[38px] w-56 rounded-xl border border-slate-200 bg-white py-1.5 pr-3 pl-8 text-xs text-slate-900 focus:border-[#6C3BFF] focus:outline-none"
                 />
               </div>
             </div>
 
             <div className="flex items-center gap-2 text-xs font-bold text-slate-600">
-              <span>Diisi:</span>
-              <span className="rounded-lg bg-violet-100 px-2 py-0.5 font-mono text-violet-800 tabular-nums">
-                {filledDraftEntries.length} Menu
+              <span>Diisi ({selectedTestType}):</span>
+              <span className="rounded-lg bg-[#EEF2FF] px-2 py-0.5 font-mono text-[#1E2A8A] tabular-nums">
+                {filledDraftEntries.length} {unitLabel}
               </span>
             </div>
           </div>
 
-          <div className="max-h-[460px] overflow-auto">
+          <div className="max-h-[480px] overflow-auto">
             <table className="w-full min-w-[700px] border-collapse text-xs">
               <thead className="sticky top-0 z-10 bg-slate-50 text-[10px] font-extrabold tracking-wide text-slate-600 uppercase">
                 <tr className="border-b border-slate-200">
-                  <th className="px-4 py-2.5 text-left">Menu &amp; Kategori</th>
+                  <th className="px-4 py-2.5 text-left">
+                    {selectedTestType === 'SOS'
+                      ? 'Langkah SOS & Standar'
+                      : 'Menu & Kategori'}
+                  </th>
                   <th className="px-3 py-2.5 text-right whitespace-nowrap">
-                    Harga
+                    {selectedTestType === 'SOS' ? 'Target SLA' : 'Harga'}
                   </th>
                   <th className="px-3 py-2.5 text-center whitespace-nowrap">
                     Skor (0–100)
@@ -613,8 +934,11 @@ export function CompetencyTestSection({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredInputMenus.map((item) => {
-                  const row = draftScores[item.id] ?? { score: '', notes: '' };
+                {filteredInputItems.map((item) => {
+                  const row = draftScores[draftKey(selectedTestType, item.id)] ?? {
+                    score: '',
+                    notes: '',
+                  };
                   const hasScore =
                     row.score.trim() !== '' &&
                     Number.isFinite(Number(row.score.replace(',', '.')));
@@ -622,27 +946,44 @@ export function CompetencyTestSection({
                     ? clampCompetencyScore(Number(row.score.replace(',', '.')))
                     : null;
                   const status =
-                    parsedScore !== null ? getCompetencyStatus(parsedScore) : null;
+                    parsedScore !== null
+                      ? getCompetencyStatus(parsedScore)
+                      : null;
 
                   return (
                     <tr
                       key={item.id}
-                      className={hasScore ? 'bg-violet-50/40' : 'hover:bg-slate-50/70'}
+                      className={
+                        hasScore ? 'bg-[#F5F2FF]/40' : 'hover:bg-slate-50/70'
+                      }
                     >
                       <td className="px-4 py-2.5">
                         <p className="font-bold text-slate-900">{item.name}</p>
-                        <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] font-semibold text-slate-500">
-                          <span>{item.category}</span>
-                          {isNpdOrEnhancement(item) && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-[#6C3BFF]/12 px-1.5 py-0.5 font-extrabold text-[#6C3BFF]">
-                              <Sparkles className="h-2.5 w-2.5" />
-                              {item.remark}
-                            </span>
-                          )}
-                        </p>
+                        {item.subtitle ? (
+                          <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-slate-500">
+                            {item.subtitle}
+                          </p>
+                        ) : (
+                          <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] font-semibold text-slate-500">
+                            <span>{item.category}</span>
+                            {item.badge && (
+                              <span className="inline-flex items-center gap-0.5 rounded bg-[#6C3BFF]/12 px-1.5 py-0.5 font-extrabold text-[#6C3BFF]">
+                                <Sparkles className="h-2.5 w-2.5" />
+                                {item.badge}
+                              </span>
+                            )}
+                            {item.hint && (
+                              <span className="text-slate-400">
+                                · {item.hint}
+                              </span>
+                            )}
+                          </p>
+                        )}
                       </td>
                       <td className="px-3 py-2.5 text-right font-mono font-semibold text-slate-700 tabular-nums whitespace-nowrap">
-                        {formatRupiah(item.price)}
+                        {selectedTestType === 'SOS'
+                          ? item.sla || '-'
+                          : formatRupiah(item.price)}
                       </td>
                       <td className="px-3 py-2.5">
                         <div className="flex flex-col items-center gap-1">
@@ -656,8 +997,8 @@ export function CompetencyTestSection({
                               updateDraftScore(item.id, e.target.value)
                             }
                             placeholder="0–100"
-                            aria-label={`Skor Product Knowledge ${item.name}`}
-                            className="w-20 rounded-lg border border-slate-200 bg-[#F4F5F9] px-2 py-1.5 text-center font-mono text-xs font-bold text-slate-900 tabular-nums focus:border-violet-500 focus:bg-white focus:outline-none"
+                            aria-label={`Skor ${selectedTestType} ${item.name}`}
+                            className="w-20 rounded-lg border border-slate-200 bg-[#F4F5F9] px-2 py-1.5 text-center font-mono text-xs font-bold text-slate-900 tabular-nums focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
                           />
                           <div className="flex items-center gap-1">
                             {[100, 85, 75, 60].map((preset) => (
@@ -667,7 +1008,7 @@ export function CompetencyTestSection({
                                 onClick={() =>
                                   updateDraftScore(item.id, String(preset))
                                 }
-                                className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[9px] font-bold text-slate-600 hover:bg-violet-100 hover:text-violet-800"
+                                className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[9px] font-bold text-slate-600 hover:bg-[#EDE9FE] hover:text-[#6C3BFF]"
                               >
                                 {preset}
                               </button>
@@ -696,19 +1037,21 @@ export function CompetencyTestSection({
                             updateDraftNotes(item.id, e.target.value)
                           }
                           placeholder="Opsional..."
-                          className="w-full min-w-[140px] rounded-lg border border-slate-200 bg-[#F4F5F9] px-2.5 py-1.5 text-xs text-slate-900 focus:border-violet-500 focus:bg-white focus:outline-none"
+                          className="w-full min-w-[140px] rounded-lg border border-slate-200 bg-[#F4F5F9] px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
                         />
                       </td>
                     </tr>
                   );
                 })}
-                {filteredInputMenus.length === 0 && (
+                {filteredInputItems.length === 0 && (
                   <tr>
                     <td
                       colSpan={5}
                       className="px-4 py-8 text-center text-xs font-medium text-slate-500"
                     >
-                      Menu tidak ditemukan di Menu List.
+                      {selectedTestType === 'SOS'
+                        ? 'Langkah SOS tidak ditemukan.'
+                        : 'Menu tidak ditemukan.'}
                     </td>
                   </tr>
                 )}
@@ -726,10 +1069,10 @@ export function CompetencyTestSection({
               type="button"
               onClick={handleSaveInput}
               disabled={!editable || filledDraftEntries.length === 0}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-violet-600 px-5 py-2.5 text-xs font-extrabold text-white shadow-xs transition-colors hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50"
+              className={`inline-flex min-h-[42px] items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-extrabold text-white shadow-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${saveButtonClasses}`}
             >
               <CheckCircle2 className="h-4 w-4" />
-              Simpan Competency Test ({filledDraftEntries.length} Menu)
+              Simpan {selectedTestType} ({filledDraftEntries.length} {unitLabel})
             </button>
           </div>
         </div>
@@ -737,7 +1080,7 @@ export function CompetencyTestSection({
     );
   }
 
-  // REPORT MODE
+  // REPORT MODE — Laporan Penilaian 3 Kategori Test
   return (
     <div className="space-y-4">
       {banner && (
@@ -753,7 +1096,74 @@ export function CompetencyTestSection({
         </div>
       )}
 
-      {/* Summary KPI Cards */}
+      {/* Ringkasan Penilaian per 3 Kategori Test (Clickable filter cards) */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        {COMPETENCY_TEST_TYPES.map((t) => {
+          const stat = testTypeSummary[t];
+          const isActive = reportTestType === t;
+          const borderAccent =
+            t === 'SOS'
+              ? isActive
+                ? 'border-emerald-600 bg-emerald-50/80 ring-1 ring-emerald-500/30'
+                : 'border-emerald-200/80 bg-white hover:border-emerald-400'
+              : t === 'NPD Menu Description'
+                ? isActive
+                  ? 'border-[#6C3BFF] bg-[#F5F2FF] ring-1 ring-[#6C3BFF]/30'
+                  : 'border-[#6C3BFF]/25 bg-white hover:border-[#6C3BFF]/60'
+                : isActive
+                  ? 'border-[#1E2A8A] bg-[#EEF2FF] ring-1 ring-[#1E2A8A]/30'
+                  : 'border-[#C7D2FE] bg-white hover:border-[#1E2A8A]/50';
+          const textAccent =
+            t === 'SOS'
+              ? 'text-emerald-700'
+              : t === 'NPD Menu Description'
+                ? 'text-[#6C3BFF]'
+                : 'text-[#1E2A8A]';
+          return (
+            <button
+              key={t}
+              type="button"
+              onClick={() =>
+                setReportTestType((prev) => (prev === t ? 'ALL' : t))
+              }
+              className={`rounded-2xl border p-4 text-left transition-all ${borderAccent}`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className={`inline-flex items-center gap-1.5 text-xs font-extrabold ${textAccent}`}
+                >
+                  {renderTestTypeIcon(t, 'h-4 w-4')}
+                  {t}
+                </span>
+                <span className="rounded-lg bg-slate-100 px-2 py-0.5 font-mono text-[10px] font-bold text-slate-700 tabular-nums">
+                  {stat.total} Tes
+                </span>
+              </div>
+              <div className="mt-2.5 flex items-end justify-between gap-2">
+                <div>
+                  <p className="text-[10px] font-bold text-slate-400 uppercase">
+                    Rata-Rata
+                  </p>
+                  <p className={`font-mono text-2xl font-black tabular-nums ${textAccent}`}>
+                    {stat.total > 0 ? formatCompetencyScore(stat.avg) : '-'}
+                  </p>
+                </div>
+                <div className="text-right text-[10px] font-bold">
+                  <p className="text-emerald-700">
+                    Menguasai: <span className="font-mono">{stat.menguasai}</span>
+                  </p>
+                  <p className="text-amber-700">
+                    Follow-up:{' '}
+                    <span className="font-mono">{stat.needFollowUp}</span>
+                  </p>
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Overall Filtered KPI Cards */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-3.5">
           <p className="text-[10px] font-bold tracking-wide text-slate-400 uppercase">
@@ -763,12 +1173,12 @@ export function CompetencyTestSection({
             {reportStats.total}
           </p>
         </div>
-        <div className="rounded-xl border border-violet-200 bg-violet-50/60 p-3.5">
-          <p className="text-[10px] font-bold tracking-wide text-violet-700 uppercase">
+        <div className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF]/60 p-3.5">
+          <p className="text-[10px] font-bold tracking-wide text-[#1E2A8A] uppercase">
             Rata-Rata Skor
           </p>
-          <p className="mt-1 font-mono text-xl font-black text-violet-900 tabular-nums">
-            {formatCompetencyScore(reportStats.avg)}
+          <p className="mt-1 font-mono text-xl font-black text-[#1E2A8A] tabular-nums">
+            {reportStats.total > 0 ? formatCompetencyScore(reportStats.avg) : '-'}
           </p>
         </div>
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5">
@@ -791,48 +1201,68 @@ export function CompetencyTestSection({
 
       {/* Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white p-3">
-        <div className="inline-flex rounded-xl bg-[#F4F5F9] p-1">
-          <button
-            type="button"
-            onClick={() => setReportTab('staff')}
-            className={`rounded-lg px-3 py-1.5 text-xs font-extrabold whitespace-nowrap transition-colors ${
-              reportTab === 'staff'
-                ? 'bg-[#1E2A8A] text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Rekap per Staff ({staffSummary.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setReportTab('detail')}
-            className={`rounded-lg px-3 py-1.5 text-xs font-extrabold whitespace-nowrap transition-colors ${
-              reportTab === 'detail'
-                ? 'bg-[#1E2A8A] text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Detail Menu ({filteredReportItems.length})
-          </button>
-        </div>
-
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-xl bg-[#F4F5F9] p-1">
+            <button
+              type="button"
+              onClick={() => setReportTab('staff')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-extrabold whitespace-nowrap transition-colors ${
+                reportTab === 'staff'
+                  ? 'bg-[#1E2A8A] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Rekap per Staff ({staffSummary.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setReportTab('detail')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-extrabold whitespace-nowrap transition-colors ${
+                reportTab === 'detail'
+                  ? 'bg-[#1E2A8A] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Detail Penilaian ({filteredReportItems.length})
+            </button>
+          </div>
+
           <select
-            value={reportCategory}
-            onChange={(e) => setReportCategory(e.target.value)}
-            aria-label="Filter kategori laporan"
-            className="min-h-[36px] rounded-xl border border-slate-200 bg-[#F4F5F9] px-2.5 py-1.5 text-xs font-bold text-slate-700 focus:border-violet-500 focus:bg-white focus:outline-none"
+            value={reportTestType}
+            onChange={(e) =>
+              setReportTestType(e.target.value as 'ALL' | CompetencyTestType)
+            }
+            aria-label="Filter kategori test"
+            className="min-h-[36px] rounded-xl border border-slate-200 bg-[#F4F5F9] px-2.5 py-1.5 text-xs font-bold text-slate-800 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
           >
-            <option value="ALL">Semua Kategori</option>
-            <option value={NPD_ENHANCMENT_CATEGORY}>
-              {NPD_ENHANCMENT_CATEGORY} ({npdMenuCount})
-            </option>
-            {categories.map((cat) => (
-              <option key={cat} value={cat}>
-                {cat}
+            <option value="ALL">Semua Kategori Test ({storedItems.length})</option>
+            {COMPETENCY_TEST_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {t} ({testTypeSummary[t].total})
               </option>
             ))}
           </select>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {reportTestType !== 'SOS' && (
+            <select
+              value={reportCategory}
+              onChange={(e) => setReportCategory(e.target.value)}
+              aria-label="Filter kategori menu"
+              className="min-h-[36px] rounded-xl border border-slate-200 bg-[#F4F5F9] px-2.5 py-1.5 text-xs font-bold text-slate-700 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
+            >
+              <option value="ALL">Semua Kategori Menu</option>
+              <option value={NPD_ENHANCMENT_CATEGORY}>
+                {NPD_ENHANCMENT_CATEGORY} ({npdMenuCount})
+              </option>
+              {categories.map((cat) => (
+                <option key={cat} value={cat}>
+                  {cat}
+                </option>
+              ))}
+            </select>
+          )}
 
           <select
             value={reportStatus}
@@ -840,7 +1270,7 @@ export function CompetencyTestSection({
               setReportStatus(e.target.value as 'ALL' | CompetencyStatus)
             }
             aria-label="Filter status laporan"
-            className="min-h-[36px] rounded-xl border border-slate-200 bg-[#F4F5F9] px-2.5 py-1.5 text-xs font-bold text-slate-700 focus:border-violet-500 focus:bg-white focus:outline-none"
+            className="min-h-[36px] rounded-xl border border-slate-200 bg-[#F4F5F9] px-2.5 py-1.5 text-xs font-bold text-slate-700 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
           >
             <option value="ALL">Semua Status</option>
             <option value="Menguasai">Menguasai</option>
@@ -854,8 +1284,8 @@ export function CompetencyTestSection({
               type="text"
               value={reportSearch}
               onChange={(e) => setReportSearch(e.target.value)}
-              placeholder="Cari staff / menu / PIC..."
-              className="min-h-[36px] w-48 rounded-xl border border-slate-200 bg-[#F4F5F9] py-1.5 pr-3 pl-8 text-xs text-slate-900 focus:border-violet-500 focus:bg-white focus:outline-none"
+              placeholder="Cari staff / item / PIC..."
+              className="min-h-[36px] w-48 rounded-xl border border-slate-200 bg-[#F4F5F9] py-1.5 pr-3 pl-8 text-xs text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
             />
           </div>
         </div>
@@ -867,22 +1297,28 @@ export function CompetencyTestSection({
             <div className="p-8 text-center">
               <ClipboardCheck className="mx-auto mb-2 h-8 w-8 text-slate-300" />
               <p className="text-xs font-bold text-slate-600">
-                Belum ada data Competency Test — Product Knowledge
+                Belum ada data penilaian Competency Test untuk filter ini.
               </p>
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[680px] border-collapse text-xs">
+              <table className="w-full min-w-[820px] border-collapse text-xs">
                 <thead className="bg-slate-50 text-[10px] font-extrabold tracking-wide text-slate-600 uppercase">
                   <tr className="border-b border-slate-200">
                     {isAllOutlets && (
                       <th className="px-4 py-2.5 text-left">Outlet</th>
                     )}
                     <th className="px-4 py-2.5 text-left">Nama Staff</th>
-                    <th className="px-3 py-2.5 text-center">Menu Diuji</th>
-                    <th className="px-3 py-2.5 text-center">Menguasai</th>
-                    <th className="px-3 py-2.5 text-center">Coaching</th>
-                    <th className="px-3 py-2.5 text-center">Belum</th>
+                    <th className="px-3 py-2.5 text-center text-emerald-700">
+                      SOS
+                    </th>
+                    <th className="px-3 py-2.5 text-center text-[#6C3BFF]">
+                      NPD Desc
+                    </th>
+                    <th className="px-3 py-2.5 text-center text-[#1E2A8A]">
+                      Product Knowledge
+                    </th>
+                    <th className="px-3 py-2.5 text-center">Total Diuji</th>
                     <th className="px-3 py-2.5 text-center">Rata-Rata</th>
                     <th className="px-3 py-2.5 text-center">Status</th>
                     <th className="px-4 py-2.5 text-right">Test Terakhir</th>
@@ -899,22 +1335,57 @@ export function CompetencyTestSection({
                       <td className="px-4 py-2.5">
                         <p className="font-bold text-[#1E2A8A]">{s.staffName}</p>
                         {s.staffRole && (
-                          <p className="text-[10px] text-slate-500">{s.staffRole}</p>
+                          <p className="text-[10px] text-slate-500">
+                            {s.staffRole}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-mono tabular-nums">
+                        {s.sosAvg !== null ? (
+                          <div>
+                            <span className="font-black text-emerald-700">
+                              {formatCompetencyScore(s.sosAvg)}
+                            </span>
+                            <span className="block text-[9px] text-slate-400">
+                              ({s.sosCount})
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-300">-</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-mono tabular-nums">
+                        {s.npdAvg !== null ? (
+                          <div>
+                            <span className="font-black text-[#6C3BFF]">
+                              {formatCompetencyScore(s.npdAvg)}
+                            </span>
+                            <span className="block text-[9px] text-slate-400">
+                              ({s.npdCount})
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-300">-</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-mono tabular-nums">
+                        {s.pkAvg !== null ? (
+                          <div>
+                            <span className="font-black text-[#1E2A8A]">
+                              {formatCompetencyScore(s.pkAvg)}
+                            </span>
+                            <span className="block text-[9px] text-slate-400">
+                              ({s.pkCount})
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-300">-</span>
                         )}
                       </td>
                       <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-800 tabular-nums">
                         {s.totalTests}
                       </td>
-                      <td className="px-3 py-2.5 text-center font-mono font-bold text-emerald-700 tabular-nums">
-                        {s.menguasaiCount}
-                      </td>
-                      <td className="px-3 py-2.5 text-center font-mono font-bold text-amber-700 tabular-nums">
-                        {s.coachingCount}
-                      </td>
-                      <td className="px-3 py-2.5 text-center font-mono font-bold text-rose-700 tabular-nums">
-                        {s.belumCount}
-                      </td>
-                      <td className="px-3 py-2.5 text-center font-mono font-black text-violet-900 tabular-nums">
+                      <td className="px-3 py-2.5 text-center font-mono font-black text-slate-900 tabular-nums">
                         {formatCompetencyScore(s.avgScore)}
                       </td>
                       <td className="px-3 py-2.5 text-center whitespace-nowrap">
@@ -941,12 +1412,12 @@ export function CompetencyTestSection({
           {filteredReportItems.length === 0 ? (
             <div className="p-8 text-center">
               <p className="text-xs font-bold text-slate-600">
-                Tidak ada detail Product Knowledge untuk filter ini.
+                Tidak ada detail penilaian untuk filter ini.
               </p>
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[820px] border-collapse text-xs">
+              <table className="w-full min-w-[900px] border-collapse text-xs">
                 <thead className="bg-slate-50 text-[10px] font-extrabold tracking-wide text-slate-600 uppercase">
                   <tr className="border-b border-slate-200">
                     <th className="px-4 py-2.5 text-left whitespace-nowrap">
@@ -957,9 +1428,12 @@ export function CompetencyTestSection({
                         Outlet
                       </th>
                     )}
+                    <th className="px-3 py-2.5 text-left whitespace-nowrap">
+                      Kategori Test
+                    </th>
                     <th className="px-3 py-2.5 text-left">Nama Staff</th>
                     <th className="px-3 py-2.5 text-left">PIC / Penguji</th>
-                    <th className="px-3 py-2.5 text-left">Menu &amp; Kategori</th>
+                    <th className="px-3 py-2.5 text-left">Item Dinilai</th>
                     <th className="px-3 py-2.5 text-center">Skor</th>
                     <th className="px-3 py-2.5 text-center">Status</th>
                     <th className="px-3 py-2.5 text-left">Catatan</th>
@@ -970,7 +1444,10 @@ export function CompetencyTestSection({
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredReportItems.map((it) => (
-                    <tr key={`${it.outlet}-${it.id}`} className="hover:bg-slate-50/70">
+                    <tr
+                      key={`${it.outlet}-${it.id}`}
+                      className="hover:bg-slate-50/70"
+                    >
                       <td className="px-4 py-2.5 font-mono text-slate-700 whitespace-nowrap">
                         {formatCompetencyDateID(it.tanggal)}
                       </td>
@@ -979,10 +1456,22 @@ export function CompetencyTestSection({
                           {it.outlet}
                         </td>
                       )}
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${getCompetencyTestTypeBadgeClasses(
+                            it.testType,
+                          )}`}
+                        >
+                          {renderTestTypeIcon(it.testType, 'h-3 w-3')}
+                          {getCompetencyTestTypeShortLabel(it.testType)}
+                        </span>
+                      </td>
                       <td className="px-3 py-2.5">
                         <p className="font-bold text-[#1E2A8A]">{it.staffName}</p>
                         {it.staffRole && (
-                          <p className="text-[10px] text-slate-500">{it.staffRole}</p>
+                          <p className="text-[10px] text-slate-500">
+                            {it.staffRole}
+                          </p>
                         )}
                       </td>
                       <td className="px-3 py-2.5 text-slate-700">
@@ -1003,19 +1492,25 @@ export function CompetencyTestSection({
                         <p className="font-bold text-slate-900">
                           {it.menuItemName}
                         </p>
-                        <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-500">
-                          <span>
-                            {it.menuCategory} · {formatRupiah(it.menuPrice)}
-                          </span>
-                          {npdItemRemarkMap.has(it.menuItemId) && (
-                            <span className="inline-flex items-center gap-0.5 rounded bg-[#6C3BFF]/12 px-1.5 py-0.5 font-extrabold text-[#6C3BFF]">
-                              <Sparkles className="h-2.5 w-2.5" />
-                              {npdItemRemarkMap.get(it.menuItemId)}
+                        {it.testType === 'SOS' ? (
+                          <p className="mt-0.5 text-[10px] text-emerald-700">
+                            Sequence of Service
+                          </p>
+                        ) : (
+                          <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-500">
+                            <span>
+                              {it.menuCategory} · {formatRupiah(it.menuPrice)}
                             </span>
-                          )}
-                        </p>
+                            {npdItemRemarkMap.has(it.menuItemId) && (
+                              <span className="inline-flex items-center gap-0.5 rounded bg-[#6C3BFF]/12 px-1.5 py-0.5 font-extrabold text-[#6C3BFF]">
+                                <Sparkles className="h-2.5 w-2.5" />
+                                {npdItemRemarkMap.get(it.menuItemId)}
+                              </span>
+                            )}
+                          </p>
+                        )}
                       </td>
-                      <td className="px-3 py-2.5 text-center font-mono font-black text-violet-900 tabular-nums">
+                      <td className="px-3 py-2.5 text-center font-mono font-black text-[#1E2A8A] tabular-nums">
                         {formatCompetencyScore(it.score)}
                       </td>
                       <td className="px-3 py-2.5 text-center whitespace-nowrap">
@@ -1036,7 +1531,7 @@ export function CompetencyTestSection({
                             <button
                               type="button"
                               onClick={() => openEdit(it)}
-                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-violet-50 hover:text-violet-700"
+                              className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-[#EEF2FF] hover:text-[#1E2A8A]"
                               aria-label="Edit penilaian"
                             >
                               <Pencil className="h-3.5 w-3.5" />
@@ -1076,7 +1571,7 @@ export function CompetencyTestSection({
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-extrabold text-slate-900">
-                  Edit Penilaian Product Knowledge
+                  Edit Penilaian {editingItem.testType}
                 </h3>
                 <p className="text-[11px] text-slate-500">
                   {editingItem.staffName} · {editingItem.menuItemName}
@@ -1102,7 +1597,7 @@ export function CompetencyTestSection({
                   max={100}
                   value={editScore}
                   onChange={(e) => setEditScore(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2.5 font-mono text-sm font-bold text-slate-900 focus:border-violet-500 focus:bg-white focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2.5 font-mono text-sm font-bold text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
                 />
               </div>
               <div>
@@ -1110,8 +1605,13 @@ export function CompetencyTestSection({
                   PIC / Penguji (Data Leader)
                 </label>
                 {(() => {
-                  const editLeaders = getManpowerLeaderOptions(editingItem.outlet);
-                  const editPool = [...editLeaders.leaders, ...editLeaders.others];
+                  const editLeaders = getManpowerLeaderOptions(
+                    editingItem.outlet,
+                  );
+                  const editPool = [
+                    ...editLeaders.leaders,
+                    ...editLeaders.others,
+                  ];
                   if (editPool.length === 0) {
                     return (
                       <input
@@ -1119,20 +1619,21 @@ export function CompetencyTestSection({
                         value={editPic}
                         onChange={(e) => setEditPic(e.target.value)}
                         placeholder="Ketik nama PIC / Leader"
-                        className="w-full rounded-xl border border-amber-200 bg-[#F4F5F9] px-3.5 py-2.5 text-sm text-slate-900 focus:border-violet-500 focus:bg-white focus:outline-none"
+                        className="w-full rounded-xl border border-amber-200 bg-[#F4F5F9] px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
                       />
                     );
                   }
                   const exists =
                     !editPic.trim() ||
                     editPool.some(
-                      (p) => p.name.toLowerCase() === editPic.trim().toLowerCase(),
+                      (p) =>
+                        p.name.toLowerCase() === editPic.trim().toLowerCase(),
                     );
                   return (
                     <select
                       value={editPic}
                       onChange={(e) => setEditPic(e.target.value)}
-                      className="w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-violet-500 focus:bg-white focus:outline-none"
+                      className="w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2.5 text-sm font-medium text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
                     >
                       <option value="">-- Pilih PIC / Leader --</option>
                       {!exists && (
@@ -1176,7 +1677,7 @@ export function CompetencyTestSection({
                   rows={3}
                   value={editNotes}
                   onChange={(e) => setEditNotes(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2.5 text-sm text-slate-900 focus:border-violet-500 focus:bg-white focus:outline-none"
+                  className="w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2.5 text-sm text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
                 />
               </div>
             </div>
@@ -1192,7 +1693,7 @@ export function CompetencyTestSection({
               <button
                 type="button"
                 onClick={handleSaveEdit}
-                className="rounded-xl bg-violet-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-violet-700"
+                className="rounded-xl bg-[#6C3BFF] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#5A2EE0]"
               >
                 Simpan Perubahan
               </button>
@@ -1217,7 +1718,8 @@ export function CompetencyTestSection({
               Hapus Data Penilaian?
             </h3>
             <p className="mt-1.5 text-xs text-slate-600">
-              Hapus hasil Product Knowledge <b>{confirmDelete.menuItemName}</b> untuk{' '}
+              Hapus hasil {confirmDelete.testType}{' '}
+              <b>{confirmDelete.menuItemName}</b> untuk{' '}
               <b>{confirmDelete.staffName}</b>?
             </p>
             <div className="mt-4 flex justify-end gap-2">

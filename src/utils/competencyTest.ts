@@ -3,6 +3,17 @@ import { syncLocalObjectStoreToCloud } from './cloudSync';
 
 export const COMPETENCY_TEST_UPDATED_EVENT = 'competencytest-updated';
 
+export type CompetencyTestType =
+  | 'SOS'
+  | 'NPD Menu Description'
+  | 'Product Knowledge';
+
+export const COMPETENCY_TEST_TYPES: readonly CompetencyTestType[] = [
+  'SOS',
+  'NPD Menu Description',
+  'Product Knowledge',
+];
+
 export type CompetencyStatus =
   | 'Menguasai'
   | 'Perlu Coaching'
@@ -12,7 +23,7 @@ export interface CompetencyTestItem {
   id: string;
   outlet: string;
   tanggal: string; // YYYY-MM-DD
-  testType: 'Product Knowledge';
+  testType: CompetencyTestType;
   staffName: string;
   staffRole?: string;
   staffDepartment?: string;
@@ -43,11 +54,58 @@ export interface CompetencyStaffSummary {
   staffRole: string;
   totalTests: number;
   avgScore: number;
+  sosCount: number;
+  sosAvg: number | null;
+  npdCount: number;
+  npdAvg: number | null;
+  pkCount: number;
+  pkAvg: number | null;
   menguasaiCount: number;
   coachingCount: number;
   belumCount: number;
   status: CompetencyStatus;
   lastDate: string;
+}
+
+export function normalizeCompetencyTestType(raw?: unknown): CompetencyTestType {
+  const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (val === 'sos' || val === 'sequence of service') return 'SOS';
+  if (
+    val === 'npd menu description' ||
+    val === 'npd description' ||
+    val === 'npd'
+  ) {
+    return 'NPD Menu Description';
+  }
+  return 'Product Knowledge';
+}
+
+export function getCompetencyTestTypeShortLabel(
+  testType: CompetencyTestType,
+): string {
+  switch (testType) {
+    case 'SOS':
+      return 'SOS';
+    case 'NPD Menu Description':
+      return 'NPD Desc';
+    case 'Product Knowledge':
+    default:
+      return 'Product Knowledge';
+  }
+}
+
+export function getCompetencyTestTypeBadgeClasses(
+  testType: CompetencyTestType,
+): string {
+  switch (testType) {
+    case 'SOS':
+      return 'border-emerald-200 bg-emerald-50 text-emerald-800';
+    case 'NPD Menu Description':
+      return 'border-[#6C3BFF]/25 bg-[#F5F2FF] text-[#6C3BFF]';
+    case 'Product Knowledge':
+    default:
+      return 'border-[#C7D2FE] bg-[#EEF2FF] text-[#1E2A8A]';
+  }
 }
 
 function normalizeOutlet(outlet?: string): string {
@@ -136,7 +194,7 @@ export function loadCompetencyTestItems(outlet: string): CompetencyTestItem[] {
         return {
           ...it,
           outlet: (it.outlet ?? '').trim() || norm,
-          testType: 'Product Knowledge' as const,
+          testType: normalizeCompetencyTestType(it.testType),
           score,
           status: getCompetencyStatus(score),
         };
@@ -191,6 +249,7 @@ function persistCompetencyTestItems(
 export function addCompetencyTestItems(params: {
   outlet: string;
   tanggal: string;
+  testType?: CompetencyTestType;
   staffName: string;
   staffRole?: string;
   staffDepartment?: string;
@@ -209,6 +268,7 @@ export function addCompetencyTestItems(params: {
   const staffName = (params.staffName ?? '').trim();
   if (!norm || !staffName || params.entries.length === 0) return [];
 
+  const testType = normalizeCompetencyTestType(params.testType);
   const now = Date.now();
   const activeUser = getActiveSessionUser();
   const created: CompetencyTestItem[] = params.entries.map((entry, idx) => {
@@ -217,7 +277,7 @@ export function addCompetencyTestItems(params: {
       id: `ct_${now}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
       outlet: norm,
       tanggal: (params.tanggal ?? '').trim() || getTodayDateISO(),
-      testType: 'Product Knowledge',
+      testType,
       staffName,
       ...(params.staffRole?.trim() ? { staffRole: params.staffRole.trim() } : {}),
       ...(params.staffDepartment?.trim()
@@ -286,6 +346,13 @@ export function deleteCompetencyTestItem(outlet: string, id: string): boolean {
   return true;
 }
 
+function averageOrNull(scores: number[]): number | null {
+  if (scores.length === 0) return null;
+  return (
+    Math.round((scores.reduce((s, n) => s + n, 0) / scores.length) * 100) / 100
+  );
+}
+
 export function buildCompetencyStaffSummary(
   items: readonly CompetencyTestItem[],
 ): CompetencyStaffSummary[] {
@@ -296,6 +363,9 @@ export function buildCompetencyStaffSummary(
       staffName: string;
       staffRole: string;
       scores: number[];
+      sosScores: number[];
+      npdScores: number[];
+      pkScores: number[];
       menguasaiCount: number;
       coachingCount: number;
       belumCount: number;
@@ -310,12 +380,19 @@ export function buildCompetencyStaffSummary(
       staffName: it.staffName,
       staffRole: it.staffRole || '',
       scores: [],
+      sosScores: [],
+      npdScores: [],
+      pkScores: [],
       menguasaiCount: 0,
       coachingCount: 0,
       belumCount: 0,
       lastDate: it.tanggal || '',
     };
     cur.scores.push(it.score);
+    if (it.testType === 'SOS') cur.sosScores.push(it.score);
+    else if (it.testType === 'NPD Menu Description') cur.npdScores.push(it.score);
+    else cur.pkScores.push(it.score);
+
     if (!cur.staffRole && it.staffRole) cur.staffRole = it.staffRole;
     if (it.status === 'Menguasai') cur.menguasaiCount += 1;
     else if (it.status === 'Perlu Coaching') cur.coachingCount += 1;
@@ -326,12 +403,7 @@ export function buildCompetencyStaffSummary(
 
   return Array.from(map.entries())
     .map(([key, v]) => {
-      const avgScore =
-        v.scores.length > 0
-          ? Math.round(
-              (v.scores.reduce((s, n) => s + n, 0) / v.scores.length) * 100,
-            ) / 100
-          : 0;
+      const avgScore = averageOrNull(v.scores) ?? 0;
       return {
         key,
         outlet: v.outlet,
@@ -339,6 +411,12 @@ export function buildCompetencyStaffSummary(
         staffRole: v.staffRole,
         totalTests: v.scores.length,
         avgScore,
+        sosCount: v.sosScores.length,
+        sosAvg: averageOrNull(v.sosScores),
+        npdCount: v.npdScores.length,
+        npdAvg: averageOrNull(v.npdScores),
+        pkCount: v.pkScores.length,
+        pkAvg: averageOrNull(v.pkScores),
         menguasaiCount: v.menguasaiCount,
         coachingCount: v.coachingCount,
         belumCount: v.belumCount,

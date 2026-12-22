@@ -3,19 +3,9 @@ import {
   signInWithPopup,
   signOut,
 } from 'firebase/auth';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  onSnapshot,
-  query,
-  setDoc,
-  where,
-  type Unsubscribe,
-} from 'firebase/firestore';
-import { auth, db } from '../firebase';
+import type { RealtimeChannel } from '@supabase/supabase-js';
+import { auth } from '../firebase';
+import { supabase } from '../supabase';
 import type { SubmissionRecord } from '../types/report';
 import {
   SUPABASE_SYNC_UPDATED_EVENT,
@@ -31,8 +21,8 @@ import {
 } from './supabaseSync';
 
 export const CLOUD_DATA_UPDATED_EVENT = SUPABASE_SYNC_UPDATED_EVENT;
-const REALTIME_SIGNAL_COLLECTION = 'system';
-const REALTIME_SIGNAL_DOC_ID = 'realtime_sync';
+const REALTIME_CHANNEL_NAME = 'outlet_realtime_sync';
+const REALTIME_EVENT_NAME = 'sync';
 const FALLBACK_POLL_INTERVAL_MS = 15_000;
 
 declare global {
@@ -49,35 +39,11 @@ declare global {
   }
 }
 
-let signalUnsub: Unsubscribe | null = null;
+let realtimeChannel: RealtimeChannel | null = null;
 let fallbackPollTimer: ReturnType<typeof setInterval> | null = null;
 let lastSentSignalAt = 0;
 let lastAppliedSignalAt = 0;
-let firebaseSignalFailed = false;
-let warnedSignalError = false;
 let activeSyncRefCount = 0;
-
-function isFirebaseQuotaOrUnavailable(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const code = String((err as { code?: unknown }).code ?? '').toLowerCase();
-  const msg = String((err as { message?: unknown }).message ?? '').toLowerCase();
-  return (
-    code.includes('resource-exhausted') ||
-    code.includes('quota') ||
-    code.includes('permission-denied') ||
-    code.includes('unavailable') ||
-    msg.includes('resource-exhausted') ||
-    msg.includes('quota') ||
-    msg.includes('permission') ||
-    msg.includes('offline')
-  );
-}
-
-function warnSignalOnce(message: string): void {
-  if (warnedSignalError) return;
-  warnedSignalError = true;
-  console.warn(message);
-}
 
 function startFallbackPolling(): void {
   if (fallbackPollTimer !== null) return;
@@ -94,100 +60,89 @@ function stopFallbackPolling(): void {
 }
 
 function stopSignalListener(): void {
-  if (signalUnsub) {
+  if (realtimeChannel) {
+    const ch = realtimeChannel;
+    realtimeChannel = null;
     try {
-      signalUnsub();
+      void supabase.removeChannel(ch);
     } catch {
       // Ignore unsubscribe error
     }
-    signalUnsub = null;
   }
 }
 
 /**
- * Sends a single lightweight realtime signal to Firestore (system/realtime_sync).
- * Never stores full data in Firestore. Gracefully falls back to 15s polling if quota fails.
+ * Sends a lightweight realtime broadcast signal via Supabase Realtime.
+ * Avoids unreachable Firestore connections and falls back silently to polling.
  */
 export async function emitRealtimeSignal(source: RealtimeSource): Promise<void> {
   const ts = Date.now();
   lastSentSignalAt = ts;
-  if (firebaseSignalFailed) {
+  if (!realtimeChannel) {
     startFallbackPolling();
     return;
   }
   try {
-    await setDoc(
-      doc(db, REALTIME_SIGNAL_COLLECTION, REALTIME_SIGNAL_DOC_ID),
-      {
+    await realtimeChannel.send({
+      type: 'broadcast',
+      event: REALTIME_EVENT_NAME,
+      payload: {
         updatedAt: ts,
         source,
       },
-      { merge: true },
-    );
-  } catch (err) {
-    if (isFirebaseQuotaOrUnavailable(err)) {
-      firebaseSignalFailed = true;
-    }
-    warnSignalOnce(
-      'Sinyal realtime Firebase tidak tersedia / kuota habis. Aplikasi tetap menyimpan ke Supabase dan beralih ke polling otomatis setiap 15 detik.',
-    );
+    });
+  } catch {
     startFallbackPolling();
   }
 }
 
 /**
- * Subscribes ONLY to Firestore system/realtime_sync and pulls latest data from Supabase.
- * Automatically switches to 15-second Supabase polling if Firestore errors or quota runs out.
+ * Subscribes to Supabase Realtime Broadcast for instant cross-device sync
+ * and falls back automatically to 15-second Supabase polling if unavailable.
  */
 export function initHybridRealtimeSync(): () => void {
   activeSyncRefCount += 1;
 
-  // Always pull initial fresh data from Supabase regardless of Firebase status
+  // Always pull initial fresh data from Supabase
   void refreshAllFromSupabase();
 
-  if (!signalUnsub) {
-    if (firebaseSignalFailed) {
-      startFallbackPolling();
-    } else {
-      try {
-        signalUnsub = onSnapshot(
-          doc(db, REALTIME_SIGNAL_COLLECTION, REALTIME_SIGNAL_DOC_ID),
-          (snap) => {
-            if (!snap.exists()) return;
-            const data = snap.data() as { updatedAt?: unknown; source?: unknown } | undefined;
-            const ts =
-              typeof data?.updatedAt === 'number' && Number.isFinite(data.updatedAt)
-                ? data.updatedAt
-                : 0;
-            // Ignore self-emitted signal or stale snapshots
-            if (ts <= 0 || ts === lastSentSignalAt || ts <= lastAppliedSignalAt) {
-              return;
-            }
-            lastAppliedSignalAt = ts;
-            firebaseSignalFailed = false;
-            stopFallbackPolling();
-            void refreshAllFromSupabase();
-          },
-          (err) => {
-            if (isFirebaseQuotaOrUnavailable(err)) {
-              firebaseSignalFailed = true;
-            }
-            stopSignalListener();
-            warnSignalOnce(
-              'Listener realtime Firebase gagal / kuota habis. Beralih otomatis ke polling Supabase setiap 15 detik.',
-            );
-            startFallbackPolling();
-          },
-        );
-      } catch (err) {
-        if (isFirebaseQuotaOrUnavailable(err)) {
-          firebaseSignalFailed = true;
+  if (!realtimeChannel) {
+    try {
+      const channel = supabase.channel(REALTIME_CHANNEL_NAME, {
+        config: {
+          broadcast: { self: false },
+        },
+      });
+      channel.on(
+        'broadcast',
+        { event: REALTIME_EVENT_NAME },
+        (message: { payload?: { updatedAt?: unknown; source?: unknown } }) => {
+          const ts =
+            typeof message?.payload?.updatedAt === 'number' &&
+            Number.isFinite(message.payload.updatedAt)
+              ? message.payload.updatedAt
+              : 0;
+          if (ts <= 0 || ts === lastSentSignalAt || ts <= lastAppliedSignalAt) {
+            return;
+          }
+          lastAppliedSignalAt = ts;
+          void refreshAllFromSupabase();
+        },
+      );
+      channel.subscribe((status) => {
+        if (status === 'SUBSCRIBED') {
+          stopFallbackPolling();
+        } else if (
+          status === 'CHANNEL_ERROR' ||
+          status === 'TIMED_OUT' ||
+          status === 'CLOSED'
+        ) {
+          startFallbackPolling();
         }
-        warnSignalOnce(
-          'Gagal memasang listener sinyal Firebase. Beralih otomatis ke polling Supabase setiap 15 detik.',
-        );
-        startFallbackPolling();
-      }
+      });
+      realtimeChannel = channel;
+    } catch {
+      startFallbackPolling();
     }
   }
 
@@ -411,75 +366,6 @@ export async function loginOutletWithGoogle(params: {
       };
     }
 
-    // Wrap Firestore membership/session checks so exhausted Firebase quota doesn't block login
-    try {
-      const activeQ = query(
-        collection(db, 'activeSessions'),
-        where('email', '==', emailNorm),
-        where('outletId', '==', outlet),
-      );
-      const activeSnap = await getDocs(activeQ);
-      const activeByOtherUid = activeSnap.docs.some((d) => {
-        const data = d.data() as { uid?: string };
-        return data.uid !== uid;
-      });
-      if (activeByOtherUid) {
-        await signOut(auth);
-        return {
-          ok: false,
-          error: `DITOLAK: Email ${emailNorm} sudah login oleh akun lain di outlet ${outlet}.`,
-        };
-      }
-
-      const membersSnap = await getDocs(collection(db, 'outlets', outlet, 'members'));
-      let usedByOther = false;
-      membersSnap.forEach((d) => {
-        const data = d.data() as { email?: string };
-        if (data.email?.toLowerCase() === emailNorm && d.id !== uid) {
-          usedByOther = true;
-        }
-      });
-      if (usedByOther) {
-        await signOut(auth);
-        return {
-          ok: false,
-          error: `DITOLAK: Email ${emailNorm} sudah terdaftar pada akun lain di outlet ${outlet}.`,
-        };
-      }
-
-      const memberRef = doc(db, 'outlets', outlet, 'members', uid);
-      const memberExisting = await getDoc(memberRef);
-      if (!memberExisting.exists()) {
-        await setDoc(memberRef, {
-          uid,
-          email: emailNorm,
-          outletId: outlet,
-          joinedAt: Date.now(),
-        });
-      }
-
-      await setDoc(
-        doc(db, 'activeSessions', `${uid}_${outlet}`),
-        {
-          uid,
-          email: emailNorm,
-          outletId: outlet,
-          loginAt: Date.now(),
-        },
-        { merge: true },
-      );
-    } catch (sessionErr) {
-      if (isFirebaseQuotaOrUnavailable(sessionErr)) {
-        firebaseSignalFailed = true;
-        startFallbackPolling();
-        warnSignalOnce(
-          'Kuota Firestore sedang habis saat cek sesi login. Login tetap dilanjutkan dengan data Supabase.',
-        );
-      } else {
-        throw sessionErr;
-      }
-    }
-
     localStorage.setItem('inputOutlet', outlet);
     await refreshAllFromSupabase();
 
@@ -497,18 +383,7 @@ export async function loginOutletWithGoogle(params: {
   }
 }
 
-export async function logoutOutlet(outletId?: string): Promise<void> {
-  const outlet = resolveOutletId(outletId);
-  try {
-    if (auth.currentUser && outlet && outlet !== 'default') {
-      await deleteDoc(
-        doc(db, 'activeSessions', `${auth.currentUser.uid}_${outlet}`),
-      );
-    }
-  } catch {
-    // Ignore session cleanup error if already deleted or quota exceeded
-  }
-
+export async function logoutOutlet(_outletId?: string): Promise<void> {
   try {
     await signOut(auth);
   } catch {

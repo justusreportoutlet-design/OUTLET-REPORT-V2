@@ -55,9 +55,11 @@ import {
   loadListAssetStoresForOutlets,
 } from './listAsset';
 import {
+  COMPETENCY_TEST_TYPES,
   buildCompetencyStaffSummary,
   formatCompetencyDateID,
   formatCompetencyScore,
+  getCompetencyTestTypeShortLabel,
   loadCompetencyTestItemsForOutlets,
 } from './competencyTest';
 
@@ -1404,7 +1406,7 @@ function appendMenuSection(
 
     addSectionHeading(
       state,
-      `COMPETENCY TEST (PRODUCT KNOWLEDGE) — ${ctx.outletFilter || 'Semua Outlet'}`,
+      `COMPETENCY TEST — ${ctx.outletFilter || 'Semua Outlet'}`,
       `Total Pengujian: ${items.length} · Staff Dinilai: ${staffSummary.length} · Rata-rata Skor: ${formatCompetencyScore(avg)}`,
     );
 
@@ -1419,14 +1421,40 @@ function appendMenuSection(
 
     renderAutoTable(
       state,
+      [['Kategori Test', 'Jumlah Tes', 'Rata-rata', 'Menguasai', 'Follow-up']],
+      COMPETENCY_TEST_TYPES.map((t) => {
+        const subset = items.filter((it) => it.testType === t);
+        const subAvg =
+          subset.length > 0
+            ? subset.reduce((s, it) => s + it.score, 0) / subset.length
+            : 0;
+        const okCount = subset.filter((it) => it.status === 'Menguasai').length;
+        return [
+          t,
+          subset.length,
+          subset.length > 0 ? formatCompetencyScore(subAvg) : '-',
+          okCount,
+          subset.length - okCount,
+        ];
+      }),
+    );
+
+    addSectionHeading(
+      state,
+      'REKAP PENILAIAN PER STAFF',
+      `${staffSummary.length} staff dinilai`,
+    );
+
+    renderAutoTable(
+      state,
       [
         [
           'Outlet',
           'Nama Staff',
-          'Menu Diuji',
-          'Menguasai',
-          'Coaching',
-          'Belum',
+          'SOS',
+          'NPD Desc',
+          'Product Knowledge',
+          'Total Diuji',
           'Rata-rata',
           'Status',
         ],
@@ -1434,10 +1462,16 @@ function appendMenuSection(
       staffSummary.map((s) => [
         s.outlet,
         s.staffName,
+        s.sosAvg !== null
+          ? `${formatCompetencyScore(s.sosAvg)} (${s.sosCount})`
+          : '-',
+        s.npdAvg !== null
+          ? `${formatCompetencyScore(s.npdAvg)} (${s.npdCount})`
+          : '-',
+        s.pkAvg !== null
+          ? `${formatCompetencyScore(s.pkAvg)} (${s.pkCount})`
+          : '-',
         s.totalTests,
-        s.menguasaiCount,
-        s.coachingCount,
-        s.belumCount,
         formatCompetencyScore(s.avgScore),
         s.status,
       ]),
@@ -1445,8 +1479,8 @@ function appendMenuSection(
 
     addSectionHeading(
       state,
-      'DETAIL PENILAIAN PRODUCT KNOWLEDGE',
-      `${items.length} baris penilaian menu`,
+      'DETAIL PENILAIAN COMPETENCY TEST',
+      `${items.length} baris penilaian`,
     );
 
     renderAutoTable(
@@ -1455,10 +1489,10 @@ function appendMenuSection(
         [
           'Tanggal',
           'Outlet',
+          'Kategori Test',
           'Nama Staff',
           'PIC',
-          'Kategori',
-          'Nama Menu',
+          'Item Dinilai',
           'Harga',
           'Skor',
           'Status',
@@ -1468,11 +1502,11 @@ function appendMenuSection(
       items.map((it) => [
         formatCompetencyDateID(it.tanggal),
         it.outlet,
+        getCompetencyTestTypeShortLabel(it.testType),
         it.staffName,
         it.picName || '-',
-        it.menuCategory,
         it.menuItemName,
-        formatRupiah(it.menuPrice),
+        it.testType === 'SOS' ? '-' : formatRupiah(it.menuPrice),
         formatCompetencyScore(it.score),
         it.status,
         it.notes || '-',
