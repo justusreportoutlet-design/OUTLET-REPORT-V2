@@ -12,6 +12,44 @@ import { ManpowerScheduleSection } from './ManpowerScheduleSection';
 export const REGIONAL_SERVICE_MANAGER_ROLE = 'Regional Service Manager';
 export const DEFAULT_REGIONAL_SERVICE_MANAGER_NAME = 'Christian Kaian';
 
+export const MANPOWER_DEPARTMENT_OPTIONS = [
+  'Leader',
+  'Cashier',
+  'Greeter',
+  'Checker',
+  'Service',
+  'Other',
+] as const;
+
+export const MANPOWER_JABATAN_OPTIONS = [
+  'Restaurant Manager',
+  'Asst Restaurant Manager',
+  'Restaurant Supervisor',
+  'Restaurant Captain',
+  'Cashier',
+  'Greeter',
+  'Food Checker',
+  'Server',
+  'Casual',
+  'Other',
+] as const;
+
+const STANDARD_DEPT_OPTIONS = MANPOWER_DEPARTMENT_OPTIONS.filter(
+  (opt) => opt !== 'Other',
+);
+const STANDARD_JABATAN_OPTIONS = MANPOWER_JABATAN_OPTIONS.filter(
+  (opt) => opt !== 'Other',
+);
+
+function findMatchingOption(
+  raw: string,
+  options: readonly string[],
+): string | null {
+  const lower = raw.trim().toLowerCase();
+  if (!lower) return null;
+  return options.find((opt) => opt.toLowerCase() === lower) ?? null;
+}
+
 export function isRegionalServiceManagerRole(role?: string): boolean {
   return (
     (role ?? '').trim().toLowerCase() ===
@@ -91,6 +129,7 @@ interface EditModalState {
   idx: number;
   field: EditableFieldKind;
   value: string;
+  customValue?: string;
 }
 
 function normalizeOutletScope(outlet?: string): string {
@@ -223,7 +262,8 @@ export function ManpowerTableSection({
   );
   const [activeTab, setActiveTab] = useState<'manpower' | 'schedule'>('manpower');
   const [showAddDeptModal, setShowAddDeptModal] = useState(false);
-  const [newDeptName, setNewDeptName] = useState('');
+  const [newDeptName, setNewDeptName] = useState<string>('Leader');
+  const [newDeptCustomName, setNewDeptCustomName] = useState('');
   const [newDeptBudget, setNewDeptBudget] = useState('0');
   const [confirmDeleteDept, setConfirmDeleteDept] = useState<string | null>(null);
   const [editModal, setEditModal] = useState<EditModalState | null>(null);
@@ -277,16 +317,40 @@ export function ManpowerTableSection({
     if (!dep) return;
 
     let currentVal = '';
-    if (field === 'dept') currentVal = dep.name;
-    else if (field === 'budget') currentVal = String(dep.budget || 0);
+    let customVal = '';
+    if (field === 'dept') {
+      const matched = findMatchingOption(dep.name, STANDARD_DEPT_OPTIONS);
+      if (matched) {
+        currentVal = matched;
+      } else {
+        currentVal = 'Other';
+        customVal = dep.name;
+      }
+    } else if (field === 'budget') currentVal = String(dep.budget || 0);
     else if (field === 'prevBudget')
       currentVal = String(dep.prevBudget ?? dep.budget ?? 0);
     else if (field === 'remark') currentVal = dep.remark ?? '';
     else if (field === 'nama') currentVal = dep.staff[idx]?.[0] ?? '';
-    else if (field === 'jabatan') currentVal = dep.staff[idx]?.[1] ?? '';
-    else if (field === 'staffRemark') currentVal = dep.staff[idx]?.[2] ?? '';
+    else if (field === 'jabatan') {
+      const rawJabatan = (dep.staff[idx]?.[1] ?? '').trim();
+      const matched = findMatchingOption(rawJabatan, STANDARD_JABATAN_OPTIONS);
+      if (matched) {
+        currentVal = matched;
+      } else if (!rawJabatan || rawJabatan === '-') {
+        currentVal = STANDARD_JABATAN_OPTIONS[0];
+      } else {
+        currentVal = 'Other';
+        customVal = rawJabatan;
+      }
+    } else if (field === 'staffRemark') currentVal = dep.staff[idx]?.[2] ?? '';
 
-    setEditModal({ dept: deptName, idx, field, value: currentVal });
+    setEditModal({
+      dept: deptName,
+      idx,
+      field,
+      value: currentVal,
+      customValue: customVal,
+    });
   };
 
   const handleSaveEditedField = () => {
@@ -308,7 +372,11 @@ export function ManpowerTableSection({
       );
 
       if (field === 'dept') {
-        const nextName = value.trim().toUpperCase();
+        const resolved =
+          value === 'Other'
+            ? (editModal.customValue ?? '').trim()
+            : value.trim();
+        const nextName = resolved.toUpperCase();
         return {
           ...d,
           name: nextName || d.name,
@@ -349,10 +417,14 @@ export function ManpowerTableSection({
               ? [value.trim() || curName, curPos, curRemark]
               : [value.trim() || curName, curPos];
         } else if (field === 'jabatan') {
+          const resolvedJabatan =
+            value === 'Other'
+              ? (editModal.customValue ?? '').trim()
+              : value.trim();
           clonedStaff[idx] =
             curRemark !== undefined
-              ? [curName, value.trim() || '-', curRemark]
-              : [curName, value.trim() || '-'];
+              ? [curName, resolvedJabatan || '-', curRemark]
+              : [curName, resolvedJabatan || '-'];
         } else if (field === 'staffRemark') {
           clonedStaff[idx] = [curName, curPos, value.trim()];
         }
@@ -421,11 +493,14 @@ export function ManpowerTableSection({
 
   const handleAddDepartment = () => {
     if (!resolvedOutlet) return;
-    const trimmed = newDeptName.trim().toUpperCase();
+    const rawDept =
+      newDeptName === 'Other' ? newDeptCustomName.trim() : newDeptName.trim();
+    const trimmed = rawDept.toUpperCase();
     if (!trimmed) return;
     if (departments.some((d) => d.name.toUpperCase() === trimmed)) {
       setShowAddDeptModal(false);
-      setNewDeptName('');
+      setNewDeptName('Leader');
+      setNewDeptCustomName('');
       return;
     }
     const parsedBudget = Number(newDeptBudget);
@@ -448,7 +523,8 @@ export function ManpowerTableSection({
     setData(nextPayload);
     persistManpowerData(nextPayload, resolvedOutlet);
     setShowAddDeptModal(false);
-    setNewDeptName('');
+    setNewDeptName('Leader');
+    setNewDeptCustomName('');
     setNewDeptBudget('0');
     showStatus(`Department ${trimmed} ditambahkan!`);
   };
@@ -495,7 +571,8 @@ export function ManpowerTableSection({
             <button
               type="button"
               onClick={() => {
-                setNewDeptName('');
+                setNewDeptName('Leader');
+                setNewDeptCustomName('');
                 setNewDeptBudget('0');
                 setShowAddDeptModal(true);
               }}
@@ -995,27 +1072,105 @@ export function ManpowerTableSection({
             <p className="mb-3 text-xs font-semibold text-slate-500">
               {editModal.dept}
             </p>
-            <input
-              type={isNumericEdit ? 'number' : 'text'}
-              min={isNumericEdit ? '0' : undefined}
-              inputMode={isNumericEdit ? 'numeric' : 'text'}
-              autoFocus
-              value={editModal.value}
-              onChange={(e) =>
-                setEditModal((prev) =>
-                  prev ? { ...prev, value: e.target.value } : null,
-                )
-              }
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleSaveEditedField();
+            {editModal.field === 'dept' ? (
+              <div className="space-y-2.5">
+                <select
+                  autoFocus
+                  value={editModal.value}
+                  onChange={(e) =>
+                    setEditModal((prev) =>
+                      prev ? { ...prev, value: e.target.value } : null,
+                    )
+                  }
+                  className="w-full rounded-[10px] border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-[#1E2A8A]"
+                >
+                  {MANPOWER_DEPARTMENT_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+                {editModal.value === 'Other' && (
+                  <input
+                    type="text"
+                    value={editModal.customValue ?? ''}
+                    onChange={(e) =>
+                      setEditModal((prev) =>
+                        prev ? { ...prev, customValue: e.target.value } : null,
+                      )
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveEditedField();
+                      }
+                    }}
+                    placeholder="Tulis nama department lainnya..."
+                    className="w-full rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-[#1E2A8A]"
+                  />
+                )}
+              </div>
+            ) : editModal.field === 'jabatan' ? (
+              <div className="space-y-2.5">
+                <select
+                  autoFocus
+                  value={editModal.value}
+                  onChange={(e) =>
+                    setEditModal((prev) =>
+                      prev ? { ...prev, value: e.target.value } : null,
+                    )
+                  }
+                  className="w-full rounded-[10px] border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-[#1E2A8A]"
+                >
+                  {MANPOWER_JABATAN_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+                {editModal.value === 'Other' && (
+                  <input
+                    type="text"
+                    value={editModal.customValue ?? ''}
+                    onChange={(e) =>
+                      setEditModal((prev) =>
+                        prev ? { ...prev, customValue: e.target.value } : null,
+                      )
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSaveEditedField();
+                      }
+                    }}
+                    placeholder="Tulis jabatan lainnya..."
+                    className="w-full rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-[#1E2A8A]"
+                  />
+                )}
+              </div>
+            ) : (
+              <input
+                type={isNumericEdit ? 'number' : 'text'}
+                min={isNumericEdit ? '0' : undefined}
+                inputMode={isNumericEdit ? 'numeric' : 'text'}
+                autoFocus
+                value={editModal.value}
+                onChange={(e) =>
+                  setEditModal((prev) =>
+                    prev ? { ...prev, value: e.target.value } : null,
+                  )
                 }
-              }}
-              className={`w-full rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-[#1E2A8A] ${
-                isNumericEdit ? 'font-mono font-bold tabular-nums' : ''
-              }`}
-            />
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleSaveEditedField();
+                  }
+                }}
+                className={`w-full rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-[#1E2A8A] ${
+                  isNumericEdit ? 'font-mono font-bold tabular-nums' : ''
+                }`}
+              />
+            )}
             <div className="mt-4 space-y-2">
               <button
                 type="button"
@@ -1103,15 +1258,29 @@ export function ManpowerTableSection({
                 >
                   NAMA DEPARTMENT
                 </label>
-                <input
+                <select
                   id="mpNewDept"
-                  type="text"
                   autoFocus
                   value={newDeptName}
                   onChange={(e) => setNewDeptName(e.target.value)}
-                  placeholder="Contoh: PASTRY SECTION"
-                  className="w-full rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-[#1E2A8A]"
-                />
+                  className="w-full rounded-[10px] border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-[#1E2A8A]"
+                >
+                  {MANPOWER_DEPARTMENT_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+                {newDeptName === 'Other' && (
+                  <input
+                    id="mpNewDeptCustom"
+                    type="text"
+                    value={newDeptCustomName}
+                    onChange={(e) => setNewDeptCustomName(e.target.value)}
+                    placeholder="Tulis nama department lainnya..."
+                    className="mt-2 w-full rounded-[10px] border border-slate-200 px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-[#1E2A8A]"
+                  />
+                )}
               </div>
               <div>
                 <label
