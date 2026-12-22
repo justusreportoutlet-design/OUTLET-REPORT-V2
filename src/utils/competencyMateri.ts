@@ -21,6 +21,7 @@ export interface MenuDescriptionEntry {
 export interface SosStepItem {
   id: string;
   stepNumber: number;
+  group?: string;
   title: string;
   targetTime: string;
   standard: string;
@@ -34,118 +35,465 @@ export interface CompetencyMateriStore {
   updatedAt: number;
 }
 
+export const DEFAULT_SOS_UPDATE_LABEL = 'UPDATE : 13 Oktober 2026';
+
 export const DEFAULT_SOS_STEPS: SosStepItem[] = [
+  // A. KEDATANGAN & PENYAMBUTAN TAMU
   {
-    id: 'sos_1',
+    id: 'gsp_1',
     stepNumber: 1,
-    title: 'Greeting & Welcoming',
-    targetTime: '≤ 30 detik',
-    standard:
-      'Sambut tamu dengan senyum hangat, kontak mata, sikap ramah, dan sapaan standar outlet ("Selamat siang/malam Bapak/Ibu, selamat datang di..."). Tanyakan apakah sudah memiliki reservasi atau walk-in serta jumlah tamu.',
-    keyPoints:
-      'Grooming rapi, postur terbuka, gunakan nada suara ramah & sopan, hindari membiarkan tamu menunggu tanpa disapa.',
+    group: 'A. KEDATANGAN & PENYAMBUTAN TAMU',
+    title: 'Menyambut Tamu',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
     updatedAt: 0,
   },
   {
-    id: 'sos_2',
+    id: 'gsp_2',
     stepNumber: 2,
-    title: 'Seating & Escorting',
-    targetTime: '≤ 1 menit',
-    standard:
-      'Antar tamu ke meja sesuai preferensi area (Smoking / Non-Smoking) dan jumlah pax. Tarik kursi untuk tamu (utamakan wanita/anak/lansia), tawarkan baby chair bila diperlukan.',
-    keyPoints:
-      'Pastikan meja, kursi, dan tableware bersih serta siap pakai sebelum tamu duduk.',
+    group: 'A. KEDATANGAN & PENYAMBUTAN TAMU',
+    title: 'Menanyakan Reservasi',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
     updatedAt: 0,
   },
   {
-    id: 'sos_3',
+    id: 'gsp_3',
     stepNumber: 3,
-    title: 'Menu Presentation',
-    targetTime: '≤ 1 menit setelah duduk',
-    standard:
-      'Berikan buku menu dalam keadaan terbuka dari sisi kanan tamu. Perkenalkan menu promo aktif, Best Seller, dan menu NPD / Enhancement sebagai rekomendasi.',
-    keyPoints:
-      'Sebutkan nama menu dengan benar dan jelaskan keunggulan singkatnya. Beri tamu waktu yang cukup untuk memilih.',
+    group: 'A. KEDATANGAN & PENYAMBUTAN TAMU',
+    title: 'Mengantarkan Tamu Ke Meja',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
     updatedAt: 0,
   },
   {
-    id: 'sos_4',
+    id: 'gsp_4',
     stepNumber: 4,
-    title: 'Taking Order & Upselling',
-    targetTime: '≤ 3–5 menit setelah duduk',
-    standard:
-      'Catat pesanan dengan lengkap termasuk tingkat kematangan (doneness), pilihan saus/side dish, preferensi es/gula, dan alergi makanan. Lakukan suggestive selling / upselling (appetizer, mocktail, dessert, atau combo).',
-    keyPoints:
-      'Selalu ulangi pesanan (repeat order) dengan jelas untuk menghindari salah input / void bill.',
+    group: 'A. KEDATANGAN & PENYAMBUTAN TAMU',
+    title: 'Mempersilakan Tamu Duduk',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
     updatedAt: 0,
   },
   {
-    id: 'sos_5',
+    id: 'gsp_5',
     stepNumber: 5,
-    title: 'Serving Food & Beverage',
-    targetTime: 'Beverage ≤ 7 mnt · Food ≤ 15–20 mnt',
-    standard:
-      'Sajikan minuman terlebih dahulu diikuti makanan (appetizer → main course → dessert). Sajikan dari sisi kanan tamu, sebutkan nama hidangan, dan pastikan suhu serta plating sesuai standar.',
-    keyPoints:
-      'Pastikan peralatan makan (cutlery) dan condiment sudah tersedia di meja sebelum hidangan tiba. Ucapkan "Selamat menikmati".',
+    group: 'A. KEDATANGAN & PENYAMBUTAN TAMU',
+    title: 'Memberikan Menu',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
     updatedAt: 0,
   },
   {
-    id: 'sos_6',
+    id: 'gsp_6',
     stepNumber: 6,
-    title: 'Check Back / Quality Check',
-    targetTime: '2–3 menit setelah makanan disajikan',
-    standard:
-      'Hampiri meja dengan sopan dan tanyakan kepuasan tamu terkait rasa, tingkat kematangan, serta kelengkapan pesanan ("Bagaimana rasa hidangannya Bapak/Ibu? Apakah ada yang kurang?").',
-    keyPoints:
-      'Jika ada keluhan/temuan masalah, segera dengarkan tanpa membantah, minta maaf, koordinasikan ke Leader/PIC, dan tindak lanjuti secepatnya.',
+    group: 'A. KEDATANGAN & PENYAMBUTAN TAMU',
+    title: 'Memperkenalkan Diri',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
     updatedAt: 0,
   },
+
+  // B. JUSTUS MEMBERSHIP & INFORMASI PROMO
   {
-    id: 'sos_7',
+    id: 'gsp_7',
     stepNumber: 7,
-    title: 'Clear Up & Crumbing',
-    targetTime: '≤ 2 menit setelah tamu selesai',
-    standard:
-      'Minta izin sebelum mengangkat piring/gelas kotor dari sisi kanan tamu. Bersihkan remah-remah di meja (crumbing) sebelum menawarkan hidangan berikutnya.',
-    keyPoints:
-      'Hindari menumpuk piring di depan tamu. Pastikan meja tetap rapi dan nyaman selama tamu masih berada di outlet.',
+    group: 'B. JUSTUS MEMBERSHIP & INFORMASI PROMO',
+    title: 'Menanyakan Member Justus',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
     updatedAt: 0,
   },
   {
-    id: 'sos_8',
+    id: 'gsp_8',
     stepNumber: 8,
-    title: 'Offer Additional / Dessert & Review',
-    targetTime: 'Setelah main course selesai',
-    standard:
-      'Tawarkan menu dessert, kopi/teh, atau minuman tambahan. Bila tamu tampak puas, arahkan dengan sopan untuk mengisi ulasan Google Review / GSI.',
-    keyPoints:
-      'Jangan memaksa tamu untuk review; sampaikan sebagai bentuk apresiasi atas kunjungan mereka.',
+    group: 'B. JUSTUS MEMBERSHIP & INFORMASI PROMO',
+    title: 'Menyampaikan Promo Bank',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
     updatedAt: 0,
   },
   {
-    id: 'sos_9',
+    id: 'gsp_9',
     stepNumber: 9,
-    title: 'Billing & Payment',
-    targetTime: '≤ 3 menit setelah diminta',
-    standard:
-      'Cek kembali kesesuaian item di bill sebelum menyerahkan dalam bill holder tertutup. Tanyakan promo/member yang berlaku, proses pembayaran dengan teliti, dan kembalikan kartu/uang kembalian beserta struk.',
-    keyPoints:
-      'Pastikan nominal pembayaran, EDC, QRIS, atau tunai dihitung ulang di depan tamu.',
+    group: 'B. JUSTUS MEMBERSHIP & INFORMASI PROMO',
+    title: 'Menyampaikan Promo / NPD',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+
+  // C. MEMBUAT PESANAN & PENJUALAN
+  {
+    id: 'gsp_10',
+    stepNumber: 10,
+    group: 'C. MEMBUAT PESANAN & PENJUALAN',
+    title: 'Mencatat Pesanan & Memberikan Rekomendasi',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
     updatedAt: 0,
   },
   {
-    id: 'sos_10',
-    stepNumber: 10,
-    title: 'Farewell & Thank You',
-    targetTime: 'Saat tamu beranjak keluar',
-    standard:
-      'Bantu cek barang bawaan tamu agar tidak tertinggal di meja/kursi. Ucapkan terima kasih dengan tulus dan undang kembali ("Terima kasih atas kunjungannya Bapak/Ibu, ditunggu kedatangannya kembali!").',
-    keyPoints:
-      'Beri salam hormat dengan senyum hangat dan segera lakukan table reset untuk tamu berikutnya.',
+    id: 'gsp_11',
+    stepNumber: 11,
+    group: 'C. MEMBUAT PESANAN & PENJUALAN',
+    title: 'Menawarkan Menu Pembuka',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_12',
+    stepNumber: 12,
+    group: 'C. MEMBUAT PESANAN & PENJUALAN',
+    title: 'Menawarkan Minuman & Menambah Penjualan',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_13',
+    stepNumber: 13,
+    group: 'C. MEMBUAT PESANAN & PENJUALAN',
+    title: 'Mengulang Pesanan',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+
+  // D. DATA MEMBER & KONFIRMASI PESANAN
+  {
+    id: 'gsp_14',
+    stepNumber: 14,
+    group: 'D. DATA MEMBER & KONFIRMASI PESANAN',
+    title: 'Menanyakan Data Member',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_15',
+    stepNumber: 15,
+    group: 'D. DATA MEMBER & KONFIRMASI PESANAN',
+    title: 'Menyampaikan Waktu Penyajian',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_16',
+    stepNumber: 16,
+    group: 'D. DATA MEMBER & KONFIRMASI PESANAN',
+    title: 'Menawarkan Bantuan',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_17',
+    stepNumber: 17,
+    group: 'D. DATA MEMBER & KONFIRMASI PESANAN',
+    title: 'Mengambil Kembali Menu',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+
+  // E. PROSES PESANAN & PERSIAPAN SET UP ALAT SAJI
+  {
+    id: 'gsp_18',
+    stepNumber: 18,
+    group: 'E. PROSES PESANAN & PERSIAPAN SET UP ALAT SAJI',
+    title: 'Memasukan Pesanan Ke Sistem POS',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_19',
+    stepNumber: 19,
+    group: 'E. PROSES PESANAN & PERSIAPAN SET UP ALAT SAJI',
+    title: 'Menyiapkan Peralatan Saji',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_20',
+    stepNumber: 20,
+    group: 'E. PROSES PESANAN & PERSIAPAN SET UP ALAT SAJI',
+    title: 'Meletakan Checkmark & Meminta Tamu Memeriksa Kembali Pesanan',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+
+  // F. PENYAJIAN MINUMAN
+  {
+    id: 'gsp_21',
+    stepNumber: 21,
+    group: 'F. PENYAJIAN MINUMAN',
+    title: 'Menyajikan Minuman',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_22',
+    stepNumber: 22,
+    group: 'F. PENYAJIAN MINUMAN',
+    title: 'Mempersilakan Tamu Menikmati Minuman',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_23',
+    stepNumber: 23,
+    group: 'F. PENYAJIAN MINUMAN',
+    title: 'Memberikan Tanda Checkmark Untuk Minuman Yang Telah Disajikan',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+
+  // G. PENYAJIAN MENU PEMBUKA
+  {
+    id: 'gsp_24',
+    stepNumber: 24,
+    group: 'G. PENYAJIAN MENU PEMBUKA',
+    title: 'Menyajikan Menu Pembuka',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_25',
+    stepNumber: 25,
+    group: 'G. PENYAJIAN MENU PEMBUKA',
+    title: 'Mempersilakan Tamu Menikmati Menu Pembuka',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_26',
+    stepNumber: 26,
+    group: 'G. PENYAJIAN MENU PEMBUKA',
+    title: 'Memberikan Tanda Checkmark Untuk Menu Pembuka',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_27',
+    stepNumber: 27,
+    group: 'G. PENYAJIAN MENU PEMBUKA',
+    title: 'Membersihkan Alat Saji/Makan Menu Pembuka Yang Telah Selesai',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+
+  // H. PENYAJIAN MENU UTAMA
+  {
+    id: 'gsp_28',
+    stepNumber: 28,
+    group: 'H. PENYAJIAN MENU UTAMA',
+    title: 'Menyajikan Menu Utama',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_29',
+    stepNumber: 29,
+    group: 'H. PENYAJIAN MENU UTAMA',
+    title: 'Menyampaikan Tingkat Kematangan Steak Apabila Tidak Sesuai Pesanan',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_30',
+    stepNumber: 30,
+    group: 'H. PENYAJIAN MENU UTAMA',
+    title: 'Melakukan Konfirmasi Seluruh Pesanan Tamu',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_31',
+    stepNumber: 31,
+    group: 'H. PENYAJIAN MENU UTAMA',
+    title: 'Mempersilakan Tamu Menikmati Menu Utama',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_32',
+    stepNumber: 32,
+    group: 'H. PENYAJIAN MENU UTAMA',
+    title: 'Menawarkan Bantuan Atau Kebutuhan Tambahan',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_33',
+    stepNumber: 33,
+    group: 'H. PENYAJIAN MENU UTAMA',
+    title: 'Memberikan Tanda Checkmark Untuk Pesanan Menu Utama',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+
+  // I. MEMASTIKAN PENGALAMAN TAMU
+  {
+    id: 'gsp_34',
+    stepNumber: 34,
+    group: 'I. MEMASTIKAN PENGALAMAN TAMU',
+    title: 'Melakukan Table Visit & Memastikan Kepuasan Tamu',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+
+  // J. CLEAR UP & DESSERT
+  {
+    id: 'gsp_35',
+    stepNumber: 35,
+    group: 'J. CLEAR UP & DESSERT',
+    title: 'Membersihkan Alat Saji/Makan Menu Utama Yang Telah Selesai',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_36',
+    stepNumber: 36,
+    group: 'J. CLEAR UP & DESSERT',
+    title: 'Menawarkan Dessert/Coffee/Tea',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+
+  // K. FEEDBACK TAMU
+  {
+    id: 'gsp_37',
+    stepNumber: 37,
+    group: 'K. FEEDBACK TAMU',
+    title: 'Meminta Feedback Tamu',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+
+  // L. PEMBAYARAN & TAMU MENINGGALKAN RESTORAN
+  {
+    id: 'gsp_38',
+    stepNumber: 38,
+    group: 'L. PEMBAYARAN & TAMU MENINGGALKAN RESTORAN',
+    title: 'Menyerahkan Bill Kepada Tamu',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_39',
+    stepNumber: 39,
+    group: 'L. PEMBAYARAN & TAMU MENINGGALKAN RESTORAN',
+    title: 'Cashier Menanyakan Pengalaman Tamu',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_40',
+    stepNumber: 40,
+    group: 'L. PEMBAYARAN & TAMU MENINGGALKAN RESTORAN',
+    title: 'Mengingatkan Barang Bawaan',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_41',
+    stepNumber: 41,
+    group: 'L. PEMBAYARAN & TAMU MENINGGALKAN RESTORAN',
+    title: 'Mengucapkan Terima Kasih Dan Mengundang Kembali',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
+    updatedAt: 0,
+  },
+  {
+    id: 'gsp_42',
+    stepNumber: 42,
+    group: 'L. PEMBAYARAN & TAMU MENINGGALKAN RESTORAN',
+    title: 'Membersihkan Dan Menata Kembali Meja',
+    targetTime: '',
+    standard: '',
+    keyPoints: '',
     updatedAt: 0,
   },
 ];
+
+function isLegacyDefaultSosSteps(steps: SosStepItem[]): boolean {
+  return (
+    steps.length === 10 &&
+    steps[0]?.id === 'sos_1' &&
+    steps[0]?.title === 'Greeting & Welcoming' &&
+    steps[4]?.id === 'sos_5' &&
+    steps[4]?.title === 'Serving Food & Beverage' &&
+    steps[9]?.id === 'sos_10' &&
+    steps[9]?.title === 'Farewell & Thank You'
+  );
+}
 
 function createDefaultStore(): CompetencyMateriStore {
   return {
@@ -160,13 +508,17 @@ export function loadCompetencyMateriStore(): CompetencyMateriStore {
     const raw = localStorage.getItem(COMPETENCY_MATERI_STORAGE_KEY);
     if (!raw) return createDefaultStore();
     const parsed = JSON.parse(raw) as Partial<CompetencyMateriStore>;
-    const sosSteps =
+    const rawSteps =
       Array.isArray(parsed.sosSteps) && parsed.sosSteps.length > 0
-        ? parsed.sosSteps.map((s, idx) => ({
+        ? parsed.sosSteps
+        : null;
+    const sosSteps =
+      !rawSteps || isLegacyDefaultSosSteps(rawSteps)
+        ? DEFAULT_SOS_STEPS.map((s) => ({ ...s }))
+        : rawSteps.map((s, idx) => ({
             ...s,
             stepNumber: idx + 1,
-          }))
-        : DEFAULT_SOS_STEPS.map((s) => ({ ...s }));
+          }));
     return {
       menuDescriptions:
         parsed.menuDescriptions && typeof parsed.menuDescriptions === 'object'

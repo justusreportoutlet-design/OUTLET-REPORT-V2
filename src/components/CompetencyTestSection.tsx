@@ -271,11 +271,15 @@ export function CompetencyTestSection({
       return materiStore.sosSteps.map((step, idx) => ({
         id: step.id,
         name: `${idx + 1}. ${step.title}`,
-        category: 'SOS',
+        category: step.group || 'SOS',
         price: 0,
         stepNumber: idx + 1,
         sla: step.targetTime || '-',
-        subtitle: step.standard,
+        subtitle: step.group
+          ? step.standard
+            ? `${step.group} · ${step.standard}`
+            : step.group
+          : step.standard,
       }));
     }
 

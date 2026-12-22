@@ -81,6 +81,7 @@ export function CompetencyMateriView({
   const [editingSos, setEditingSos] = useState<SosStepItem | null>(null);
   const [creatingSos, setCreatingSos] = useState(false);
   const [sosTitle, setSosTitle] = useState('');
+  const [sosGroup, setSosGroup] = useState('');
   const [sosTargetTime, setSosTargetTime] = useState('');
   const [sosStandard, setSosStandard] = useState('');
   const [sosKeyPoints, setSosKeyPoints] = useState('');
@@ -243,6 +244,7 @@ export function CompetencyMateriView({
     setCreatingSos(true);
     setEditingSos(null);
     setSosTitle('');
+    setSosGroup('');
     setSosTargetTime('');
     setSosStandard('');
     setSosKeyPoints('');
@@ -252,6 +254,7 @@ export function CompetencyMateriView({
     setCreatingSos(false);
     setEditingSos(step);
     setSosTitle(step.title);
+    setSosGroup(step.group ?? '');
     setSosTargetTime(step.targetTime);
     setSosStandard(step.standard);
     setSosKeyPoints(step.keyPoints);
@@ -263,13 +266,14 @@ export function CompetencyMateriView({
   };
 
   const handleSaveSos = () => {
-    if (!sosTitle.trim() || !sosStandard.trim()) return;
+    if (!sosTitle.trim()) return;
     if (creatingSos) {
       const newStep: SosStepItem = {
         id: `sos_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         stepNumber: store.sosSteps.length + 1,
+        ...(sosGroup.trim() ? { group: sosGroup.trim() } : {}),
         title: sosTitle.trim(),
-        targetTime: sosTargetTime.trim() || '-',
+        targetTime: sosTargetTime.trim(),
         standard: sosStandard.trim(),
         keyPoints: sosKeyPoints.trim(),
         updatedAt: Date.now(),
@@ -281,8 +285,9 @@ export function CompetencyMateriView({
         s.id === editingSos.id
           ? {
               ...s,
+              group: sosGroup.trim() || undefined,
               title: sosTitle.trim(),
-              targetTime: sosTargetTime.trim() || '-',
+              targetTime: sosTargetTime.trim(),
               standard: sosStandard.trim(),
               keyPoints: sosKeyPoints.trim(),
               updatedAt: Date.now(),
@@ -904,17 +909,17 @@ export function CompetencyMateriView({
         </section>
       )}
 
-      {/* TAB 3: SOS (SEQUENCE OF SERVICE) */}
+      {/* TAB 3: SOS (GENERAL SERVICE PROCEDURE) */}
       {activeTab === 'sos' && (
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3.5 sm:px-5">
             <div>
               <h2 className="flex items-center gap-1.5 text-sm font-extrabold text-emerald-950">
                 <ClipboardList className="h-4 w-4 text-emerald-700" />
-                Sequence of Service (SOS)
+                General Service Procedure — Justus Steakhouse (SOS)
               </h2>
               <p className="mt-0.5 text-[11px] font-medium text-emerald-800">
-                Standar tahapan pelayanan dari kedatangan hingga perpisahan tamu · Dapat diubah sesuai SOP outlet.
+                UPDATE : 13 Oktober 2026 · {store.sosSteps.length} langkah standar pelayanan · Dapat diubah sesuai SOP outlet.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -938,59 +943,75 @@ export function CompetencyMateriView({
           </div>
 
           <div className="space-y-3">
-            {store.sosSteps.map((step, idx) => (
-              <article
-                key={step.id}
-                className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex items-start gap-3">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1E2A8A] font-mono text-sm font-black text-white">
-                      {idx + 1}
-                    </span>
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-sm font-black text-slate-900 sm:text-base">
-                          {step.title}
-                        </h3>
-                        <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">
-                          SLA: {step.targetTime || '-'}
-                        </span>
-                      </div>
-                      <p className="mt-1.5 text-xs leading-relaxed text-slate-700 sm:text-[13px]">
-                        {step.standard}
-                      </p>
-                      {step.keyPoints && (
-                        <p className="mt-2 rounded-lg bg-[#F4F5F9] px-3 py-2 text-[11px] font-medium text-slate-600">
-                          <b className="text-[#1E2A8A]">Poin Penting:</b>{' '}
-                          {step.keyPoints}
-                        </p>
-                      )}
-                    </div>
-                  </div>
+            {store.sosSteps.map((step, idx) => {
+              const prevGroup = idx > 0 ? (store.sosSteps[idx - 1].group ?? '') : '';
+              const currentGroup = step.group ?? '';
+              const showGroupHeader = Boolean(currentGroup && currentGroup !== prevGroup);
 
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => openEditSos(step)}
-                      aria-label={`Edit langkah ${step.title}`}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-[#EEF2FF] hover:text-[#1E2A8A]"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteSos(step.id)}
-                      aria-label={`Hapus langkah ${step.title}`}
-                      className="inline-flex items-center rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-700"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+              return (
+                <div key={step.id} className="space-y-2.5">
+                  {showGroupHeader && (
+                    <div className="mt-2 flex items-center gap-2 rounded-xl bg-[#1E2A8A] px-3.5 py-2 text-white shadow-xs">
+                      <span className="text-xs font-black tracking-wide">
+                        {currentGroup}
+                      </span>
+                    </div>
+                  )}
+                  <article className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs sm:p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#1E2A8A] font-mono text-xs font-black text-white">
+                          {idx + 1}
+                        </span>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-sm font-black text-slate-900">
+                              {step.title}
+                            </h3>
+                            {step.targetTime && (
+                              <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">
+                                SLA: {step.targetTime}
+                              </span>
+                            )}
+                          </div>
+                          {step.standard && (
+                            <p className="mt-1 text-xs leading-relaxed text-slate-700 sm:text-[13px]">
+                              {step.standard}
+                            </p>
+                          )}
+                          {step.keyPoints && (
+                            <p className="mt-2 rounded-lg bg-[#F4F5F9] px-3 py-2 text-[11px] font-medium text-slate-600">
+                              <b className="text-[#1E2A8A]">Poin Penting:</b>{' '}
+                              {step.keyPoints}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditSos(step)}
+                          aria-label={`Edit langkah ${step.title}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-[#EEF2FF] hover:text-[#1E2A8A]"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSos(step.id)}
+                          aria-label={`Hapus langkah ${step.title}`}
+                          className="inline-flex items-center rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-700"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </article>
                 </div>
-              </article>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}
@@ -1234,20 +1255,33 @@ export function CompetencyMateriView({
             <div className="space-y-3 text-xs">
               <div>
                 <label className="mb-1 block font-bold text-slate-600">
-                  Judul Tahapan <span className="text-[#FF4D2E]">*</span>
+                  Bagian / Tahap (Opsional)
                 </label>
                 <input
                   type="text"
-                  value={sosTitle}
-                  onChange={(e) => setSosTitle(e.target.value)}
-                  placeholder="Contoh: Greeting & Welcoming"
+                  value={sosGroup}
+                  onChange={(e) => setSosGroup(e.target.value)}
+                  placeholder="Contoh: A. KEDATANGAN & PENYAMBUTAN TAMU"
                   className="w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
                 />
               </div>
 
               <div>
                 <label className="mb-1 block font-bold text-slate-600">
-                  Target Waktu / SLA
+                  Judul Tahapan <span className="text-[#FF4D2E]">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={sosTitle}
+                  onChange={(e) => setSosTitle(e.target.value)}
+                  placeholder="Contoh: Menyambut Tamu"
+                  className="w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2.5 text-sm text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block font-bold text-slate-600">
+                  Target Waktu / SLA (Opsional)
                 </label>
                 <input
                   type="text"
@@ -1260,8 +1294,7 @@ export function CompetencyMateriView({
 
               <div>
                 <label className="mb-1 block font-bold text-slate-600">
-                  Standar Pelayanan &amp; Script{' '}
-                  <span className="text-[#FF4D2E]">*</span>
+                  Standar Pelayanan &amp; Script (Opsional)
                 </label>
                 <textarea
                   rows={4}
@@ -1297,7 +1330,7 @@ export function CompetencyMateriView({
               <button
                 type="button"
                 onClick={handleSaveSos}
-                disabled={!sosTitle.trim() || !sosStandard.trim()}
+                disabled={!sosTitle.trim()}
                 className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
                 Simpan SOS
@@ -1323,7 +1356,7 @@ export function CompetencyMateriView({
               Reset SOS ke Standar Awal?
             </h3>
             <p className="mt-1.5 text-xs text-slate-600">
-              Semua perubahan pada langkah SOS akan diganti dengan 10 langkah standar awal.
+              Semua perubahan pada langkah SOS akan diganti dengan 42 langkah General Service Procedure (Update: 13 Oktober 2026).
             </p>
             <div className="mt-4 flex justify-end gap-2">
               <button
