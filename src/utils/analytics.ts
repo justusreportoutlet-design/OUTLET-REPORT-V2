@@ -774,10 +774,12 @@ export function loadAllSubmissions(): SubmissionRecord[] {
 }
 
 export function computeGsiScore(records: SubmissionRecord[]): { score: number | null; responses: number } {
-  // Columns: EXCELLENT (5), GOOD (4), AVERAGE (3), POOR (2), ABSTAIN (ignored)
+  // Columns: EXCELLENT (4 poin), GOOD (3 poin), AVERAGE (2 poin), POOR (1 poin), ABSTAIN (0 poin)
   const weights = [100, 75, 50, 25];
+  const pointWeights = [4, 3, 2, 1];
   let weightedSum = 0;
-  let totalResponses = 0;
+  let totalPoints = 0;
+  let rawResponses = 0;
 
   for (const rec of records) {
     if (!rec.matrix?.values) continue;
@@ -786,18 +788,19 @@ export function computeGsiScore(records: SubmissionRecord[]): { score: number | 
         const count = Number(row[ci] ?? 0);
         if (count > 0) {
           weightedSum += count * weights[ci];
-          totalResponses += count;
+          totalPoints += count * pointWeights[ci];
+          rawResponses += count;
         }
       }
     }
   }
 
-  if (totalResponses === 0) {
+  if (rawResponses === 0) {
     return { score: null, responses: 0 };
   }
   return {
-    score: weightedSum / totalResponses,
-    responses: totalResponses,
+    score: weightedSum / rawResponses,
+    responses: Math.round((totalPoints / 6) * 10) / 10,
   };
 }
 
@@ -1959,12 +1962,18 @@ export function computeRecapSubjectSummary(
   const gsiColTotals = GSI_COLS.map((_, ci) =>
     gsiRows.reduce((s, r) => s + r.cols[ci], 0),
   );
-  const gsiGrandResp = gsiColTotals.slice(0, 4).reduce((s, v) => s + v, 0);
+  const gsiPointWeights = [4, 3, 2, 1];
+  const gsiGrandRawResp = gsiColTotals.slice(0, 4).reduce((s, v) => s + v, 0);
+  const gsiGrandPoints = gsiColTotals
+    .slice(0, 4)
+    .reduce((s, v, ci) => s + v * gsiPointWeights[ci], 0);
+  const gsiGrandResp =
+    gsiGrandRawResp > 0 ? Math.round((gsiGrandPoints / 6) * 10) / 10 : 0;
   const gsiGrandWeighted = gsiColTotals
     .slice(0, 4)
     .reduce((s, v, ci) => s + v * gsiWeights[ci], 0);
   const gsiGrandScore =
-    gsiGrandResp > 0 ? gsiGrandWeighted / gsiGrandResp : null;
+    gsiGrandRawResp > 0 ? gsiGrandWeighted / gsiGrandRawResp : null;
 
   return {
     grRows,

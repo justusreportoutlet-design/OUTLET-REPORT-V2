@@ -160,25 +160,31 @@ function getPredicate(skor: number, totalResp: number): string {
 function getPredicateBadgeStyle(pred: string): {
   bg: string;
   color: string;
+  border: string;
 } {
   switch (pred) {
     case 'EXCELLENT':
-      return { bg: 'rgba(16, 185, 129, 0.18)', color: '#34d399' };
+      return { bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' };
     case 'GOOD':
-      return { bg: 'rgba(59, 130, 246, 0.18)', color: '#60a5fa' };
+      return { bg: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' };
     case 'AVERAGE':
-      return { bg: 'rgba(245, 158, 11, 0.18)', color: '#fbbf24' };
+      return { bg: '#fffbeb', color: '#b45309', border: '#fde68a' };
     case 'POOR':
-      return { bg: 'rgba(239, 68, 68, 0.18)', color: '#f87171' };
+      return { bg: '#fef2f2', color: '#b91c1c', border: '#fecaca' };
     case 'ABSTAIN':
-      return { bg: 'rgba(139, 92, 246, 0.18)', color: '#a78bfa' };
+      return { bg: '#f5f3ff', color: '#6d28d9', border: '#ddd6fe' };
     default:
-      return { bg: '#1e293b', color: '#94a3b8' };
+      return { bg: '#f1f5f9', color: '#475569', border: '#cbd5e1' };
   }
 }
 
 function fmtNum(n: number): string {
   return (n || 0).toLocaleString('id-ID');
+}
+
+function fmtRespon(n: number): string {
+  const rounded = Math.round((n || 0) * 10) / 10;
+  return rounded.toLocaleString('id-ID', { maximumFractionDigits: 1 });
 }
 
 function fmtPct(part: number, total: number): string {
@@ -371,12 +377,13 @@ export function GsiRegionalReportBox({
 
     const totResp = rows.reduce((a, r) => a + r.totalResp, 0);
     const totPoin = rows.reduce((a, r) => a + r.totalPoin, 0);
+    const totRespByPoin = totPoin / 6;
     const avgSkor = totResp > 0 ? (totPoin / (totResp * 4)) * 100 : 0;
 
-    return { rows, totResp, totPoin, avgSkor };
+    return { rows, totResp, totRespByPoin, totPoin, avgSkor };
   };
 
-  const { rows, totResp, totPoin, avgSkor } = useMemo(
+  const { rows, totResp, totRespByPoin, totPoin, avgSkor } = useMemo(
     () => computeSubjectRows(effectiveArea),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [effectiveArea, outletFilter, gsiV2Records, dataGsiEntries],
@@ -416,6 +423,7 @@ export function GsiRegionalReportBox({
         outletName,
         area: getOutletArea(outletName),
         totResp: summary.totResp,
+        totRespByPoin: summary.totRespByPoin,
         totPoin: summary.totPoin,
         avgSkor: summary.avgSkor,
         pred: getPredicate(summary.avgSkor, summary.totResp),
@@ -531,8 +539,9 @@ export function GsiRegionalReportBox({
     }
     const resp = SCALE_KEYS.reduce((a, k) => a + counts[k], 0);
     const poin = SCALE_KEYS.reduce((a, k) => a + counts[k] * SCALE_WEIGHTS[k], 0);
+    const respByPoin = poin / 6;
     const skor = resp > 0 ? (poin / (resp * 4)) * 100 : 0;
-    return { counts, resp, poin, skor, pred: getPredicate(skor, resp) };
+    return { counts, resp, respByPoin, poin, skor, pred: getPredicate(skor, resp) };
   };
 
   const dailyBreakdown = useMemo(() => {
@@ -590,19 +599,19 @@ export function GsiRegionalReportBox({
     <div
       id="gsiReportBox"
       data-page="gsi"
-      className="mb-5 rounded-[18px] bg-[#0f172a] p-4 text-white shadow-md sm:p-5"
+      className="mb-5 rounded-[18px] border border-slate-200/80 border-l-4 border-l-[#1E2A8A] bg-white p-4 text-slate-900 shadow-xs sm:p-5"
     >
       {/* Top Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="text-sm font-extrabold tracking-wide text-[#fbbf24] sm:text-base">
+          <h3 className="text-sm font-extrabold tracking-wide text-[#1E2A8A] sm:text-base">
             📊 {isOutletLocked ? `REKAPAN NILAI GSI — ${outletFilter.toUpperCase()}` : 'REKAPAN TOTAL NILAI GSI REGIONAL'} ({periodLabel})
           </h3>
-          <p className="mt-1 text-[11px] text-slate-400">
+          <p className="mt-1 text-[11px] text-slate-500">
             Total akumulasi respon kuesioner berdasarkan skala penilaian Excellent, Good, Average, Poor, dan Abstain
           </p>
           {contributingUsers.length > 0 && (
-            <p className="mt-1 text-[11px] font-semibold text-emerald-300">
+            <p className="mt-1 text-[11px] font-semibold text-emerald-700">
               Diinput oleh: {contributingUsers.join(', ')}
             </p>
           )}
@@ -611,11 +620,11 @@ export function GsiRegionalReportBox({
         <button
           type="button"
           onClick={() => setInputOpen((prev) => !prev)}
-          className="inline-flex items-center gap-2 rounded-full border border-slate-700 bg-[#0f172a] px-3.5 py-2 text-xs font-bold text-white transition-colors hover:border-slate-500 hover:bg-slate-800"
+          className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-[#C7D2FE] bg-[#EEF2FF] px-3.5 py-2 text-xs font-bold text-[#1E2A8A] transition-colors hover:bg-[#E0E7FF]"
         >
           <span>TOTAL SKOR NILAI</span>
-          <span className="text-[#fbbf24]">●</span>
-          <span className="text-slate-300">Respon Nilai</span>
+          <span className="text-[#6C3BFF]">●</span>
+          <span className="text-slate-600">Respon Nilai</span>
         </button>
       </div>
 
@@ -623,23 +632,23 @@ export function GsiRegionalReportBox({
       {inputOpen && (
         <form
           onSubmit={handleSaveInlineGsi}
-          className="mt-4 rounded-xl border border-slate-700 bg-[#020617] p-4"
+          className="mt-4 rounded-xl border border-slate-200 bg-slate-50/90 p-4"
         >
           <div className="mb-3 flex items-center justify-between">
-            <span className="text-xs font-extrabold tracking-wide text-[#fbbf24] uppercase">
+            <span className="text-xs font-extrabold tracking-wide text-[#1E2A8A] uppercase">
               + INPUT / UPDATE RESPON GSI
             </span>
             <button
               type="button"
               onClick={() => setInputOpen(false)}
-              className="rounded-lg px-2 py-1 text-xs font-bold text-slate-400 hover:bg-slate-800 hover:text-white"
+              className="rounded-lg px-2 py-1 text-xs font-bold text-slate-500 hover:bg-slate-200 hover:text-slate-900"
             >
               TUTUP
             </button>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
-              <label className="mb-1 block text-[11px] font-bold text-slate-300">
+              <label className="mb-1 block text-[11px] font-bold text-slate-700">
                 Subject GSI
               </label>
               <select
@@ -647,7 +656,7 @@ export function GsiRegionalReportBox({
                 onChange={(e) =>
                   setInSubject(e.target.value as GsiSubjectMeta['code'])
                 }
-                className="w-full rounded-lg border border-slate-700 bg-[#0f172a] px-3 py-2 text-xs font-bold text-white focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900 focus:border-[#1E2A8A] focus:outline-none"
               >
                 {GSI_SUBJECTS.map((s) => (
                   <option key={s.code} value={s.code}>
@@ -657,14 +666,14 @@ export function GsiRegionalReportBox({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-bold text-slate-300">
+              <label className="mb-1 block text-[11px] font-bold text-slate-700">
                 Outlet {isOutletLocked ? '(Terkunci)' : '(Opsional)'}
               </label>
               <select
                 value={inOutlet}
                 disabled={isOutletLocked}
                 onChange={(e) => setInOutlet(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-[#0f172a] px-3 py-2 text-xs font-bold text-white focus:border-emerald-500 focus:outline-none disabled:opacity-75"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900 focus:border-[#1E2A8A] focus:outline-none disabled:bg-slate-100 disabled:text-slate-500"
               >
                 {!isOutletLocked && (
                   <option value="">-- Sesuai Regional ({gsiArea}) --</option>
@@ -677,25 +686,25 @@ export function GsiRegionalReportBox({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-bold text-slate-300">
+              <label className="mb-1 block text-[11px] font-bold text-slate-700">
                 Tanggal
               </label>
               <input
                 type="date"
                 value={inDate}
                 onChange={(e) => setInDate(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-[#0f172a] px-3 py-2 text-xs font-bold text-white focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-900 focus:border-[#1E2A8A] focus:outline-none"
               />
             </div>
           </div>
 
           <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-5">
             {[
-              { label: 'EXCELLENT (4)', val: inExcellent, set: setInExcellent, color: '#10b981' },
-              { label: 'GOOD (3)', val: inGood, set: setInGood, color: '#3b82f6' },
-              { label: 'AVERAGE (2)', val: inAverage, set: setInAverage, color: '#f59e0b' },
-              { label: 'POOR (1)', val: inPoor, set: setInPoor, color: '#ef4444' },
-              { label: 'ABSTAIN (0)', val: inAbstain, set: setInAbstain, color: '#8b5cf6' },
+              { label: 'EXCELLENT (4)', val: inExcellent, set: setInExcellent, color: '#059669' },
+              { label: 'GOOD (3)', val: inGood, set: setInGood, color: '#2563eb' },
+              { label: 'AVERAGE (2)', val: inAverage, set: setInAverage, color: '#d97706' },
+              { label: 'POOR (1)', val: inPoor, set: setInPoor, color: '#dc2626' },
+              { label: 'ABSTAIN (0)', val: inAbstain, set: setInAbstain, color: '#6c3bff' },
             ].map((fld) => (
               <div key={fld.label}>
                 <label
@@ -709,7 +718,7 @@ export function GsiRegionalReportBox({
                   min={0}
                   value={fld.val}
                   onChange={(e) => fld.set(e.target.value)}
-                  className="w-full rounded-lg border border-slate-700 bg-[#0f172a] px-3 py-2 text-center font-mono text-xs font-bold text-white focus:border-emerald-500 focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-center font-mono text-xs font-bold text-slate-900 focus:border-[#1E2A8A] focus:outline-none"
                 />
               </div>
             ))}
@@ -718,7 +727,7 @@ export function GsiRegionalReportBox({
           <div className="mt-3 flex justify-end">
             <button
               type="submit"
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white transition-colors hover:bg-emerald-500"
+              className="rounded-lg bg-[#1E2A8A] px-4 py-2 text-xs font-extrabold text-white transition-all hover:brightness-110"
             >
               💾 SIMPAN NILAI GSI
             </button>
@@ -733,8 +742,8 @@ export function GsiRegionalReportBox({
           return (
             <div
               key={card.key}
-              className="min-w-[140px] flex-1 rounded-[14px] bg-[#0f172a] p-3.5"
-              style={{ border: `1px solid ${card.color}55` }}
+              className="min-w-[140px] flex-1 rounded-[14px] bg-slate-50/70 p-3.5"
+              style={{ border: `1px solid ${card.color}40` }}
             >
               <div className="flex items-center justify-between gap-2">
                 <span
@@ -750,11 +759,11 @@ export function GsiRegionalReportBox({
                   Skor: {card.skorLabel}
                 </span>
               </div>
-              <div className="mt-1.5 font-mono text-[26px] leading-tight font-extrabold text-white tabular-nums">
+              <div className="mt-1.5 font-mono text-[26px] leading-tight font-extrabold text-slate-900 tabular-nums">
                 {fmtNum(total)}
               </div>
-              <div className="mt-1 text-[11px] text-slate-400">
-                <span className="font-mono font-semibold text-slate-300 tabular-nums">
+              <div className="mt-1 text-[11px] text-slate-500">
+                <span className="font-mono font-bold text-slate-700 tabular-nums">
                   {fmtPct(total, totResp)}
                 </span>
                 {' \u00A0\u00A0 '}
@@ -768,17 +777,17 @@ export function GsiRegionalReportBox({
       {/* Format Badge + Regional Filter Buttons */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-md bg-[#10b981] px-2 py-1 text-[10px] font-extrabold text-white">
+          <span className="rounded-md bg-[#1E2A8A] px-2 py-1 text-[10px] font-extrabold text-white">
             FORMAT STANDAR REKAPAN GSI
           </span>
-          <span className="text-xs font-bold text-slate-200">
-            • Total Respon = Total dari Rata-Rata (Setiap Subject)
+          <span className="text-xs font-bold text-slate-700">
+            • Total Respon = Total Poin ÷ 6
           </span>
         </div>
 
         {isOutletLocked ? (
           <div className="flex flex-wrap gap-1.5">
-            <span className="rounded-full bg-[#10b981] px-3 py-2 text-[11px] font-extrabold text-white">
+            <span className="rounded-full bg-[#1E2A8A] px-3 py-2 text-[11px] font-extrabold text-white">
               📍 OUTLET TERKUNCI: {outletFilter.toUpperCase()}
             </span>
           </div>
@@ -796,10 +805,10 @@ export function GsiRegionalReportBox({
                   key={btn.id}
                   type="button"
                   onClick={() => setGsiArea(btn.id)}
-                  className={`rounded-full px-3 py-2 text-[11px] font-extrabold transition-colors ${
+                  className={`cursor-pointer rounded-full px-3 py-2 text-[11px] font-extrabold transition-colors ${
                     active
-                      ? 'bg-[#10b981] text-white'
-                      : 'bg-[#1e293b] text-slate-200 hover:bg-slate-700'
+                      ? 'bg-[#1E2A8A] text-white shadow-xs'
+                      : 'bg-[#F4F5F9] text-slate-700 hover:bg-slate-200'
                   }`}
                 >
                   {btn.label}
@@ -812,10 +821,10 @@ export function GsiRegionalReportBox({
               onClick={() =>
                 setExtraMode((m) => (m === 'COMPARE' ? 'NONE' : 'COMPARE'))
               }
-              className={`rounded-full px-3 py-2 text-[11px] font-extrabold transition-colors ${
+              className={`cursor-pointer rounded-full px-3 py-2 text-[11px] font-extrabold transition-colors ${
                 extraMode === 'COMPARE'
-                  ? 'bg-[#3b82f6] text-white'
-                  : 'bg-[#1e293b] text-slate-200 hover:bg-slate-700'
+                  ? 'bg-[#6C3BFF] text-white shadow-xs'
+                  : 'bg-[#F5F2FF] text-[#6C3BFF] hover:bg-[#EDE9FE]'
               }`}
             >
               BANDINGKAN AREA
@@ -826,10 +835,10 @@ export function GsiRegionalReportBox({
               onClick={() =>
                 setExtraMode((m) => (m === 'OUTLET' ? 'NONE' : 'OUTLET'))
               }
-              className={`rounded-full px-3 py-2 text-[11px] font-extrabold transition-colors ${
+              className={`cursor-pointer rounded-full px-3 py-2 text-[11px] font-extrabold transition-colors ${
                 extraMode === 'OUTLET'
-                  ? 'bg-[#3b82f6] text-white'
-                  : 'bg-[#1e293b] text-slate-200 hover:bg-slate-700'
+                  ? 'bg-[#6C3BFF] text-white shadow-xs'
+                  : 'bg-[#F5F2FF] text-[#6C3BFF] hover:bg-[#EDE9FE]'
               }`}
             >
               📊 PER OUTLET
@@ -840,75 +849,73 @@ export function GsiRegionalReportBox({
 
       {/* Main Regional Table Title */}
       <div className="mb-2.5">
-        <div className="text-[13px] font-extrabold text-white">
+        <div className="text-[13px] font-extrabold text-[#1E2A8A]">
           📋 TABEL REKAPAN {isOutletLocked ? `GSI ${outletFilter.toUpperCase()}` : 'SELURUH GSI REGIONAL'} ({periodLabel})
         </div>
-        <div className="mt-1 text-[11px] text-slate-400">
-          Daftar 6 Subject GSI mengurut ke bawah. Skala (Nilai): Excellent, Good, Average, Poor, Abstain mengurut ke kanan. Total respon dihitung dari rata-rata respon setiap subjek.
+        <div className="mt-1 text-[11px] text-slate-500">
+          Daftar 6 Subject GSI mengurut ke bawah. Skala (Nilai): Excellent, Good, Average, Poor, Abstain mengurut ke kanan. Total respon dihitung dari Total Poin ÷ 6.
         </div>
       </div>
 
       {/* Main Regional Table */}
-      <div className="overflow-x-auto rounded-xl border border-slate-800 bg-[#020617]/40">
+      <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
         <table className="w-full min-w-[980px] border-collapse text-center text-xs">
           <thead>
-            <tr className="bg-[#020617] text-[11px] font-extrabold">
-              <th className="border-b border-slate-800 px-2.5 py-2.5 text-slate-200">
-                NO
-              </th>
-              <th className="border-b border-slate-800 px-3 py-2.5 text-left text-slate-200">
+            <tr className="gsi-mainhdr bg-[#1E2A8A] text-[11px] font-extrabold text-white">
+              <th className="border-b border-[#1E2A8A] px-2.5 py-2.5">NO</th>
+              <th className="border-b border-[#1E2A8A] px-3 py-2.5 text-left">
                 SUBJECT GSI (MENGURUT KE BAWAH)
               </th>
               <th
                 colSpan={2}
-                className="border-b border-slate-800 px-2 py-2.5 text-[#10b981]"
+                className="border-b border-[#1E2A8A] px-2 py-2.5 text-emerald-200"
               >
                 ★ EXCELLENT (4)
               </th>
               <th
                 colSpan={2}
-                className="border-b border-slate-800 px-2 py-2.5 text-[#3b82f6]"
+                className="border-b border-[#1E2A8A] px-2 py-2.5 text-sky-200"
               >
                 ★ GOOD (3)
               </th>
               <th
                 colSpan={2}
-                className="border-b border-slate-800 px-2 py-2.5 text-[#f59e0b]"
+                className="border-b border-[#1E2A8A] px-2 py-2.5 text-amber-200"
               >
                 ● AVERAGE (2)
               </th>
               <th
                 colSpan={2}
-                className="border-b border-slate-800 px-2 py-2.5 text-[#ef4444]"
+                className="border-b border-[#1E2A8A] px-2 py-2.5 text-rose-200"
               >
                 ● POOR (1)
               </th>
               <th
                 colSpan={2}
-                className="border-b border-slate-800 px-2 py-2.5 text-[#8b5cf6]"
+                className="border-b border-[#1E2A8A] px-2 py-2.5 text-violet-200"
               >
                 ◐ ABSTAIN (0)
               </th>
-              <th className="border-b border-slate-800 px-2.5 py-2.5 text-slate-200">
+              <th className="border-b border-[#1E2A8A] px-2.5 py-2.5">
                 TOTAL RESPON
               </th>
-              <th className="border-b border-slate-800 px-2.5 py-2.5 text-slate-200">
+              <th className="border-b border-[#1E2A8A] px-2.5 py-2.5">
                 TOTAL POIN
               </th>
-              <th className="border-b border-slate-800 px-2.5 py-2.5 text-slate-200">
+              <th className="border-b border-[#1E2A8A] px-2.5 py-2.5">
                 SKOR GSI (%)
               </th>
-              <th className="border-b border-slate-800 px-2.5 py-2.5 text-slate-200">
+              <th className="border-b border-[#1E2A8A] px-2.5 py-2.5">
                 PREDIKAT
               </th>
             </tr>
-            <tr className="bg-[#020617] text-[10px] font-bold text-slate-400">
-              <th className="border-b border-slate-800 px-2 py-1.5" />
-              <th className="border-b border-slate-800 px-3 py-1.5" />
+            <tr className="gsi-subhdr bg-[#EEF2FF] text-[10px] font-bold text-[#1E2A8A]">
+              <th className="border-b border-slate-200 px-2 py-1.5" />
+              <th className="border-b border-slate-200 px-3 py-1.5" />
               {SCALE_KEYS.map((k) => (
                 <th
                   key={`subhdr-${k}-qty`}
-                  className="border-b border-slate-800 px-2 py-1.5"
+                  className="border-b border-slate-200 px-2 py-1.5"
                 >
                   QTY
                 </th>
@@ -916,15 +923,15 @@ export function GsiRegionalReportBox({
                 qtyEl,
                 <th
                   key={`subhdr-${SCALE_KEYS[i]}-pct`}
-                  className="border-b border-slate-800 px-2 py-1.5"
+                  className="border-b border-slate-200 px-2 py-1.5"
                 >
                   %
                 </th>,
               ])}
-              <th className="border-b border-slate-800 px-2 py-1.5" />
-              <th className="border-b border-slate-800 px-2 py-1.5" />
-              <th className="border-b border-slate-800 px-2 py-1.5" />
-              <th className="border-b border-slate-800 px-2 py-1.5" />
+              <th className="border-b border-slate-200 px-2 py-1.5" />
+              <th className="border-b border-slate-200 px-2 py-1.5" />
+              <th className="border-b border-slate-200 px-2 py-1.5" />
+              <th className="border-b border-slate-200 px-2 py-1.5" />
             </tr>
           </thead>
 
@@ -934,45 +941,49 @@ export function GsiRegionalReportBox({
               return (
                 <tr
                   key={r.s.code}
-                  className="border-b border-[#1e293b] transition-colors hover:bg-slate-800/40"
+                  className="border-b border-slate-200 transition-colors hover:bg-slate-50"
                 >
-                  <td className="px-2.5 py-3 text-slate-300">{r.idx + 1}</td>
+                  <td className="px-2.5 py-3 text-slate-500">{r.idx + 1}</td>
                   <td className="px-3 py-3 text-left font-sans whitespace-nowrap">
                     <span style={{ color: r.s.color }} className="mr-1.5">
                       ●
                     </span>
-                    <b className="text-white">{r.s.name}</b>{' '}
-                    <span className="ml-1 rounded-md bg-[#1e293b] px-1.5 py-0.5 font-mono text-[10px] font-bold text-slate-300">
+                    <b className="text-slate-900">{r.s.name}</b>{' '}
+                    <span className="ml-1 rounded-md bg-[#EEF2FF] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#1E2A8A]">
                       {r.s.code}
                     </span>
                   </td>
                   {SCALE_KEYS.map((k) => [
                     <td
                       key={`${r.s.code}-${k}-qty`}
-                      className="px-2 py-3 font-bold text-white"
+                      className="px-2 py-3 font-bold text-slate-900"
                     >
                       {fmtNum(r.d[k])}
                     </td>,
                     <td
                       key={`${r.s.code}-${k}-pct`}
-                      className="px-2 py-3 text-[#94a3b8]"
+                      className="px-2 py-3 text-slate-500"
                     >
                       {fmtPct(r.d[k], r.totalResp)}
                     </td>,
                   ])}
-                  <td className="px-2.5 py-3 font-bold text-white">
+                  <td className="px-2.5 py-3 font-bold text-slate-900">
                     {fmtNum(r.totalResp)}
                   </td>
-                  <td className="px-2.5 py-3 font-bold text-white">
+                  <td className="px-2.5 py-3 font-bold text-slate-900">
                     {fmtNum(r.totalPoin)}
                   </td>
-                  <td className="px-2.5 py-3 font-extrabold text-[#fbbf24]">
+                  <td className="px-2.5 py-3 font-extrabold text-[#1E2A8A]">
                     {r.totalResp > 0 ? `${r.skor.toFixed(1)}%` : '-'}
                   </td>
                   <td className="px-2.5 py-3 font-sans">
                     <span
                       className="inline-block rounded-full px-2.5 py-1 text-[10px] font-extrabold whitespace-nowrap"
-                      style={{ backgroundColor: badge.bg, color: badge.color }}
+                      style={{
+                        backgroundColor: badge.bg,
+                        color: badge.color,
+                        border: `1px solid ${badge.border}`,
+                      }}
                     >
                       {r.pred}
                     </span>
@@ -983,48 +994,52 @@ export function GsiRegionalReportBox({
           </tbody>
 
           <tfoot className="font-mono tabular-nums">
-            <tr className="bg-[#020617]">
+            <tr className="border-t-2 border-[#1E2A8A]/20 bg-[#EEF2FF]">
               <td
                 colSpan={2}
-                className="px-3 py-3 text-left font-sans font-extrabold text-[#10b981] whitespace-nowrap"
+                className="px-3 py-3 text-left font-sans font-extrabold text-[#1E2A8A] whitespace-nowrap"
               >
                 TOTAL / RATA-RATA REGIONAL{' '}
-                <span className="ml-1 text-[10px] font-semibold text-[#94a3b8]">
+                <span className="ml-1 text-[10px] font-semibold text-slate-500">
                   (6 SUBJEK GSI)
                 </span>
               </td>
               {SCALE_KEYS.map((k) => [
                 <td
                   key={`foot-${k}-qty`}
-                  className="px-2 py-3 font-bold text-white"
+                  className="px-2 py-3 font-bold text-slate-900"
                 >
                   {fmtNum(scaleTotals[k])}
                 </td>,
                 <td
                   key={`foot-${k}-pct`}
-                  className="px-2 py-3 text-[#94a3b8]"
+                  className="px-2 py-3 text-slate-500"
                 >
                   {fmtPct(scaleTotals[k], totResp)}
                 </td>,
               ])}
-              <td className="px-2.5 py-3 text-[10px] text-[#94a3b8]">
-                <div className="font-sans">RATA-RATA 6 SUBJECT</div>
-                <b className="text-xs text-white">
-                  {fmtNum(Math.round(totResp / 6))}
+              <td className="px-2.5 py-3 text-[10px] text-slate-500">
+                <div className="font-sans font-bold text-[#1E2A8A]">
+                  TOTAL POIN ÷ 6
+                </div>
+                <b className="text-xs text-[#6C3BFF]">
+                  {fmtRespon(totRespByPoin)}
                 </b>
               </td>
-              <td className="px-2.5 py-3 text-[10px] text-[#94a3b8]">
-                <div className="font-sans">TOTAL POIN</div>
-                <b className="text-xs text-white">{fmtNum(totPoin)}</b>
+              <td className="px-2.5 py-3 text-[10px] text-slate-500">
+                <div className="font-sans font-bold text-[#1E2A8A]">
+                  TOTAL POIN
+                </div>
+                <b className="text-xs text-slate-900">{fmtNum(totPoin)}</b>
               </td>
-              <td className="px-2.5 py-3 font-extrabold text-[#fbbf24]">
-                <div className="font-sans text-[10px] font-semibold text-slate-400">
+              <td className="px-2.5 py-3 font-extrabold text-[#1E2A8A]">
+                <div className="font-sans text-[10px] font-semibold text-slate-500">
                   Target: 90.0%
                 </div>
                 <div>{totResp > 0 ? `${avgSkor.toFixed(1)}%` : '-'}</div>
               </td>
               <td className="px-2.5 py-3 font-sans">
-                <span className="inline-block rounded-full bg-[#1e293b] px-2.5 py-1 text-[10px] font-extrabold text-slate-200 whitespace-nowrap">
+                <span className="inline-block rounded-full border border-[#C7D2FE] bg-white px-2.5 py-1 text-[10px] font-extrabold text-[#1E2A8A] whitespace-nowrap">
                   {totResp > 0 ? 'ADA DATA' : 'NO DATA'}
                 </span>
               </td>
@@ -1035,165 +1050,154 @@ export function GsiRegionalReportBox({
 
       {/* Extra View 1: Bandingkan Area */}
       {extraMode === 'COMPARE' && (
-        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-800 bg-[#020617]/60 p-3.5">
-          <div className="mb-2.5 text-xs font-extrabold text-[#60a5fa] uppercase">
+        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+          <div className="mb-2.5 text-xs font-extrabold text-[#1E2A8A] uppercase">
             📊 PERBANDINGAN GSI PER AREA REGIONAL ({periodLabel})
           </div>
-          <table className="w-full min-w-[680px] border-collapse text-center text-xs">
-            <thead>
-              <tr className="bg-[#020617] text-[10px] font-bold text-slate-300">
-                <th className="border-b border-slate-800 px-3 py-2 text-left">
-                  AREA REGIONAL
-                </th>
-                <th className="border-b border-slate-800 px-2 py-2 text-[#10b981]">
-                  EXCELLENT
-                </th>
-                <th className="border-b border-slate-800 px-2 py-2 text-[#3b82f6]">
-                  GOOD
-                </th>
-                <th className="border-b border-slate-800 px-2 py-2 text-[#f59e0b]">
-                  AVERAGE
-                </th>
-                <th className="border-b border-slate-800 px-2 py-2 text-[#ef4444]">
-                  POOR
-                </th>
-                <th className="border-b border-slate-800 px-2 py-2 text-[#8b5cf6]">
-                  ABSTAIN
-                </th>
-                <th className="border-b border-slate-800 px-2 py-2">
-                  TOTAL RESPON
-                </th>
-                <th className="border-b border-slate-800 px-2 py-2">
-                  SKOR GSI (%)
-                </th>
-                <th className="border-b border-slate-800 px-2 py-2">
-                  PREDIKAT
-                </th>
-              </tr>
-            </thead>
-            <tbody className="font-mono tabular-nums">
-              {areaComparison.map((a) => {
-                const badge = getPredicateBadgeStyle(a.pred);
-                return (
-                  <tr
-                    key={a.key}
-                    className="border-b border-slate-800/80 last:border-b-0"
-                  >
-                    <td className="px-3 py-2.5 text-left font-sans font-bold text-white">
-                      {a.label}
-                    </td>
-                    <td className="px-2 py-2.5">{fmtNum(a.scaleSums.excellent)}</td>
-                    <td className="px-2 py-2.5">{fmtNum(a.scaleSums.good)}</td>
-                    <td className="px-2 py-2.5">{fmtNum(a.scaleSums.average)}</td>
-                    <td className="px-2 py-2.5">{fmtNum(a.scaleSums.poor)}</td>
-                    <td className="px-2 py-2.5">{fmtNum(a.scaleSums.abstain)}</td>
-                    <td className="px-2 py-2.5 font-bold text-white">
-                      {fmtNum(a.totResp)}
-                    </td>
-                    <td className="px-2 py-2.5 font-extrabold text-[#fbbf24]">
-                      {a.totResp > 0 ? `${a.avgSkor.toFixed(1)}%` : '-'}
-                    </td>
-                    <td className="px-2 py-2.5 font-sans">
-                      <span
-                        className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold"
-                        style={{ backgroundColor: badge.bg, color: badge.color }}
-                      >
-                        {a.pred}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+            <table className="w-full min-w-[680px] border-collapse text-center text-xs">
+              <thead>
+                <tr className="gsi-mainhdr bg-[#1E2A8A] text-[10px] font-bold text-white">
+                  <th className="px-3 py-2 text-left">AREA REGIONAL</th>
+                  <th className="px-2 py-2 text-emerald-200">EXCELLENT</th>
+                  <th className="px-2 py-2 text-sky-200">GOOD</th>
+                  <th className="px-2 py-2 text-amber-200">AVERAGE</th>
+                  <th className="px-2 py-2 text-rose-200">POOR</th>
+                  <th className="px-2 py-2 text-violet-200">ABSTAIN</th>
+                  <th className="px-2 py-2">TOTAL RESPON</th>
+                  <th className="px-2 py-2">TOTAL POIN</th>
+                  <th className="px-2 py-2">SKOR GSI (%)</th>
+                  <th className="px-2 py-2">PREDIKAT</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono tabular-nums">
+                {areaComparison.map((a) => {
+                  const badge = getPredicateBadgeStyle(a.pred);
+                  return (
+                    <tr
+                      key={a.key}
+                      className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50"
+                    >
+                      <td className="px-3 py-2.5 text-left font-sans font-bold text-slate-900">
+                        {a.label}
+                      </td>
+                      <td className="px-2 py-2.5 text-slate-700">{fmtNum(a.scaleSums.excellent)}</td>
+                      <td className="px-2 py-2.5 text-slate-700">{fmtNum(a.scaleSums.good)}</td>
+                      <td className="px-2 py-2.5 text-slate-700">{fmtNum(a.scaleSums.average)}</td>
+                      <td className="px-2 py-2.5 text-slate-700">{fmtNum(a.scaleSums.poor)}</td>
+                      <td className="px-2 py-2.5 text-slate-700">{fmtNum(a.scaleSums.abstain)}</td>
+                      <td className="px-2 py-2.5 font-bold text-[#6C3BFF]">
+                        {fmtRespon(a.totRespByPoin)}
+                      </td>
+                      <td className="px-2 py-2.5 font-bold text-slate-800">
+                        {fmtNum(a.totPoin)}
+                      </td>
+                      <td className="px-2 py-2.5 font-extrabold text-[#1E2A8A]">
+                        {a.totResp > 0 ? `${a.avgSkor.toFixed(1)}%` : '-'}
+                      </td>
+                      <td className="px-2 py-2.5 font-sans">
+                        <span
+                          className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold"
+                          style={{
+                            backgroundColor: badge.bg,
+                            color: badge.color,
+                            border: `1px solid ${badge.border}`,
+                          }}
+                        >
+                          {a.pred}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
       {/* Extra View 2: Per Outlet */}
       {extraMode === 'OUTLET' && (
-        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-800 bg-[#020617]/60 p-3.5">
-          <div className="mb-2.5 text-xs font-extrabold text-[#60a5fa] uppercase">
+        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+          <div className="mb-2.5 text-xs font-extrabold text-[#1E2A8A] uppercase">
             📊 REKAP NILAI GSI PER OUTLET ({periodLabel})
           </div>
-          <table className="w-full min-w-[600px] border-collapse text-center text-xs">
-            <thead>
-              <tr className="bg-[#020617] text-[10px] font-bold text-slate-300">
-                <th className="border-b border-slate-800 px-3 py-2 text-left">
-                  OUTLET
-                </th>
-                <th className="border-b border-slate-800 px-2.5 py-2">AREA</th>
-                <th className="border-b border-slate-800 px-2.5 py-2">
-                  TOTAL RESPON
-                </th>
-                <th className="border-b border-slate-800 px-2.5 py-2">
-                  TOTAL POIN
-                </th>
-                <th className="border-b border-slate-800 px-2.5 py-2">
-                  SKOR GSI (%)
-                </th>
-                <th className="border-b border-slate-800 px-2.5 py-2">
-                  PREDIKAT
-                </th>
-              </tr>
-            </thead>
-            <tbody className="font-mono tabular-nums">
-              {outletComparison.map((row) => {
-                const badge = getPredicateBadgeStyle(row.pred);
-                return (
-                  <tr
-                    key={row.outletName}
-                    className="border-b border-slate-800/80 last:border-b-0"
-                  >
-                    <td className="px-3 py-2.5 text-left font-sans font-bold text-white">
-                      {row.outletName}
-                    </td>
-                    <td className="px-2.5 py-2.5 font-sans text-[11px] text-slate-400">
-                      {row.area === 'BEKASI' ? 'BEKASI & CIBUBUR' : row.area}
-                    </td>
-                    <td className="px-2.5 py-2.5 font-bold text-white">
-                      {fmtNum(row.totResp)}
-                    </td>
-                    <td className="px-2.5 py-2.5 font-bold text-white">
-                      {fmtNum(row.totPoin)}
-                    </td>
-                    <td className="px-2.5 py-2.5 font-extrabold text-[#fbbf24]">
-                      {row.totResp > 0 ? `${row.avgSkor.toFixed(1)}%` : '-'}
-                    </td>
-                    <td className="px-2.5 py-2.5 font-sans">
-                      <span
-                        className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold"
-                        style={{ backgroundColor: badge.bg, color: badge.color }}
-                      >
-                        {row.pred}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+            <table className="w-full min-w-[600px] border-collapse text-center text-xs">
+              <thead>
+                <tr className="gsi-mainhdr bg-[#1E2A8A] text-[10px] font-bold text-white">
+                  <th className="px-3 py-2 text-left">OUTLET</th>
+                  <th className="px-2.5 py-2">AREA</th>
+                  <th className="px-2.5 py-2">TOTAL RESPON</th>
+                  <th className="px-2.5 py-2">TOTAL POIN</th>
+                  <th className="px-2.5 py-2">SKOR GSI (%)</th>
+                  <th className="px-2.5 py-2">PREDIKAT</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono tabular-nums">
+                {outletComparison.map((row) => {
+                  const badge = getPredicateBadgeStyle(row.pred);
+                  return (
+                    <tr
+                      key={row.outletName}
+                      className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50"
+                    >
+                      <td className="px-3 py-2.5 text-left font-sans font-bold text-slate-900">
+                        {row.outletName}
+                      </td>
+                      <td className="px-2.5 py-2.5 font-sans text-[11px] text-slate-500">
+                        {row.area === 'BEKASI' ? 'BEKASI & CIBUBUR' : row.area}
+                      </td>
+                      <td className="px-2.5 py-2.5 font-bold text-[#6C3BFF]">
+                        {fmtRespon(row.totRespByPoin)}
+                      </td>
+                      <td className="px-2.5 py-2.5 font-bold text-slate-800">
+                        {fmtNum(row.totPoin)}
+                      </td>
+                      <td className="px-2.5 py-2.5 font-extrabold text-[#1E2A8A]">
+                        {row.totResp > 0 ? `${row.avgSkor.toFixed(1)}%` : '-'}
+                      </td>
+                      <td className="px-2.5 py-2.5 font-sans">
+                        <span
+                          className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold"
+                          style={{
+                            backgroundColor: badge.bg,
+                            color: badge.color,
+                            border: `1px solid ${badge.border}`,
+                          }}
+                        >
+                          {row.pred}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
       {/* Daily (Harian / Bulanan) Breakdown */}
       {dailyBreakdown.length > 0 && (
-        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-800 bg-[#020617]/60 p-3.5">
-          <div className="mb-2.5 text-xs font-extrabold text-[#fbbf24] uppercase">
+        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+          <div className="mb-2.5 text-xs font-extrabold text-[#1E2A8A] uppercase">
             📅 REKAPAN GSI {period === 'harian' ? 'HARIAN' : 'BULANAN'} ({periodLabel})
           </div>
-          <div className="max-h-[420px] overflow-auto">
+          <div className="max-h-[420px] overflow-auto rounded-lg border border-slate-200 bg-white">
             <table className="w-full min-w-[680px] border-collapse text-center text-xs">
               <thead className="sticky top-0 z-10">
-                <tr className="bg-[#020617] text-[10px] font-bold text-slate-300">
-                  <th className="border-b border-slate-800 px-3 py-2 text-left">TANGGAL</th>
-                  <th className="border-b border-slate-800 px-2 py-2 text-[#10b981]">EXCELLENT</th>
-                  <th className="border-b border-slate-800 px-2 py-2 text-[#3b82f6]">GOOD</th>
-                  <th className="border-b border-slate-800 px-2 py-2 text-[#f59e0b]">AVERAGE</th>
-                  <th className="border-b border-slate-800 px-2 py-2 text-[#ef4444]">POOR</th>
-                  <th className="border-b border-slate-800 px-2 py-2 text-[#8b5cf6]">ABSTAIN</th>
-                  <th className="border-b border-slate-800 px-2 py-2">TOTAL RESPON</th>
-                  <th className="border-b border-slate-800 px-2 py-2">SKOR GSI (%)</th>
-                  <th className="border-b border-slate-800 px-2 py-2">PREDIKAT</th>
+                <tr className="gsi-mainhdr bg-[#1E2A8A] text-[10px] font-bold text-white">
+                  <th className="px-3 py-2 text-left">TANGGAL</th>
+                  <th className="px-2 py-2 text-emerald-200">EXCELLENT</th>
+                  <th className="px-2 py-2 text-sky-200">GOOD</th>
+                  <th className="px-2 py-2 text-amber-200">AVERAGE</th>
+                  <th className="px-2 py-2 text-rose-200">POOR</th>
+                  <th className="px-2 py-2 text-violet-200">ABSTAIN</th>
+                  <th className="px-2 py-2">TOTAL RESPON</th>
+                  <th className="px-2 py-2">TOTAL POIN</th>
+                  <th className="px-2 py-2">SKOR GSI (%)</th>
+                  <th className="px-2 py-2">PREDIKAT</th>
                 </tr>
               </thead>
               <tbody className="font-mono tabular-nums">
@@ -1202,24 +1206,29 @@ export function GsiRegionalReportBox({
                   return (
                     <tr
                       key={dayRow.dateISO}
-                      className="border-b border-slate-800/80 last:border-b-0"
+                      className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50"
                     >
-                      <td className="px-3 py-2 text-left font-sans font-bold text-white whitespace-nowrap">
+                      <td className="px-3 py-2 text-left font-sans font-bold text-slate-900 whitespace-nowrap">
                         {dayRow.dayLabel}
                       </td>
-                      <td className="px-2 py-2">{fmtNum(dayRow.counts.excellent)}</td>
-                      <td className="px-2 py-2">{fmtNum(dayRow.counts.good)}</td>
-                      <td className="px-2 py-2">{fmtNum(dayRow.counts.average)}</td>
-                      <td className="px-2 py-2">{fmtNum(dayRow.counts.poor)}</td>
-                      <td className="px-2 py-2">{fmtNum(dayRow.counts.abstain)}</td>
-                      <td className="px-2 py-2 font-bold text-white">{fmtNum(dayRow.resp)}</td>
-                      <td className="px-2 py-2 font-extrabold text-[#fbbf24]">
+                      <td className="px-2 py-2 text-slate-700">{fmtNum(dayRow.counts.excellent)}</td>
+                      <td className="px-2 py-2 text-slate-700">{fmtNum(dayRow.counts.good)}</td>
+                      <td className="px-2 py-2 text-slate-700">{fmtNum(dayRow.counts.average)}</td>
+                      <td className="px-2 py-2 text-slate-700">{fmtNum(dayRow.counts.poor)}</td>
+                      <td className="px-2 py-2 text-slate-700">{fmtNum(dayRow.counts.abstain)}</td>
+                      <td className="px-2 py-2 font-bold text-[#6C3BFF]">{fmtRespon(dayRow.respByPoin)}</td>
+                      <td className="px-2 py-2 font-bold text-slate-800">{fmtNum(dayRow.poin)}</td>
+                      <td className="px-2 py-2 font-extrabold text-[#1E2A8A]">
                         {dayRow.resp > 0 ? `${dayRow.skor.toFixed(1)}%` : '-'}
                       </td>
                       <td className="px-2 py-2 font-sans">
                         <span
                           className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold"
-                          style={{ backgroundColor: badge.bg, color: badge.color }}
+                          style={{
+                            backgroundColor: badge.bg,
+                            color: badge.color,
+                            border: `1px solid ${badge.border}`,
+                          }}
                         >
                           {dayRow.pred}
                         </span>
@@ -1235,110 +1244,132 @@ export function GsiRegionalReportBox({
 
       {/* Weekly (Week 1–4) Breakdown */}
       {weeklyBreakdown.length > 0 && (
-        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-800 bg-[#020617]/60 p-3.5">
-          <div className="mb-2.5 text-xs font-extrabold text-[#fbbf24] uppercase">
+        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+          <div className="mb-2.5 text-xs font-extrabold text-[#1E2A8A] uppercase">
             📅 REKAPAN GSI PER MINGGU — WEEK 1 s/d WEEK 4 ({periodLabel})
           </div>
-          <table className="w-full min-w-[680px] border-collapse text-center text-xs">
-            <thead>
-              <tr className="bg-[#020617] text-[10px] font-bold text-slate-300">
-                <th className="border-b border-slate-800 px-3 py-2 text-left">MINGGU</th>
-                <th className="border-b border-slate-800 px-2 py-2 text-[#10b981]">EXCELLENT</th>
-                <th className="border-b border-slate-800 px-2 py-2 text-[#3b82f6]">GOOD</th>
-                <th className="border-b border-slate-800 px-2 py-2 text-[#f59e0b]">AVERAGE</th>
-                <th className="border-b border-slate-800 px-2 py-2 text-[#ef4444]">POOR</th>
-                <th className="border-b border-slate-800 px-2 py-2 text-[#8b5cf6]">ABSTAIN</th>
-                <th className="border-b border-slate-800 px-2 py-2">TOTAL RESPON</th>
-                <th className="border-b border-slate-800 px-2 py-2">SKOR GSI (%)</th>
-                <th className="border-b border-slate-800 px-2 py-2">PREDIKAT</th>
-              </tr>
-            </thead>
-            <tbody className="font-mono tabular-nums">
-              {weeklyBreakdown.map((wk) => {
-                const badge = getPredicateBadgeStyle(wk.pred);
-                return (
-                  <tr key={wk.label} className="border-b border-slate-800/80 last:border-b-0">
-                    <td className="px-3 py-2 text-left font-sans font-bold text-white whitespace-nowrap">
-                      {wk.label}{' '}
-                      <span className="font-normal text-[11px] text-slate-400">
-                        ({wk.rangeLabel})
-                      </span>
-                    </td>
-                    <td className="px-2 py-2">{fmtNum(wk.counts.excellent)}</td>
-                    <td className="px-2 py-2">{fmtNum(wk.counts.good)}</td>
-                    <td className="px-2 py-2">{fmtNum(wk.counts.average)}</td>
-                    <td className="px-2 py-2">{fmtNum(wk.counts.poor)}</td>
-                    <td className="px-2 py-2">{fmtNum(wk.counts.abstain)}</td>
-                    <td className="px-2 py-2 font-bold text-white">{fmtNum(wk.resp)}</td>
-                    <td className="px-2 py-2 font-extrabold text-[#fbbf24]">
-                      {wk.resp > 0 ? `${wk.skor.toFixed(1)}%` : '-'}
-                    </td>
-                    <td className="px-2 py-2 font-sans">
-                      <span
-                        className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold"
-                        style={{ backgroundColor: badge.bg, color: badge.color }}
-                      >
-                        {wk.pred}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+            <table className="w-full min-w-[680px] border-collapse text-center text-xs">
+              <thead>
+                <tr className="gsi-mainhdr bg-[#1E2A8A] text-[10px] font-bold text-white">
+                  <th className="px-3 py-2 text-left">MINGGU</th>
+                  <th className="px-2 py-2 text-emerald-200">EXCELLENT</th>
+                  <th className="px-2 py-2 text-sky-200">GOOD</th>
+                  <th className="px-2 py-2 text-amber-200">AVERAGE</th>
+                  <th className="px-2 py-2 text-rose-200">POOR</th>
+                  <th className="px-2 py-2 text-violet-200">ABSTAIN</th>
+                  <th className="px-2 py-2">TOTAL RESPON</th>
+                  <th className="px-2 py-2">TOTAL POIN</th>
+                  <th className="px-2 py-2">SKOR GSI (%)</th>
+                  <th className="px-2 py-2">PREDIKAT</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono tabular-nums">
+                {weeklyBreakdown.map((wk) => {
+                  const badge = getPredicateBadgeStyle(wk.pred);
+                  return (
+                    <tr
+                      key={wk.label}
+                      className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50"
+                    >
+                      <td className="px-3 py-2 text-left font-sans font-bold text-slate-900 whitespace-nowrap">
+                        {wk.label}{' '}
+                        <span className="font-normal text-[11px] text-slate-500">
+                          ({wk.rangeLabel})
+                        </span>
+                      </td>
+                      <td className="px-2 py-2 text-slate-700">{fmtNum(wk.counts.excellent)}</td>
+                      <td className="px-2 py-2 text-slate-700">{fmtNum(wk.counts.good)}</td>
+                      <td className="px-2 py-2 text-slate-700">{fmtNum(wk.counts.average)}</td>
+                      <td className="px-2 py-2 text-slate-700">{fmtNum(wk.counts.poor)}</td>
+                      <td className="px-2 py-2 text-slate-700">{fmtNum(wk.counts.abstain)}</td>
+                      <td className="px-2 py-2 font-bold text-[#6C3BFF]">{fmtRespon(wk.respByPoin)}</td>
+                      <td className="px-2 py-2 font-bold text-slate-800">{fmtNum(wk.poin)}</td>
+                      <td className="px-2 py-2 font-extrabold text-[#1E2A8A]">
+                        {wk.resp > 0 ? `${wk.skor.toFixed(1)}%` : '-'}
+                      </td>
+                      <td className="px-2 py-2 font-sans">
+                        <span
+                          className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold"
+                          style={{
+                            backgroundColor: badge.bg,
+                            color: badge.color,
+                            border: `1px solid ${badge.border}`,
+                          }}
+                        >
+                          {wk.pred}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
       {/* Yearly (Januari–Desember) Breakdown */}
       {yearlyBreakdown.length > 0 && (
-        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-800 bg-[#020617]/60 p-3.5">
-          <div className="mb-2.5 text-xs font-extrabold text-[#fbbf24] uppercase">
+        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+          <div className="mb-2.5 text-xs font-extrabold text-[#1E2A8A] uppercase">
             📆 REKAPAN GSI TAHUNAN — JANUARI s/d DESEMBER {now.getFullYear()}
           </div>
-          <table className="w-full min-w-[680px] border-collapse text-center text-xs">
-            <thead>
-              <tr className="bg-[#020617] text-[10px] font-bold text-slate-300">
-                <th className="border-b border-slate-800 px-3 py-2 text-left">BULAN</th>
-                <th className="border-b border-slate-800 px-2 py-2 text-[#10b981]">EXCELLENT</th>
-                <th className="border-b border-slate-800 px-2 py-2 text-[#3b82f6]">GOOD</th>
-                <th className="border-b border-slate-800 px-2 py-2 text-[#f59e0b]">AVERAGE</th>
-                <th className="border-b border-slate-800 px-2 py-2 text-[#ef4444]">POOR</th>
-                <th className="border-b border-slate-800 px-2 py-2 text-[#8b5cf6]">ABSTAIN</th>
-                <th className="border-b border-slate-800 px-2 py-2">TOTAL RESPON</th>
-                <th className="border-b border-slate-800 px-2 py-2">SKOR GSI (%)</th>
-                <th className="border-b border-slate-800 px-2 py-2">PREDIKAT</th>
-              </tr>
-            </thead>
-            <tbody className="font-mono tabular-nums">
-              {yearlyBreakdown.map((mo) => {
-                const badge = getPredicateBadgeStyle(mo.pred);
-                return (
-                  <tr key={mo.monthName} className="border-b border-slate-800/80 last:border-b-0">
-                    <td className="px-3 py-2 text-left font-sans font-bold text-white whitespace-nowrap">
-                      {mo.monthName}
-                    </td>
-                    <td className="px-2 py-2">{fmtNum(mo.counts.excellent)}</td>
-                    <td className="px-2 py-2">{fmtNum(mo.counts.good)}</td>
-                    <td className="px-2 py-2">{fmtNum(mo.counts.average)}</td>
-                    <td className="px-2 py-2">{fmtNum(mo.counts.poor)}</td>
-                    <td className="px-2 py-2">{fmtNum(mo.counts.abstain)}</td>
-                    <td className="px-2 py-2 font-bold text-white">{fmtNum(mo.resp)}</td>
-                    <td className="px-2 py-2 font-extrabold text-[#fbbf24]">
-                      {mo.resp > 0 ? `${mo.skor.toFixed(1)}%` : '-'}
-                    </td>
-                    <td className="px-2 py-2 font-sans">
-                      <span
-                        className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold"
-                        style={{ backgroundColor: badge.bg, color: badge.color }}
-                      >
-                        {mo.pred}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+            <table className="w-full min-w-[680px] border-collapse text-center text-xs">
+              <thead>
+                <tr className="gsi-mainhdr bg-[#1E2A8A] text-[10px] font-bold text-white">
+                  <th className="px-3 py-2 text-left">BULAN</th>
+                  <th className="px-2 py-2 text-emerald-200">EXCELLENT</th>
+                  <th className="px-2 py-2 text-sky-200">GOOD</th>
+                  <th className="px-2 py-2 text-amber-200">AVERAGE</th>
+                  <th className="px-2 py-2 text-rose-200">POOR</th>
+                  <th className="px-2 py-2 text-violet-200">ABSTAIN</th>
+                  <th className="px-2 py-2">TOTAL RESPON</th>
+                  <th className="px-2 py-2">TOTAL POIN</th>
+                  <th className="px-2 py-2">SKOR GSI (%)</th>
+                  <th className="px-2 py-2">PREDIKAT</th>
+                </tr>
+              </thead>
+              <tbody className="font-mono tabular-nums">
+                {yearlyBreakdown.map((mo) => {
+                  const badge = getPredicateBadgeStyle(mo.pred);
+                  return (
+                    <tr
+                      key={mo.monthName}
+                      className="border-b border-slate-200 last:border-b-0 hover:bg-slate-50"
+                    >
+                      <td className="px-3 py-2 text-left font-sans font-bold text-slate-900 whitespace-nowrap">
+                        {mo.monthName}
+                      </td>
+                      <td className="px-2 py-2 text-slate-700">{fmtNum(mo.counts.excellent)}</td>
+                      <td className="px-2 py-2 text-slate-700">{fmtNum(mo.counts.good)}</td>
+                      <td className="px-2 py-2 text-slate-700">{fmtNum(mo.counts.average)}</td>
+                      <td className="px-2 py-2 text-slate-700">{fmtNum(mo.counts.poor)}</td>
+                      <td className="px-2 py-2 text-slate-700">{fmtNum(mo.counts.abstain)}</td>
+                      <td className="px-2 py-2 font-bold text-[#6C3BFF]">{fmtRespon(mo.respByPoin)}</td>
+                      <td className="px-2 py-2 font-bold text-slate-800">{fmtNum(mo.poin)}</td>
+                      <td className="px-2 py-2 font-extrabold text-[#1E2A8A]">
+                        {mo.resp > 0 ? `${mo.skor.toFixed(1)}%` : '-'}
+                      </td>
+                      <td className="px-2 py-2 font-sans">
+                        <span
+                          className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-extrabold"
+                          style={{
+                            backgroundColor: badge.bg,
+                            color: badge.color,
+                            border: `1px solid ${badge.border}`,
+                          }}
+                        >
+                          {mo.pred}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </div>

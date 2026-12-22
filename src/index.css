@@ -62,17 +62,24 @@
 }
 
 #inputDataPage #googleReviewBox input:not([readonly]):not(:disabled) {
-  border: none;
-  background-color: #0f172a;
-  color: #ffffff;
+  border: 1.5px solid #c7d2fe;
+  background-color: #ffffff;
+  color: #0f172a;
+}
+
+#inputDataPage #googleReviewBox input:not([readonly]):not(:disabled):focus {
+  border-color: #6c3bff;
+  background-color: #f5f2ff;
 }
 
 #inputDataPage #googleReviewBox #gr-date {
+  border: none;
   background-color: transparent;
+  color: #1e2a8a;
 }
 
 #inputDataPage #googleReviewBox button[type="submit"] {
-  background: #6366f1;
+  background: #1e2a8a;
   color: #ffffff;
 }
 
@@ -88,9 +95,13 @@
   color: #ffffff;
 }
 
-#gsiReportBox table th {
-  background-color: #020617;
-  color: inherit;
+#gsiReportBox table thead tr.gsi-subhdr th {
+  background-color: #eef2ff;
+  color: #1e2a8a;
+}
+
+#gsiReportBox table thead tr.gsi-mainhdr th {
+  background-color: #1e2a8a;
 }
 
 #pettyCashBox table th {

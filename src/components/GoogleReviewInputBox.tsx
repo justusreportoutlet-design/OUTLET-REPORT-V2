@@ -282,21 +282,21 @@ export function GoogleReviewInputBox({
     <div
       id="googleReviewBox"
       data-page="googleReview"
-      className="rounded-[18px] bg-[#1E293B] p-4 text-white sm:p-5"
+      className="rounded-[18px] border border-slate-200/80 border-l-4 border-l-[#6C3BFF] bg-white p-4 text-slate-900 shadow-xs sm:p-5"
     >
       <div id="googleReviewBoxInner">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <b className="block text-base font-extrabold tracking-tight text-white">
+            <b className="block text-base font-extrabold tracking-tight text-[#1E2A8A]">
               GOOGLE REVIEW MTD ENTRY
             </b>
-            <div className="mt-0.5 text-[11px] font-medium text-slate-400">
+            <div className="mt-0.5 text-[11px] font-medium text-slate-500">
               INPUT DAILY STAR COUNTS FOR {formattedDisplayDate}
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#0F172A] px-3 py-1.5 text-xs text-white">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-1.5 text-xs text-[#1E2A8A]">
               <span>📅</span>
               <input
                 type="date"
@@ -304,67 +304,67 @@ export function GoogleReviewInputBox({
                 aria-label="Tanggal Google Review"
                 value={date}
                 onChange={(e) => onDateChange(e.target.value)}
-                className="bg-transparent font-mono text-xs text-white tabular-nums outline-none"
+                className="bg-transparent font-mono text-xs font-bold text-[#1E2A8A] tabular-nums outline-none"
               />
             </span>
-            <span className="rounded-full bg-[#0F172A] px-3 py-1.5 text-xs text-white tabular-nums">
-              🎯 AUTO TARGET &nbsp;<b>5.0</b>
+            <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 tabular-nums">
+              🎯 AUTO TARGET &nbsp;<b className="text-[#1E2A8A]">5.0</b>
             </span>
-            <span className="rounded-full bg-[#0F172A] px-3 py-1.5 text-xs text-[#60A5FA] tabular-nums">
+            <span className="rounded-full border border-[#6C3BFF]/25 bg-[#F5F2FF] px-3 py-1.5 text-xs text-[#6C3BFF] tabular-nums">
               📉 KEKURANGAN &nbsp;<b>{Math.max(0, 5 - avgMtd).toFixed(2)}</b>
             </span>
-            <span className="rounded-full bg-[#0F172A] px-3 py-1.5 text-xs text-white tabular-nums">
+            <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs text-emerald-800 tabular-nums">
               ⭐ MTD RATING &nbsp;<b>{avgMtd.toFixed(2)}</b>
             </span>
           </div>
         </div>
 
         <div className="my-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="rounded-[14px] bg-[#0F172A] p-3.5">
-            <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+          <div className="rounded-[14px] border border-[#C7D2FE] bg-[#EEF2FF]/70 p-3.5">
+            <div className="text-[10px] font-bold tracking-wider text-[#1E2A8A]/80 uppercase">
               CUMULATIVE PROGRESS (ALL MONTHS)
             </div>
-            <b className="mt-1 block text-base font-extrabold text-[#818CF8] tabular-nums">
+            <b className="mt-1 block text-base font-extrabold text-[#1E2A8A] tabular-nums">
               {totalMtd} Total Reviews Counted
             </b>
           </div>
 
-          <div className="rounded-[14px] bg-[#0F172A] p-3.5">
-            <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+          <div className="rounded-[14px] border border-[#6C3BFF]/25 bg-[#F5F2FF] p-3.5">
+            <div className="text-[10px] font-bold tracking-wider text-[#6C3BFF] uppercase">
               CUMULATIVE AVG RATING
             </div>
-            <b className="mt-1 block font-mono text-base font-extrabold text-white tabular-nums">
+            <b className="mt-1 block font-mono text-base font-extrabold text-[#1E2A8A] tabular-nums">
               {avgMtd.toFixed(2)}
             </b>
           </div>
         </div>
 
-        <div className="overflow-x-auto rounded-xl">
+        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
           <table className="w-full border-collapse text-center">
             <thead>
-              <tr className="bg-[#0F172A]">
-                <th className="px-4 py-3 text-left text-[11px] font-bold tracking-wider text-slate-400">
+              <tr className="bg-[#1E2A8A] text-white">
+                <th className="px-4 py-3 text-left text-[11px] font-extrabold tracking-wider">
                   RATING CATEGORY
                 </th>
-                <th className="px-3 py-3 text-center text-[11px] font-bold tracking-wider text-slate-400">
+                <th className="px-3 py-3 text-center text-[11px] font-extrabold tracking-wider">
                   REVIEW COUNT
                 </th>
-                <th className="px-4 py-3 text-center text-[11px] font-bold tracking-wider text-slate-400">
+                <th className="px-4 py-3 text-center text-[11px] font-extrabold tracking-wider">
                   POINTS
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="divide-y divide-slate-200">
               {starRows.map((r) => (
-                <tr key={r.key} className="border-b border-slate-700/60">
+                <tr key={r.key} className="transition-colors hover:bg-slate-50/80">
                   <td className="px-4 py-3.5 text-left">
                     <div className="flex items-center gap-2.5">
                       <span
-                        className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold text-white ${r.badgeCls}`}
+                        className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold text-white shadow-xs ${r.badgeCls}`}
                       >
                         {r.star}
                       </span>
-                      <b className="text-[13px] font-extrabold text-white whitespace-nowrap">
+                      <b className="text-[13px] font-extrabold text-slate-900 whitespace-nowrap">
                         {r.label}
                       </b>
                     </div>
@@ -379,24 +379,24 @@ export function GoogleReviewInputBox({
                       value={r.val === 0 ? '' : r.val}
                       placeholder="0"
                       onChange={(e) => handleCountChange(r.key, e.target.value)}
-                      className="w-20 rounded-lg bg-[#0F172A] px-2.5 py-2.5 text-center font-mono text-sm font-extrabold text-white tabular-nums outline-none placeholder-slate-500"
+                      className="w-20 rounded-lg border border-slate-300 bg-white px-2.5 py-2.5 text-center font-mono text-sm font-extrabold text-slate-900 tabular-nums outline-none placeholder-slate-400 focus:border-[#6C3BFF]"
                     />
                   </td>
-                  <td className="px-4 py-2.5 font-mono text-sm font-semibold text-slate-400 tabular-nums whitespace-nowrap">
+                  <td className="px-4 py-2.5 font-mono text-sm font-bold text-slate-600 tabular-nums whitespace-nowrap">
                     {r.val * r.star} Pts
                   </td>
                 </tr>
               ))}
             </tbody>
             <tfoot>
-              <tr className="bg-[#0F172A]">
-                <td className="px-4 py-3.5 text-left text-[11px] font-bold tracking-wider text-slate-400">
+              <tr className="border-t-2 border-[#1E2A8A]/20 bg-[#EEF2FF]">
+                <td className="px-4 py-3.5 text-left text-[11px] font-extrabold tracking-wider text-[#1E2A8A]">
                   DAILY SUMMARY (EXISTING)
                 </td>
-                <td className="px-3 py-3.5 font-mono text-sm font-extrabold text-[#FBBF24] tabular-nums">
+                <td className="px-3 py-3.5 font-mono text-sm font-extrabold text-[#6C3BFF] tabular-nums">
                   {totalToday} Reviews
                 </td>
-                <td className="px-4 py-3.5 font-mono text-sm font-extrabold text-white tabular-nums">
+                <td className="px-4 py-3.5 font-mono text-sm font-extrabold text-[#1E2A8A] tabular-nums">
                   {avgToday.toFixed(1)} / 5.0
                 </td>
               </tr>
@@ -406,7 +406,7 @@ export function GoogleReviewInputBox({
 
         <button
           type="submit"
-          className="gr-save-btn mt-3.5 w-full rounded-xl bg-[#6366F1] px-4 py-3 text-sm font-extrabold text-white transition-colors hover:bg-[#4F46E5]"
+          className="gr-save-btn mt-3.5 w-full rounded-xl bg-[#1E2A8A] px-4 py-3 text-sm font-extrabold text-white transition-all hover:brightness-110"
         >
           💾 SIMPAN GOOGLE REVIEW
         </button>
