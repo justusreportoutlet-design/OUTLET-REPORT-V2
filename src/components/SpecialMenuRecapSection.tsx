@@ -24,6 +24,7 @@ import {
   type ReportDateRange,
 } from '../utils/analytics';
 import { useCurrentDayDate } from '../utils/useCurrentDayDate';
+import { ReportExportButtons } from './ReportExportButtons';
 
 export type SpecialRecapMenuId =
   | 'cityLedger'
@@ -382,20 +383,32 @@ export function DailySpecialRecapEyeTable({
   if (onOpenPage) {
     return (
       <section className="like-card relative rounded-[20px] border border-slate-200/70 bg-white p-[18px] shadow-[0_2px_12px_rgba(0,0,0,0.04)]">
-        <button
-          id={`eye_${menuId}`}
-          type="button"
-          aria-label={`Lihat ${meta.recapTitle}`}
-          onClick={onOpenPage}
-          className="like-eye absolute top-3 right-3.5 z-10 flex h-11 w-11 items-center justify-center rounded-full border border-slate-200 bg-white text-[#1E2A8A] shadow-[0_2px_8px_rgba(0,0,0,0.05)] transition-colors hover:bg-[#EEF2FF]"
-        >
-          <Eye className="h-[19px] w-[19px] shrink-0" />
-        </button>
-
-        <h3 className="flex items-center gap-2.5 pr-12 text-[18px] font-extrabold text-slate-900 sm:text-[19px]">
-          <MenuBadgeIcon id={menuId} className="h-5 w-5 shrink-0" />
-          <span>{meta.cardTitle}</span>
-        </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="flex items-center gap-2.5 text-[18px] font-extrabold text-slate-900 sm:text-[19px]">
+            <MenuBadgeIcon id={menuId} className="h-5 w-5 shrink-0" />
+            <span>{meta.cardTitle}</span>
+          </h3>
+          <div className="flex items-center gap-2">
+            <ReportExportButtons
+              menuId={menuId}
+              records={records}
+              outletFilter={outletFilter}
+              effectiveToday={resolveEffectiveTodayDate(liveNow, dateRange, '')}
+              period="bulanan"
+              dateRange={dateRange}
+              compact
+            />
+            <button
+              id={`eye_${menuId}`}
+              type="button"
+              aria-label={`Lihat ${meta.recapTitle}`}
+              onClick={onOpenPage}
+              className="like-eye flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-[#1E2A8A] shadow-[0_2px_8px_rgba(0,0,0,0.05)] transition-colors hover:bg-[#EEF2FF]"
+            >
+              <Eye className="h-[18px] w-[18px] shrink-0" />
+            </button>
+          </div>
+        </div>
 
         <div className="mt-1">
           <div className="flex items-center justify-between gap-4 py-3.5 text-[15px] text-slate-600 sm:text-[16px]">

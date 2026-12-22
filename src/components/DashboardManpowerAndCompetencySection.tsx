@@ -15,7 +15,13 @@ import {
   Users,
 } from 'lucide-react';
 import { OUTLETS } from '../data/menus';
+import type { SubmissionRecord } from '../types/report';
+import {
+  resolveEffectiveTodayDate,
+  type ReportDateRange,
+} from '../utils/analytics';
 import { CLOUD_DATA_UPDATED_EVENT } from '../utils/cloudSync';
+import { ReportExportButtons } from './ReportExportButtons';
 import {
   COMPETENCY_TEST_TYPES,
   COMPETENCY_TEST_UPDATED_EVENT,
@@ -45,6 +51,8 @@ import {
 } from './ManpowerTableSection';
 
 interface DashboardManpowerAndCompetencySectionProps {
+  records?: SubmissionRecord[];
+  dateRange?: ReportDateRange | null;
   selectedOutlet: string;
   todayISO: string;
   onOpenMenuReport: (menuId: string) => void;
@@ -216,6 +224,9 @@ interface DashboardManpowerDayCardProps {
   variant: 'today' | 'tomorrow';
   dateInfo: ScheduleDateInfo;
   selectedOutlet: string;
+  records: SubmissionRecord[];
+  effectiveToday: Date;
+  dateRange: ReportDateRange | null;
   dataVersion: number;
   copiedWaKey: string | null;
   onCopyWa: (
@@ -230,6 +241,9 @@ function DashboardManpowerDayCard({
   variant,
   dateInfo,
   selectedOutlet,
+  records,
+  effectiveToday,
+  dateRange,
   dataVersion,
   copiedWaKey,
   onCopyWa,
@@ -333,6 +347,15 @@ function DashboardManpowerDayCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <ReportExportButtons
+            menuId="manPower"
+            records={records}
+            outletFilter={selectedOutlet}
+            effectiveToday={effectiveToday}
+            period="bulanan"
+            dateRange={dateRange}
+            compact
+          />
           <button
             type="button"
             onClick={() => onCopyWa(headerCopyKey, dateInfo.iso, summaries)}
@@ -717,12 +740,18 @@ function DashboardManpowerDayCard({
 }
 
 export function DashboardManpowerAndCompetencySection({
+  records = [],
+  dateRange = null,
   selectedOutlet,
   todayISO,
   onOpenMenuReport,
 }: DashboardManpowerAndCompetencySectionProps) {
   const [dataVersion, setDataVersion] = useState(0);
   const [copiedWaKey, setCopiedWaKey] = useState<string | null>(null);
+  const effectiveToday = useMemo(
+    () => resolveEffectiveTodayDate(new Date(), dateRange, todayISO),
+    [dateRange, todayISO],
+  );
 
   useEffect(() => {
     const bump = () => setDataVersion((v) => v + 1);
@@ -811,6 +840,9 @@ export function DashboardManpowerAndCompetencySection({
         variant="today"
         dateInfo={todayInfo}
         selectedOutlet={selectedOutlet}
+        records={records}
+        effectiveToday={effectiveToday}
+        dateRange={dateRange}
         dataVersion={dataVersion}
         copiedWaKey={copiedWaKey}
         onCopyWa={handleCopyWa}
@@ -822,6 +854,9 @@ export function DashboardManpowerAndCompetencySection({
         variant="tomorrow"
         dateInfo={tomorrowInfo}
         selectedOutlet={selectedOutlet}
+        records={records}
+        effectiveToday={effectiveToday}
+        dateRange={dateRange}
         dataVersion={dataVersion}
         copiedWaKey={copiedWaKey}
         onCopyWa={handleCopyWa}
@@ -849,15 +884,26 @@ export function DashboardManpowerAndCompetencySection({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onOpenMenuReport('competencyTest')}
-            title="Buka Laporan Competency Test"
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#6C3BFF]/25 bg-[#F5F2FF] px-3 py-1.5 text-xs font-bold text-[#6C3BFF] transition hover:bg-[#EDE9FE]"
-          >
-            <Eye className="h-3.5 w-3.5" />
-            <span>Laporan</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <ReportExportButtons
+              menuId="competencyTest"
+              records={records}
+              outletFilter={selectedOutlet}
+              effectiveToday={effectiveToday}
+              period="bulanan"
+              dateRange={dateRange}
+              compact
+            />
+            <button
+              type="button"
+              onClick={() => onOpenMenuReport('competencyTest')}
+              title="Buka Laporan Competency Test"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#6C3BFF]/25 bg-[#F5F2FF] px-3 py-1.5 text-xs font-bold text-[#6C3BFF] transition hover:bg-[#EDE9FE]"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              <span>Laporan</span>
+            </button>
+          </div>
         </div>
 
         {/* 3-Category Mini KPI Strip */}

@@ -377,13 +377,13 @@ export function GsiRegionalReportBox({
 
     const totResp = rows.reduce((a, r) => a + r.totalResp, 0);
     const totPoin = rows.reduce((a, r) => a + r.totalPoin, 0);
-    const totRespCards = totResp / 6;
+    const totRespByPoin = totPoin / 6;
     const avgSkor = totResp > 0 ? (totPoin / (totResp * 4)) * 100 : 0;
 
-    return { rows, totResp, totRespCards, totPoin, avgSkor };
+    return { rows, totResp, totRespByPoin, totPoin, avgSkor };
   };
 
-  const { rows, totResp, totRespCards, totPoin, avgSkor } = useMemo(
+  const { rows, totResp, totRespByPoin, totPoin, avgSkor } = useMemo(
     () => computeSubjectRows(effectiveArea),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [effectiveArea, outletFilter, gsiV2Records, dataGsiEntries],
@@ -423,7 +423,7 @@ export function GsiRegionalReportBox({
         outletName,
         area: getOutletArea(outletName),
         totResp: summary.totResp,
-        totRespCards: summary.totRespCards,
+        totRespByPoin: summary.totRespByPoin,
         totPoin: summary.totPoin,
         avgSkor: summary.avgSkor,
         pred: getPredicate(summary.avgSkor, summary.totResp),
@@ -539,9 +539,10 @@ export function GsiRegionalReportBox({
     }
     const resp = SCALE_KEYS.reduce((a, k) => a + counts[k], 0);
     const poin = SCALE_KEYS.reduce((a, k) => a + counts[k] * SCALE_WEIGHTS[k], 0);
-    const respCards = resp / 6;
+    const respByPoin = poin / 6;
+    const respPerSubject = resp / 6;
     const skor = resp > 0 ? (poin / (resp * 4)) * 100 : 0;
-    return { counts, resp, respCards, poin, skor, pred: getPredicate(skor, resp) };
+    return { counts, resp, respByPoin, respPerSubject, poin, skor, pred: getPredicate(skor, resp) };
   };
 
   const dailyBreakdown = useMemo(() => {
@@ -781,7 +782,7 @@ export function GsiRegionalReportBox({
             FORMAT STANDAR REKAPAN GSI
           </span>
           <span className="text-xs font-bold text-slate-700">
-            • Total Respon = Total 6 Subject ÷ 6 (1 Card)
+            • Total Respon = Total Poin ÷ 6
           </span>
         </div>
 
@@ -853,7 +854,7 @@ export function GsiRegionalReportBox({
           📋 TABEL REKAPAN {isOutletLocked ? `GSI ${outletFilter.toUpperCase()}` : 'SELURUH GSI REGIONAL'} ({periodLabel})
         </div>
         <div className="mt-1 text-[11px] text-slate-500">
-          Daftar 6 Subject GSI mengurut ke bawah. Skala (Nilai): Excellent, Good, Average, Poor, Abstain mengurut ke kanan. Total respon (Card) dihitung dari total respon ke-6 subject ÷ 6.
+          Daftar 6 Subject GSI mengurut ke bawah. Skala (Nilai): Excellent, Good, Average, Poor, Abstain mengurut ke kanan. Total respon dihitung dari Total Poin ÷ 6.
         </div>
       </div>
 
@@ -1020,10 +1021,10 @@ export function GsiRegionalReportBox({
               ])}
               <td className="px-2.5 py-3 text-[10px] text-slate-500">
                 <div className="font-sans font-bold text-[#1E2A8A]">
-                  TOTAL ÷ 6 (CARD)
+                  TOTAL POIN ÷ 6
                 </div>
                 <b className="text-xs text-[#6C3BFF]">
-                  {fmtRespon(totRespCards)}
+                  {fmtRespon(totRespByPoin)}
                 </b>
               </td>
               <td className="px-2.5 py-3 text-[10px] text-slate-500">
@@ -1087,7 +1088,7 @@ export function GsiRegionalReportBox({
                       <td className="px-2 py-2.5 text-slate-700">{fmtNum(a.scaleSums.poor)}</td>
                       <td className="px-2 py-2.5 text-slate-700">{fmtNum(a.scaleSums.abstain)}</td>
                       <td className="px-2 py-2.5 font-bold text-[#6C3BFF]">
-                        {fmtRespon(a.totRespCards)}
+                        {fmtRespon(a.totRespByPoin)}
                       </td>
                       <td className="px-2 py-2.5 font-bold text-slate-800">
                         {fmtNum(a.totPoin)}
@@ -1149,7 +1150,7 @@ export function GsiRegionalReportBox({
                         {row.area === 'BEKASI' ? 'BEKASI & CIBUBUR' : row.area}
                       </td>
                       <td className="px-2.5 py-2.5 font-bold text-[#6C3BFF]">
-                        {fmtRespon(row.totRespCards)}
+                        {fmtRespon(row.totRespByPoin)}
                       </td>
                       <td className="px-2.5 py-2.5 font-bold text-slate-800">
                         {fmtNum(row.totPoin)}
@@ -1186,7 +1187,7 @@ export function GsiRegionalReportBox({
               📅 REKAPAN GSI {period === 'harian' ? 'HARIAN' : 'BULANAN'} ({periodLabel})
             </div>
             <div className="text-[11px] font-medium text-slate-500">
-              Total Respon = total respon 6 subject ÷ 6 (1 Card)
+              Total Respon = total respon 6 subject ÷ 6
             </div>
           </div>
           <div className="max-h-[420px] overflow-auto rounded-lg border border-slate-200 bg-white">
@@ -1221,7 +1222,7 @@ export function GsiRegionalReportBox({
                       <td className="px-2 py-2 text-slate-700">{fmtNum(dayRow.counts.average)}</td>
                       <td className="px-2 py-2 text-slate-700">{fmtNum(dayRow.counts.poor)}</td>
                       <td className="px-2 py-2 text-slate-700">{fmtNum(dayRow.counts.abstain)}</td>
-                      <td className="px-2 py-2 font-bold text-[#6C3BFF]">{fmtRespon(dayRow.respCards)}</td>
+                      <td className="px-2 py-2 font-bold text-[#6C3BFF]">{fmtRespon(dayRow.respPerSubject)}</td>
                       <td className="px-2 py-2 font-bold text-slate-800">{fmtNum(dayRow.poin)}</td>
                       <td className="px-2 py-2 font-extrabold text-[#1E2A8A]">
                         {dayRow.resp > 0 ? `${dayRow.skor.toFixed(1)}%` : '-'}
@@ -1288,7 +1289,7 @@ export function GsiRegionalReportBox({
                       <td className="px-2 py-2 text-slate-700">{fmtNum(wk.counts.average)}</td>
                       <td className="px-2 py-2 text-slate-700">{fmtNum(wk.counts.poor)}</td>
                       <td className="px-2 py-2 text-slate-700">{fmtNum(wk.counts.abstain)}</td>
-                      <td className="px-2 py-2 font-bold text-[#6C3BFF]">{fmtRespon(wk.respCards)}</td>
+                      <td className="px-2 py-2 font-bold text-[#6C3BFF]">{fmtRespon(wk.respByPoin)}</td>
                       <td className="px-2 py-2 font-bold text-slate-800">{fmtNum(wk.poin)}</td>
                       <td className="px-2 py-2 font-extrabold text-[#1E2A8A]">
                         {wk.resp > 0 ? `${wk.skor.toFixed(1)}%` : '-'}
@@ -1352,7 +1353,7 @@ export function GsiRegionalReportBox({
                       <td className="px-2 py-2 text-slate-700">{fmtNum(mo.counts.average)}</td>
                       <td className="px-2 py-2 text-slate-700">{fmtNum(mo.counts.poor)}</td>
                       <td className="px-2 py-2 text-slate-700">{fmtNum(mo.counts.abstain)}</td>
-                      <td className="px-2 py-2 font-bold text-[#6C3BFF]">{fmtRespon(mo.respCards)}</td>
+                      <td className="px-2 py-2 font-bold text-[#6C3BFF]">{fmtRespon(mo.respByPoin)}</td>
                       <td className="px-2 py-2 font-bold text-slate-800">{fmtNum(mo.poin)}</td>
                       <td className="px-2 py-2 font-extrabold text-[#1E2A8A]">
                         {mo.resp > 0 ? `${mo.skor.toFixed(1)}%` : '-'}

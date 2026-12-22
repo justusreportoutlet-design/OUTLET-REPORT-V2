@@ -14,6 +14,7 @@ import {
   Eye,
   EyeOff,
   ExternalLink,
+  FileCode2,
   FileDown,
   Files,
   ImageDown,
@@ -56,9 +57,12 @@ import {
 } from './ReservasiFormFields';
 import { SpecialMenuRecapSection } from './SpecialMenuRecapSection';
 import {
+  downloadAllMenusReportHtml,
   downloadAllMenusReportPdf,
+  downloadMenuReportHtml,
   downloadMenuReportPdf,
 } from '../utils/pdfReport';
+import { ReportExportButtons } from './ReportExportButtons';
 import {
   loadAllOutletsDashboardData,
   loadDashboardOutletData,
@@ -530,6 +534,24 @@ export function AnalyticsDashboard({
 
           <button
             type="button"
+            onClick={() =>
+              downloadAllMenusReportHtml({
+                allRecords: records,
+                outletFilter: selectedOutlet === 'ALL' ? '' : selectedOutlet,
+                effectiveToday: resolveEffectiveTodayDate(now, dateRange, ''),
+                period: 'bulanan',
+                dateRange,
+                includePhone: showReservasiPhone,
+              })
+            }
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-indigo-200 bg-[#EEF2FF] px-3.5 py-2 text-xs font-extrabold text-[#1E2A8A] shadow-xs transition-colors hover:bg-indigo-100 whitespace-nowrap shrink-0"
+          >
+            <FileCode2 className="h-3.5 w-3.5" />
+            HTML Semua Laporan
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenDrawer}
             className="inline-flex min-h-[40px] items-center gap-2 rounded-full bg-[#6C3BFF] px-4 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-[#5B2BE8] whitespace-nowrap shrink-0"
           >
@@ -880,20 +902,32 @@ export function AnalyticsDashboard({
 
       {/* 1 MATA, 1 AREA: Laporan Analitik Revenue (TODAY FB REVENUE, TARGET TODAY, MTD FB REVENUE, MTD BUDGET) */}
       <section className="relative rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-6">
-        <button
-          type="button"
-          onClick={() => onOpenMenuReport('dailyRevenue')}
-          aria-label="Lihat Laporan Analitik Revenue"
-          className="absolute top-3 right-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-[#1E2A8A] shadow-xs transition-colors hover:bg-[#EEF2FF]"
-        >
-          <Eye className="h-4 w-4" />
-        </button>
-
-        <div className="mb-3 flex items-center gap-2 border-b border-slate-100 pb-3 pr-11">
-          <BarChart3 className="h-4 w-4 text-[#1E2A8A]" />
-          <h2 className="text-base font-extrabold text-slate-900">
-            Laporan Analitik Revenue
-          </h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+          <div className="flex items-center gap-2">
+            <BarChart3 className="h-4 w-4 text-[#1E2A8A]" />
+            <h2 className="text-base font-extrabold text-slate-900">
+              Laporan Analitik Revenue
+            </h2>
+          </div>
+          <div className="flex items-center gap-2">
+            <ReportExportButtons
+              menuId="dailyRevenue"
+              records={records}
+              outletFilter={selectedOutlet}
+              effectiveToday={resolveEffectiveTodayDate(now, dateRange, '')}
+              period="bulanan"
+              dateRange={dateRange}
+              compact
+            />
+            <button
+              type="button"
+              onClick={() => onOpenMenuReport('dailyRevenue')}
+              aria-label="Lihat Laporan Analitik Revenue"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-[#1E2A8A] shadow-xs transition-colors hover:bg-[#EEF2FF]"
+            >
+              <Eye className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
         {/* TODAY FB REVENUE */}
@@ -1010,19 +1044,32 @@ export function AnalyticsDashboard({
 
       {/* MTD PATTY CASH */}
       <section className="relative rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-5">
-        <button
-          type="button"
-          onClick={() => onOpenMenuReport('pettyCash')}
-          aria-label="Lihat MTD Patty Cash"
-          className="absolute top-3 right-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-[#1E2A8A] shadow-xs transition-colors hover:bg-[#EEF2FF]"
-        >
-          <Eye className="h-4 w-4" />
-        </button>
-        <div className="mb-2 flex items-center gap-2 pr-11">
-          <CreditCard className="h-4 w-4 text-[#EA580C]" />
-          <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
-            MTD Patty Cash
-          </h2>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CreditCard className="h-4 w-4 text-[#EA580C]" />
+            <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
+              MTD Patty Cash
+            </h2>
+          </div>
+          <div className="flex items-center gap-2">
+            <ReportExportButtons
+              menuId="pettyCash"
+              records={records}
+              outletFilter={selectedOutlet}
+              effectiveToday={resolveEffectiveTodayDate(now, dateRange, '')}
+              period="bulanan"
+              dateRange={dateRange}
+              compact
+            />
+            <button
+              type="button"
+              onClick={() => onOpenMenuReport('pettyCash')}
+              aria-label="Lihat MTD Patty Cash"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-[#1E2A8A] shadow-xs transition-colors hover:bg-[#EEF2FF]"
+            >
+              <Eye className="h-4 w-4" />
+            </button>
+          </div>
         </div>
         <MetricRow
           label="Today Patty Cash Expense"
@@ -1050,18 +1097,31 @@ export function AnalyticsDashboard({
       {/* GSI REVIEW & GOOGLE REVIEW */}
       <div className="space-y-3.5">
         <section className="like-card relative rounded-[20px] border border-slate-200/70 bg-white p-[18px] shadow-[0_2px_12px_rgba(0,0,0,0.04)]">
-          <button
-            type="button"
-            onClick={() => onOpenMenuReport('gsi')}
-            aria-label="Lihat GSI Review"
-            className="like-eye absolute top-3 right-3.5 z-10 flex h-11 w-11 items-center justify-center rounded-full border border-slate-200 bg-white text-[#1E2A8A] shadow-[0_2px_8px_rgba(0,0,0,0.05)] transition-colors hover:bg-[#EEF2FF]"
-          >
-            <Eye className="h-[19px] w-[19px] shrink-0" />
-          </button>
-          <h3 className="flex items-center gap-2.5 pr-12 text-[18px] font-extrabold text-slate-900 sm:text-[19px]">
-            <Smile className="h-5 w-5 shrink-0 text-emerald-600" />
-            <span>GSI Review</span>
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2.5 text-[18px] font-extrabold text-slate-900 sm:text-[19px]">
+              <Smile className="h-5 w-5 shrink-0 text-emerald-600" />
+              <span>GSI Review</span>
+            </h3>
+            <div className="flex items-center gap-2">
+              <ReportExportButtons
+                menuId="gsi"
+                records={records}
+                outletFilter={selectedOutlet}
+                effectiveToday={resolveEffectiveTodayDate(now, dateRange, '')}
+                period="bulanan"
+                dateRange={dateRange}
+                compact
+              />
+              <button
+                type="button"
+                onClick={() => onOpenMenuReport('gsi')}
+                aria-label="Lihat GSI Review"
+                className="like-eye flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-[#1E2A8A] shadow-[0_2px_8px_rgba(0,0,0,0.05)] transition-colors hover:bg-[#EEF2FF]"
+              >
+                <Eye className="h-[18px] w-[18px] shrink-0" />
+              </button>
+            </div>
+          </div>
           <div className="mt-1">
             <div className="flex items-center justify-between gap-4 py-3.5 text-[15px] text-slate-600 sm:text-[16px]">
               <span>Today GSI Review</span>
@@ -1083,18 +1143,31 @@ export function AnalyticsDashboard({
         </section>
 
         <section className="like-card relative rounded-[20px] border border-slate-200/70 bg-white p-[18px] shadow-[0_2px_12px_rgba(0,0,0,0.04)]">
-          <button
-            type="button"
-            onClick={() => onOpenMenuReport('googleReview')}
-            aria-label="Lihat Google Review"
-            className="like-eye absolute top-3 right-3.5 z-10 flex h-11 w-11 items-center justify-center rounded-full border border-slate-200 bg-white text-[#1E2A8A] shadow-[0_2px_8px_rgba(0,0,0,0.05)] transition-colors hover:bg-[#EEF2FF]"
-          >
-            <Eye className="h-[19px] w-[19px] shrink-0" />
-          </button>
-          <h3 className="flex items-center gap-2.5 pr-12 text-[18px] font-extrabold text-slate-900 sm:text-[19px]">
-            <Star className="h-5 w-5 shrink-0 text-amber-500" />
-            <span>Google Review</span>
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2.5 text-[18px] font-extrabold text-slate-900 sm:text-[19px]">
+              <Star className="h-5 w-5 shrink-0 text-amber-500" />
+              <span>Google Review</span>
+            </h3>
+            <div className="flex items-center gap-2">
+              <ReportExportButtons
+                menuId="googleReview"
+                records={records}
+                outletFilter={selectedOutlet}
+                effectiveToday={resolveEffectiveTodayDate(now, dateRange, '')}
+                period="bulanan"
+                dateRange={dateRange}
+                compact
+              />
+              <button
+                type="button"
+                onClick={() => onOpenMenuReport('googleReview')}
+                aria-label="Lihat Google Review"
+                className="like-eye flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-[#1E2A8A] shadow-[0_2px_8px_rgba(0,0,0,0.05)] transition-colors hover:bg-[#EEF2FF]"
+              >
+                <Eye className="h-[18px] w-[18px] shrink-0" />
+              </button>
+            </div>
+          </div>
           <div className="mt-1">
             <div className="flex items-center justify-between gap-4 py-3.5 text-[15px] text-slate-600 sm:text-[16px]">
               <span>Today Google Review</span>
@@ -1223,6 +1296,26 @@ export function AnalyticsDashboard({
             >
               <FileDown className="h-3.5 w-3.5" />
               PDF Reservasi (Hari Ini + 7 Hari)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const reservasiMenu = MENUS.find((m) => m.id === 'reservasi');
+                if (!reservasiMenu) return;
+                downloadMenuReportHtml({
+                  menu: reservasiMenu,
+                  allRecords: records,
+                  outletFilter: selectedOutlet === 'ALL' ? '' : selectedOutlet,
+                  effectiveToday: resolveEffectiveTodayDate(now, dateRange, ''),
+                  period: 'harian',
+                  dateRange,
+                  includePhone: showReservasiPhone,
+                });
+              }}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-indigo-200 bg-[#EEF2FF] px-3 py-1.5 text-xs font-bold text-[#1E2A8A] transition-colors hover:bg-indigo-100 whitespace-nowrap shrink-0"
+            >
+              <FileCode2 className="h-3.5 w-3.5" />
+              HTML Reservasi
             </button>
             <button
               type="button"
@@ -1471,6 +1564,8 @@ export function AnalyticsDashboard({
 
       {/* MENU TERJUAL HARI INI & LOST & FOUND (TODAY / SEMUA PERIODE) */}
       <DashboardMenuAndLostFoundSection
+        records={records}
+        dateRange={dateRange}
         selectedOutlet={selectedOutlet}
         todayISO={summary.effectiveTodayISO}
         todayRevenue={summary.todayRevenue}
@@ -1480,6 +1575,8 @@ export function AnalyticsDashboard({
 
       {/* MAN POWER INCHARGE TOMORROW & HASIL UJI COMPETENCY & RANKING */}
       <DashboardManpowerAndCompetencySection
+        records={records}
+        dateRange={dateRange}
         selectedOutlet={selectedOutlet}
         todayISO={summary.effectiveTodayISO}
         onOpenMenuReport={(menuId) => onOpenMenuReport(menuId)}

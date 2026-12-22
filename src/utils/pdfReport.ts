@@ -84,11 +84,132 @@ export interface AllMenusPdfExportContext {
 }
 
 interface PdfDocState {
-  doc: jsPDF;
+  doc: jsPDF | null;
+  htmlBlocks?: string[];
   y: number;
   pageWidth: number;
   pageHeight: number;
   marginX: number;
+}
+
+function escapeHtml(raw: unknown): string {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function renderHtmlCell(
+  cell: unknown,
+  tag: 'th' | 'td',
+  defaultAlign?: 'left' | 'center' | 'right',
+): string {
+  if (cell && typeof cell === 'object' && !Array.isArray(cell)) {
+    const obj = cell as {
+      content?: unknown;
+      colSpan?: number;
+      rowSpan?: number;
+      styles?: { halign?: 'left' | 'center' | 'right'; fontStyle?: string };
+    };
+    const attrs: string[] = [];
+    if (obj.colSpan && obj.colSpan > 1) attrs.push(`colspan="${obj.colSpan}"`);
+    if (obj.rowSpan && obj.rowSpan > 1) attrs.push(`rowspan="${obj.rowSpan}"`);
+    const align = obj.styles?.halign || defaultAlign;
+    const styleParts: string[] = [];
+    if (align) styleParts.push(`text-align:${align}`);
+    if (obj.styles?.fontStyle === 'bold') styleParts.push('font-weight:700');
+    if (styleParts.length > 0) attrs.push(`style="${styleParts.join(';')}"`);
+    const text = escapeHtml(obj.content ?? '').replace(/\n/g, '<br>');
+    return `<${tag}${attrs.length ? ` ${attrs.join(' ')}` : ''}>${text}</${tag}>`;
+  }
+  const alignAttr = defaultAlign ? ` style="text-align:${defaultAlign}"` : '';
+  const text = escapeHtml(cell ?? '').replace(/\n/g, '<br>');
+  return `<${tag}${alignAttr}>${text}</${tag}>`;
+}
+
+function buildStandaloneHtmlDocument(params: {
+  title: string;
+  subtitle: string;
+  footerTitle: string;
+  blocks: string[];
+}): string {
+  const printedAt = formatNow24h();
+  return `<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(params.title)}</title>
+  <style>
+    :root { --navy: #1E2A8A; --violet: #6C3BFF; --tint: #EEF2FF; --line: #E2E8F0; --bg: #F4F5F9; --text: #0F172A; --muted: #64748B; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Inter, sans-serif; background: var(--bg); color: var(--text); line-height: 1.45; }
+    .toolbar { position: sticky; top: 0; z-index: 20; display: flex; justify-content: flex-end; gap: 8px; padding: 10px 20px; background: rgba(255,255,255,0.92); border-bottom: 1px solid var(--line); backdrop-filter: blur(8px); }
+    .btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 10px; border: 1px solid #C7D2FE; background: var(--navy); color: #fff; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .btn:hover { background: #172170; }
+    .sheet { max-width: 1240px; margin: 18px auto 32px; background: #fff; border-radius: 16px; border: 1px solid var(--line); box-shadow: 0 4px 20px rgba(15,23,42,0.06); overflow: hidden; }
+    .hero { background: linear-gradient(135deg, #1E2A8A 0%, #2F3FB8 100%); color: #fff; padding: 22px 24px; display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .hero h1 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: 0.02em; }
+    .hero .sub { margin: 6px 0 0; font-size: 12px; color: #E0E7FF; }
+    .hero .meta { font-size: 11px; color: #C7D2FE; font-weight: 600; white-space: nowrap; }
+    .content { padding: 20px 24px 26px; }
+    .sec-head { margin: 18px 0 8px; padding: 8px 12px; border-radius: 10px; background: var(--tint); color: var(--navy); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 800; border-left: 4px solid var(--navy); }
+    .sec-head .sec-meta { font-size: 11px; font-weight: 600; color: #475569; }
+    .summary { margin: 6px 0 10px; font-size: 12px; color: #334155; background: #F8FAFC; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+    .tbl-wrap { width: 100%; overflow-x: auto; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+    thead th { background: var(--navy); color: #fff; padding: 8px 10px; font-weight: 700; text-align: left; border-bottom: 1px solid var(--navy); white-space: nowrap; }
+    tbody td { padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    tbody tr:nth-child(even) { background: #F8FAFC; }
+    tbody tr:last-child td { border-bottom: none; }
+    tfoot td, tfoot th { background: var(--tint); color: var(--navy); font-weight: 800; padding: 8px 10px; border-top: 2px solid #C7D2FE; }
+    .footer { padding: 12px 24px; border-top: 1px solid var(--line); background: #F8FAFC; color: var(--muted); font-size: 11px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+    @media print {
+      body { background: #fff; }
+      .toolbar { display: none !important; }
+      .sheet { margin: 0; border: none; box-shadow: none; border-radius: 0; max-width: none; }
+      .tbl-wrap { overflow: visible; break-inside: auto; }
+      .sec-head { break-after: avoid; }
+      tr { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <button class="btn" type="button" onclick="window.print()">Cetak / Simpan PDF</button>
+  </div>
+  <div class="sheet">
+    <header class="hero">
+      <div>
+        <h1>${escapeHtml(params.title)}</h1>
+        <p class="sub">${escapeHtml(params.subtitle)}</p>
+      </div>
+      <div class="meta">Dicetak: ${escapeHtml(printedAt)}</div>
+    </header>
+    <main class="content">
+      ${params.blocks.join('\n      ')}
+    </main>
+    <footer class="footer">
+      <span>${escapeHtml(params.footerTitle)}</span>
+      <span>Format HTML Laporan · Outlet Report V2</span>
+    </footer>
+  </div>
+</body>
+</html>`;
+}
+
+function triggerHtmlDownload(htmlContent: string, fileName: string): void {
+  const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 function slugifyFilePart(text: string): string {
@@ -169,6 +290,7 @@ function createPdfDoc(title: string, subtitle: string): PdfDocState {
 }
 
 function ensureSpace(state: PdfDocState, neededHeight: number): void {
+  if (!state.doc) return;
   if (state.y + neededHeight > state.pageHeight - 14) {
     state.doc.addPage();
     state.y = 14;
@@ -176,6 +298,15 @@ function ensureSpace(state: PdfDocState, neededHeight: number): void {
 }
 
 function addSectionHeading(state: PdfDocState, heading: string, meta?: string): void {
+  if (state.htmlBlocks) {
+    state.htmlBlocks.push(
+      `<div class="sec-head"><span>${escapeHtml(heading)}</span>${
+        meta ? `<span class="sec-meta">${escapeHtml(meta)}</span>` : ''
+      }</div>`,
+    );
+    return;
+  }
+  if (!state.doc) return;
   ensureSpace(state, 14);
   state.doc.setFillColor(238, 242, 255);
   state.doc.roundedRect(
@@ -203,6 +334,13 @@ function addSectionHeading(state: PdfDocState, heading: string, meta?: string): 
 }
 
 function addSummaryLine(state: PdfDocState, text: string): void {
+  if (state.htmlBlocks) {
+    state.htmlBlocks.push(
+      `<div class="summary">${escapeHtml(text).replace(/\n/g, '<br>')}</div>`,
+    );
+    return;
+  }
+  if (!state.doc) return;
   ensureSpace(state, 7);
   state.doc.setFont('helvetica', 'normal');
   state.doc.setFontSize(8.5);
@@ -226,6 +364,34 @@ function renderAutoTable(
     cellPadding?: number;
   },
 ): void {
+  if (state.htmlBlocks) {
+    const colAlign = (ci: number) => options?.columnStyles?.[ci]?.halign;
+    const theadHtml = head
+      .map(
+        (row) =>
+          `<tr>${row.map((cell, ci) => renderHtmlCell(cell, 'th', colAlign(ci))).join('')}</tr>`,
+      )
+      .join('');
+    const tbodyHtml = body
+      .map((row) => {
+        const arr = Array.isArray(row) ? row : [];
+        return `<tr>${arr.map((cell, ci) => renderHtmlCell(cell, 'td', colAlign(ci))).join('')}</tr>`;
+      })
+      .join('');
+    const tfootHtml = options?.foot
+      ? `<tfoot>${options.foot
+          .map((row) => {
+            const arr = Array.isArray(row) ? row : [];
+            return `<tr>${arr.map((cell, ci) => renderHtmlCell(cell, 'td', colAlign(ci))).join('')}</tr>`;
+          })
+          .join('')}</tfoot>`
+      : '';
+    state.htmlBlocks.push(
+      `<div class="tbl-wrap"><table><thead>${theadHtml}</thead><tbody>${tbodyHtml}</tbody>${tfootHtml}</table></div>`,
+    );
+    return;
+  }
+  if (!state.doc) return;
   ensureSpace(state, 18);
   const fSize = options?.fontSize ?? 7.5;
   const cPad = options?.cellPadding ?? 1.8;
@@ -1806,29 +1972,64 @@ export function downloadMenuReportPdf(ctx: PdfExportContext): void {
     includePhone: ctx.includePhone,
   });
 
-  finalizeFooters(state.doc, `OUTLET REPORT V2 · ${ctx.menu.label}`);
-  const outletSlug = slugifyFilePart(ctx.outletFilter || 'Semua-Outlet');
-  const menuSlug = slugifyFilePart(ctx.menu.label);
-  state.doc.save(`Laporan-${menuSlug}-${outletSlug}-${todayISO}.pdf`);
+  if (state.doc) {
+    finalizeFooters(state.doc, `OUTLET REPORT V2 · ${ctx.menu.label}`);
+    const outletSlug = slugifyFilePart(ctx.outletFilter || 'Semua-Outlet');
+    const menuSlug = slugifyFilePart(ctx.menu.label);
+    state.doc.save(`Laporan-${menuSlug}-${outletSlug}-${todayISO}.pdf`);
+  }
 }
 
-export function downloadAllMenusReportPdf(ctx: AllMenusPdfExportContext): void {
-  const period = ctx.period ?? 'bulanan';
+export function downloadMenuReportHtml(ctx: PdfExportContext): void {
   const todayISO = getTodayDateISO(ctx.effectiveToday);
-  const subtitle = getPeriodSubtitle(
-    ctx.outletFilter,
-    ctx.effectiveToday,
-    period,
-    '',
-    ctx.dateRange,
-  );
+  const subtitle =
+    ctx.menu.id === 'reservasi'
+      ? `Outlet: ${ctx.outletFilter || 'Semua Outlet'}  |  Hari Ini (${todayISO}) & 7 Hari Ke Depan`
+      : getPeriodSubtitle(
+          ctx.outletFilter,
+          ctx.effectiveToday,
+          ctx.period,
+          ctx.dateFilter || '',
+          ctx.dateRange,
+        );
 
-  const state = createPdfDoc(
-    'LAPORAN LENGKAP SEMUA MENU OPERASIONAL',
+  const htmlBlocks: string[] = [];
+  const state: PdfDocState = {
+    doc: null,
+    htmlBlocks,
+    y: 0,
+    pageWidth: 0,
+    pageHeight: 0,
+    marginX: 0,
+  };
+  appendMenuSection(state, ctx.menu, {
+    allRecords: ctx.allRecords,
+    outletFilter: ctx.outletFilter,
+    effectiveToday: ctx.effectiveToday,
+    period: ctx.period,
+    dateFilter: ctx.dateFilter || '',
+    dateRange: ctx.dateRange,
+    includePhone: ctx.includePhone,
+  });
+
+  const html = buildStandaloneHtmlDocument({
+    title: `LAPORAN ${ctx.menu.label}`,
     subtitle,
-  );
+    footerTitle: `OUTLET REPORT V2 · ${ctx.menu.label}`,
+    blocks: htmlBlocks,
+  });
+  const outletSlug = slugifyFilePart(ctx.outletFilter || 'Semua-Outlet');
+  const menuSlug = slugifyFilePart(ctx.menu.label);
+  triggerHtmlDownload(html, `Laporan-${menuSlug}-${outletSlug}-${todayISO}.html`);
+}
 
-  // Executive overview table of all 16 menus
+function populateAllMenusReportState(
+  state: PdfDocState,
+  ctx: AllMenusPdfExportContext,
+  period: EyeReportPeriod,
+  todayISO: string,
+): void {
+  // Executive overview table of all menus
   addSectionHeading(
     state,
     'RINGKASAN SEMUA MENU',
@@ -2009,8 +2210,56 @@ export function downloadAllMenusReportPdf(ctx: AllMenusPdfExportContext): void {
       includePhone: ctx.includePhone,
     });
   }
+}
 
-  finalizeFooters(state.doc, 'OUTLET REPORT V2 · Semua Laporan Menu');
+export function downloadAllMenusReportPdf(ctx: AllMenusPdfExportContext): void {
+  const period = ctx.period ?? 'bulanan';
+  const todayISO = getTodayDateISO(ctx.effectiveToday);
+  const subtitle = getPeriodSubtitle(
+    ctx.outletFilter,
+    ctx.effectiveToday,
+    period,
+    '',
+    ctx.dateRange,
+  );
+  const state = createPdfDoc(
+    'LAPORAN LENGKAP SEMUA MENU OPERASIONAL',
+    subtitle,
+  );
+  populateAllMenusReportState(state, ctx, period, todayISO);
+  if (state.doc) {
+    finalizeFooters(state.doc, 'OUTLET REPORT V2 · Semua Laporan Menu');
+    const outletSlug = slugifyFilePart(ctx.outletFilter || 'Semua-Outlet');
+    state.doc.save(`Semua-Laporan-Menu-${outletSlug}-${todayISO}.pdf`);
+  }
+}
+
+export function downloadAllMenusReportHtml(ctx: AllMenusPdfExportContext): void {
+  const period = ctx.period ?? 'bulanan';
+  const todayISO = getTodayDateISO(ctx.effectiveToday);
+  const subtitle = getPeriodSubtitle(
+    ctx.outletFilter,
+    ctx.effectiveToday,
+    period,
+    '',
+    ctx.dateRange,
+  );
+  const htmlBlocks: string[] = [];
+  const state: PdfDocState = {
+    doc: null,
+    htmlBlocks,
+    y: 0,
+    pageWidth: 0,
+    pageHeight: 0,
+    marginX: 0,
+  };
+  populateAllMenusReportState(state, ctx, period, todayISO);
+  const html = buildStandaloneHtmlDocument({
+    title: 'LAPORAN LENGKAP SEMUA MENU OPERASIONAL',
+    subtitle,
+    footerTitle: 'OUTLET REPORT V2 · Semua Laporan Menu',
+    blocks: htmlBlocks,
+  });
   const outletSlug = slugifyFilePart(ctx.outletFilter || 'Semua-Outlet');
-  state.doc.save(`Semua-Laporan-Menu-${outletSlug}-${todayISO}.pdf`);
+  triggerHtmlDownload(html, `Semua-Laporan-Menu-${outletSlug}-${todayISO}.html`);
 }

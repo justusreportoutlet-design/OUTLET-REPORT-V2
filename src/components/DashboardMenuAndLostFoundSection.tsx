@@ -21,8 +21,14 @@ import {
   isNpdOrEnhancement,
 } from '../data/menuStrategiCatalog';
 import { OUTLETS } from '../data/menus';
-import { formatRupiah } from '../utils/analytics';
+import type { SubmissionRecord } from '../types/report';
+import {
+  formatRupiah,
+  resolveEffectiveTodayDate,
+  type ReportDateRange,
+} from '../utils/analytics';
 import { CLOUD_DATA_UPDATED_EVENT } from '../utils/cloudSync';
+import { ReportExportButtons } from './ReportExportButtons';
 import {
   buildDailyPromoRecordData,
   buildDailyPromoWhatsAppText,
@@ -43,6 +49,8 @@ import {
 } from '../utils/lostFound';
 
 interface DashboardMenuAndLostFoundSectionProps {
+  records?: SubmissionRecord[];
+  dateRange?: ReportDateRange | null;
   selectedOutlet: string;
   todayISO: string;
   todayRevenue: number;
@@ -59,12 +67,18 @@ function formatPct(value: number): string {
 }
 
 export function DashboardMenuAndLostFoundSection({
+  records = [],
+  dateRange = null,
   selectedOutlet,
   todayISO,
   todayRevenue,
   mtdRevenue,
   onOpenMenuReport,
 }: DashboardMenuAndLostFoundSectionProps) {
+  const effectiveToday = useMemo(
+    () => resolveEffectiveTodayDate(new Date(), dateRange, todayISO),
+    [dateRange, todayISO],
+  );
   const [dataVersion, setDataVersion] = useState(0);
   const [lfTab, setLfTab] = useState<LostFoundDashTab>('today');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
@@ -327,6 +341,15 @@ export function DashboardMenuAndLostFoundSection({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <ReportExportButtons
+              menuId="menuStrategi"
+              records={records}
+              outletFilter={selectedOutlet}
+              effectiveToday={effectiveToday}
+              period="bulanan"
+              dateRange={dateRange}
+              compact
+            />
             <button
               type="button"
               onClick={handleOpenPromoModal}
@@ -564,14 +587,25 @@ export function DashboardMenuAndLostFoundSection({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onOpenMenuReport('lostFound')}
-            className="inline-flex items-center gap-1 rounded-lg bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-800 transition-colors hover:bg-teal-100"
-          >
-            Lihat Laporan
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <ReportExportButtons
+              menuId="lostFound"
+              records={records}
+              outletFilter={selectedOutlet}
+              effectiveToday={effectiveToday}
+              period="bulanan"
+              dateRange={dateRange}
+              compact
+            />
+            <button
+              type="button"
+              onClick={() => onOpenMenuReport('lostFound')}
+              className="inline-flex items-center gap-1 rounded-lg bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-800 transition-colors hover:bg-teal-100"
+            >
+              Lihat Laporan
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
 
         {/* Toggle Today vs Semua Periode + Status Chips */}
