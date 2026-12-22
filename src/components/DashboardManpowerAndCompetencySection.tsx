@@ -2,8 +2,10 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   Award,
   CalendarClock,
+  Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   Eye,
   Medal,
   Trophy,
@@ -28,12 +30,14 @@ import {
 import {
   MANPOWER_SCHEDULE_UPDATED_EVENT,
   SCHEDULE_SHIFT_CODES,
+  buildWorkingScheduleWaText,
   getScheduleCodeDef,
   isOffShiftCode,
   isWorkShiftCode,
   loadManpowerScheduleStore,
   makeStaffScheduleKey,
 } from '../utils/manpowerSchedule';
+import { copyPlainTextSyncOrAsync } from '../utils/reservasiImageExport';
 import {
   isRegionalServiceManagerRole,
   loadManpowerData,
@@ -211,6 +215,7 @@ export function DashboardManpowerAndCompetencySection({
 }: DashboardManpowerAndCompetencySectionProps) {
   const [dataVersion, setDataVersion] = useState(0);
   const [expandedOutlet, setExpandedOutlet] = useState<string | null>(null);
+  const [copiedWaKey, setCopiedWaKey] = useState<string | null>(null);
 
   useEffect(() => {
     const bump = () => setDataVersion((v) => v + 1);
@@ -273,6 +278,28 @@ export function DashboardManpowerAndCompetencySection({
 
   const singleOutletSummary = isAllOutlets ? null : tomorrowSummaries[0] ?? null;
 
+  const buildOutletWaBlock = (s: OutletTomorrowSummary) => ({
+    outlet: s.outlet,
+    inchargeStaff: s.inchargeRows.map((r) => ({
+      role: r.role,
+      jabatan: r.jabatan,
+      code: r.code,
+    })),
+    sickCount: s.offRows.filter((r) => r.code.toUpperCase() === 'S').length,
+  });
+
+  const handleCopyWa = (key: string, summaries: OutletTomorrowSummary[]) => {
+    const waText = buildWorkingScheduleWaText({
+      dateISO: tomorrow.iso,
+      outletBlocks: summaries.map(buildOutletWaBlock),
+    });
+    copyPlainTextSyncOrAsync(waText);
+    setCopiedWaKey(key);
+    window.setTimeout(() => {
+      setCopiedWaKey((prev) => (prev === key ? null : prev));
+    }, 2000);
+  };
+
   const competencyItems = useMemo(() => {
     void dataVersion;
     return isAllOutlets
@@ -324,15 +351,35 @@ export function DashboardManpowerAndCompetencySection({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onOpenMenuReport('manPower')}
-            title="Buka Man Power & Schedule"
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-1.5 text-xs font-bold text-[#1E2A8A] transition hover:bg-[#E0E7FF]"
-          >
-            <Eye className="h-3.5 w-3.5" />
-            <span>Schedule</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleCopyWa('HEADER', tomorrowSummaries)}
+              title="Salin Working Schedule format WhatsApp"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
+            >
+              {copiedWaKey === 'HEADER' ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  <span>Tersalin!</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" />
+                  <span>Copy WA</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenMenuReport('manPower')}
+              title="Buka Man Power & Schedule"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-1.5 text-xs font-bold text-[#1E2A8A] transition hover:bg-[#E0E7FF]"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              <span>Schedule</span>
+            </button>
+          </div>
         </div>
 
         {/* KPI Cards */}
@@ -411,6 +458,7 @@ export function DashboardManpowerAndCompetencySection({
                   <th className="px-3 py-2.5 text-center">OFF / CUTI</th>
                   <th className="px-3 py-2.5 text-center">Belum Diisi</th>
                   <th className="px-3 py-2.5">Breakdown Shift</th>
+                  <th className="px-3 py-2.5 text-center">WA</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -472,10 +520,33 @@ export function DashboardManpowerAndCompetencySection({
                             </span>
                           )}
                         </td>
+                        <td className="px-3 py-2.5 text-center">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCopyWa(`OUTLET_${s.outlet}`, [s]);
+                            }}
+                            title={`Copy WA Schedule ${s.outlet}`}
+                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700 transition hover:bg-emerald-100"
+                          >
+                            {copiedWaKey === `OUTLET_${s.outlet}` ? (
+                              <>
+                                <Check className="h-3 w-3" />
+                                <span>Ok</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3" />
+                                <span>WA</span>
+                              </>
+                            )}
+                          </button>
+                        </td>
                       </tr>
                       {isExpanded && (
                         <tr className="bg-slate-50/90">
-                          <td colSpan={6} className="px-4 py-3">
+                          <td colSpan={7} className="px-4 py-3">
                             {s.inchargeRows.length === 0 &&
                             s.offRows.length === 0 ? (
                               <p className="text-xs font-medium text-slate-500">
@@ -561,6 +632,7 @@ export function DashboardManpowerAndCompetencySection({
                   <td className="px-3 py-2.5 text-[11px] font-semibold text-slate-500">
                     Klik baris outlet untuk lihat daftar staff
                   </td>
+                  <td className="px-3 py-2.5 text-center" />
                 </tr>
               </tfoot>
             </table>

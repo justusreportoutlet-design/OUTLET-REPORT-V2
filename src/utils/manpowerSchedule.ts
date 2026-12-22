@@ -311,3 +311,192 @@ export function clearManpowerScheduleMonth(
     months: nextMonths,
   });
 }
+
+export interface WorkingScheduleWaStaffItem {
+  role: string;
+  jabatan: string;
+  code: string;
+}
+
+export interface WorkingScheduleWaOutletBlock {
+  outlet: string;
+  inchargeStaff: WorkingScheduleWaStaffItem[];
+  sickCount: number;
+}
+
+const MONTH_NAME_ID = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+const WEEKDAY_NAME_ID = [
+  'Minggu',
+  'Senin',
+  'Selasa',
+  'Rabu',
+  'Kamis',
+  'Jumat',
+  'Sabtu',
+];
+
+export function formatWaScheduleDateID(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec((isoDate ?? '').trim());
+  const dt = match
+    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    : new Date();
+  const day = dt.getDate();
+  const month = MONTH_NAME_ID[dt.getMonth()] ?? '';
+  const year = dt.getFullYear();
+  const weekday = WEEKDAY_NAME_ID[dt.getDay()] ?? '';
+  return `${day} ${month} ${year} / ${weekday}`;
+}
+
+export function isCasualPosition(role?: string, jabatan?: string): boolean {
+  const combined = `${role ?? ''} ${jabatan ?? ''}`;
+  return /\b(casual|daily\s*worker|dw|part\s*time|freelance)\b/i.test(combined);
+}
+
+function getWaPositionSortRank(label: string): number {
+  const lower = label.trim().toLowerCase();
+  if (
+    lower.includes('manager') ||
+    lower.includes('supervisor') ||
+    lower.includes('spv') ||
+    lower.includes('leader') ||
+    lower.includes('captain') ||
+    lower === 'mod'
+  ) {
+    return 1;
+  }
+  if (lower.includes('checker')) return 2;
+  if (lower.includes('cashier') || lower.includes('kasir')) return 3;
+  if (lower.includes('greeter') || lower.includes('host')) return 4;
+  if (
+    lower.includes('server') ||
+    lower.includes('waiter') ||
+    lower.includes('runner')
+  ) {
+    return 5;
+  }
+  if (
+    /\b(casual|daily\s*worker|dw|part\s*time|freelance)\b/.test(lower)
+  ) {
+    return 99;
+  }
+  return 10;
+}
+
+function resolveWaPositionLabel(role: string, jabatan: string): string {
+  if (isCasualPosition(role, jabatan)) {
+    return 'Casual';
+  }
+  const cleanJabatan = jabatan.trim();
+  const cleanRole = role.trim();
+  if (cleanJabatan && cleanJabatan !== '-') {
+    return cleanJabatan;
+  }
+  if (cleanRole && cleanRole !== '-') {
+    return cleanRole;
+  }
+  return 'Staff';
+}
+
+function formatWaShiftTimeLabel(code: string): string {
+  const def = getScheduleCodeDef(code);
+  const raw = def?.time ?? code;
+  return raw.replace(/^0(?=\d\.)/, '');
+}
+
+export function buildWorkingScheduleWaText(params: {
+  dateISO: string;
+  outletBlocks: WorkingScheduleWaOutletBlock[];
+}): string {
+  const { dateISO, outletBlocks } = params;
+  const dateLine = formatWaScheduleDateID(dateISO);
+
+  let regularInCharge = 0;
+  let casualCount = 0;
+  let sickCount = 0;
+
+  for (const block of outletBlocks) {
+    sickCount += block.sickCount;
+    for (const s of block.inchargeStaff) {
+      if (isCasualPosition(s.role, s.jabatan)) {
+        casualCount += 1;
+      } else {
+        regularInCharge += 1;
+      }
+    }
+  }
+
+  const totalMp = regularInCharge + casualCount;
+
+  const lines: string[] = [
+    '*WORKING SCHEDULE*',
+    dateLine,
+    `*STAFF IN CHARGE* : ${regularInCharge > 0 ? regularInCharge : '-'}`,
+    `*STAFF DAY SICK* : ${sickCount > 0 ? sickCount : '-'}`,
+    `*CASUAL* : ${casualCount > 0 ? casualCount : '-'}`,
+    `*TOTAL MP* : ${totalMp > 0 ? totalMp : '-'}`,
+  ];
+
+  const blocksToRender =
+    outletBlocks.length === 1
+      ? outletBlocks
+      : outletBlocks.filter((b) => b.inchargeStaff.length > 0);
+
+  for (const block of blocksToRender) {
+    lines.push('', `*${block.outlet.trim().toUpperCase()}*`);
+
+    if (block.inchargeStaff.length === 0) {
+      lines.push('', 'Belum ada jadwal shift');
+      continue;
+    }
+
+    for (const shiftDef of SCHEDULE_SHIFT_CODES) {
+      const shiftStaff = block.inchargeStaff.filter(
+        (s) => (getScheduleCodeDef(s.code)?.code ?? s.code.trim().toUpperCase()) === shiftDef.code,
+      );
+      if (shiftStaff.length === 0) continue;
+
+      const timeLabel = formatWaShiftTimeLabel(shiftDef.code);
+      lines.push('', `*${timeLabel} : ${shiftStaff.length} Orang*`);
+
+      const countsByPos = new Map<string, { label: string; count: number }>();
+      for (const member of shiftStaff) {
+        const label = resolveWaPositionLabel(member.role, member.jabatan);
+        const key = label.toLowerCase();
+        const existing = countsByPos.get(key);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          countsByPos.set(key, { label, count: 1 });
+        }
+      }
+
+      const sortedPositions = Array.from(countsByPos.values()).sort(
+        (a, b) =>
+          getWaPositionSortRank(a.label) - getWaPositionSortRank(b.label) ||
+          a.label.localeCompare(b.label),
+      );
+
+      for (const pos of sortedPositions) {
+        lines.push(`- ${pos.count} ${pos.label}`);
+      }
+    }
+  }
+
+  lines.push('', 'Terimakasih 🙏🏻');
+  return lines.join('\n');
+}
+
