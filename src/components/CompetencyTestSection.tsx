@@ -80,6 +80,11 @@ interface EvaluableItem {
   stepNumber?: number;
   sla?: string;
   hint?: string;
+  description?: string;
+  tasteNote?: string;
+  alatSaji?: string;
+  criticalPoint?: string;
+  photoUrl?: string;
 }
 
 type ReportTab = 'staff' | 'detail';
@@ -182,6 +187,7 @@ export function CompetencyTestSection({
   const [confirmDelete, setConfirmDelete] = useState<CompetencyTestItem | null>(
     null,
   );
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
   useEffect(() => {
     const bump = () => setVersion((v) => v + 1);
@@ -276,10 +282,6 @@ export function CompetencyTestSection({
     if (selectedTestType === 'NPD Menu Description') {
       return npdOrderedItems.map((item) => {
         const desc = getEffectiveMenuDescription(materiStore, item.id);
-        const hintParts: string[] = [];
-        if (desc?.alatSaji) hintParts.push('Alat Saji');
-        if (desc?.tasteNote) hintParts.push('Taste Note');
-        if (desc?.criticalPoint) hintParts.push('Critical Point');
         return {
           id: item.id,
           name: item.name,
@@ -288,7 +290,11 @@ export function CompetencyTestSection({
           badge:
             item.remark ||
             (DEFAULT_NPD_SEED_MAP[item.id] ? 'NPD GUIDE' : undefined),
-          hint: hintParts.join(' · '),
+          description: desc?.description || '',
+          tasteNote: desc?.tasteNote || '',
+          alatSaji: desc?.alatSaji || '',
+          criticalPoint: desc?.criticalPoint || '',
+          photoUrl: desc?.photoDataUrl || '',
         };
       });
     }
@@ -316,7 +322,7 @@ export function CompetencyTestSection({
         }
       }
       if (!q) return true;
-      const hay = `${item.name} ${item.category} ${item.subtitle ?? ''} ${item.sla ?? ''} ${item.badge ?? ''} ${item.hint ?? ''}`.toLowerCase();
+      const hay = `${item.name} ${item.category} ${item.subtitle ?? ''} ${item.sla ?? ''} ${item.badge ?? ''} ${item.hint ?? ''} ${item.description ?? ''} ${item.tasteNote ?? ''} ${item.alatSaji ?? ''} ${item.criticalPoint ?? ''}`.toLowerCase();
       return hay.includes(q);
     });
   }, [activePool, selectedTestType, inputCategory, inputSearch, npdItemRemarkMap]);
@@ -912,14 +918,22 @@ export function CompetencyTestSection({
             </div>
           </div>
 
-          <div className="max-h-[480px] overflow-auto">
-            <table className="w-full min-w-[700px] border-collapse text-xs">
+          <div
+            className={`overflow-auto ${
+              selectedTestType === 'NPD Menu Description'
+                ? 'max-h-[680px]'
+                : 'max-h-[480px]'
+            }`}
+          >
+            <table className="w-full min-w-[760px] border-collapse text-xs">
               <thead className="sticky top-0 z-10 bg-slate-50 text-[10px] font-extrabold tracking-wide text-slate-600 uppercase">
                 <tr className="border-b border-slate-200">
                   <th className="px-4 py-2.5 text-left">
                     {selectedTestType === 'SOS'
                       ? 'Langkah SOS & Standar'
-                      : 'Menu & Kategori'}
+                      : selectedTestType === 'NPD Menu Description'
+                        ? 'Menu NPD & Description'
+                        : 'Menu & Kategori'}
                   </th>
                   <th className="px-3 py-2.5 text-right whitespace-nowrap">
                     {selectedTestType === 'SOS' ? 'Target SLA' : 'Harga'}
@@ -933,7 +947,7 @@ export function CompetencyTestSection({
                   <th className="px-4 py-2.5 text-left">Catatan</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-200/80">
                 {filteredInputItems.map((item) => {
                   const row = draftScores[draftKey(selectedTestType, item.id)] ?? {
                     score: '',
@@ -950,42 +964,148 @@ export function CompetencyTestSection({
                       ? getCompetencyStatus(parsedScore)
                       : null;
 
+                  const criticalLines = (item.criticalPoint ?? '')
+                    .split('\n')
+                    .map((l) => l.trim())
+                    .filter(Boolean);
+                  const alatSajiLines = (item.alatSaji ?? '')
+                    .split('\n')
+                    .map((l) => l.trim())
+                    .filter(Boolean);
+
                   return (
                     <tr
                       key={item.id}
                       className={
-                        hasScore ? 'bg-[#F5F2FF]/40' : 'hover:bg-slate-50/70'
+                        hasScore ? 'bg-[#F5F2FF]/45' : 'hover:bg-slate-50/70'
                       }
                     >
-                      <td className="px-4 py-2.5">
-                        <p className="font-bold text-slate-900">{item.name}</p>
-                        {item.subtitle ? (
-                          <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-slate-500">
-                            {item.subtitle}
-                          </p>
+                      <td className="px-4 py-3 align-top">
+                        {selectedTestType === 'NPD Menu Description' ? (
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+                            {item.photoUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setLightboxUrl(item.photoUrl ?? null)
+                                }
+                                title={`Perbesar foto ${item.name}`}
+                                className="group w-28 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100 shadow-xs transition-all hover:border-[#6C3BFF] sm:w-32"
+                              >
+                                <img
+                                  src={item.photoUrl}
+                                  alt={item.name}
+                                  loading="lazy"
+                                  className="aspect-[3/2] w-full object-cover transition-transform duration-200 group-hover:scale-[1.04]"
+                                />
+                              </button>
+                            )}
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="text-[13px] font-black text-[#1E2A8A]">
+                                  {item.name}
+                                </p>
+                                {item.badge && (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-[#6C3BFF]/12 px-1.5 py-0.5 text-[10px] font-extrabold text-[#6C3BFF]">
+                                    <Sparkles className="h-2.5 w-2.5" />
+                                    {item.badge}
+                                  </span>
+                                )}
+                                <span className="text-[10px] font-bold text-slate-500">
+                                  · {item.category}
+                                </span>
+                              </div>
+
+                              {item.description ? (
+                                <p className="text-[11.5px] leading-relaxed text-slate-800">
+                                  {item.description}
+                                </p>
+                              ) : (
+                                <p className="text-[11px] text-slate-400 italic">
+                                  Deskripsi belum diisi di Materi → NPD Menu Description.
+                                </p>
+                              )}
+
+                              {item.tasteNote && (
+                                <p className="text-[11px] text-slate-700">
+                                  <span className="font-extrabold text-[#6C3BFF]">
+                                    Taste Note :
+                                  </span>{' '}
+                                  {item.tasteNote}
+                                </p>
+                              )}
+
+                              {alatSajiLines.length > 0 && (
+                                <div className="text-[11px] text-slate-700">
+                                  {alatSajiLines.length === 1 ? (
+                                    <p>
+                                      <span className="font-extrabold text-[#1E2A8A]">
+                                        Alat Saji :
+                                      </span>{' '}
+                                      {alatSajiLines[0]}
+                                    </p>
+                                  ) : (
+                                    <>
+                                      <p className="font-extrabold text-[#1E2A8A]">
+                                        Alat Saji :
+                                      </p>
+                                      <ul className="mt-0.5 space-y-0.5 pl-4">
+                                        {alatSajiLines.map((line, lIdx) => (
+                                          <li key={lIdx} className="list-disc">
+                                            {line}
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </>
+                                  )}
+                                </div>
+                              )}
+
+                              {criticalLines.length > 0 && (
+                                <div className="rounded-lg border border-rose-200/80 bg-rose-50/70 px-2.5 py-1.5 text-rose-700">
+                                  <p className="text-[10.5px] font-extrabold">
+                                    Critical Point :
+                                  </p>
+                                  <ul className="mt-0.5 space-y-0.5 pl-4 text-[10.5px] font-medium">
+                                    {criticalLines.map((line, cIdx) => (
+                                      <li key={cIdx} className="list-disc">
+                                        {line}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              )}
+                            </div>
+                          </div>
                         ) : (
-                          <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] font-semibold text-slate-500">
-                            <span>{item.category}</span>
-                            {item.badge && (
-                              <span className="inline-flex items-center gap-0.5 rounded bg-[#6C3BFF]/12 px-1.5 py-0.5 font-extrabold text-[#6C3BFF]">
-                                <Sparkles className="h-2.5 w-2.5" />
-                                {item.badge}
-                              </span>
+                          <>
+                            <p className="font-bold text-slate-900">
+                              {item.name}
+                            </p>
+                            {item.subtitle ? (
+                              <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-slate-500">
+                                {item.subtitle}
+                              </p>
+                            ) : (
+                              <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px] font-semibold text-slate-500">
+                                <span>{item.category}</span>
+                                {item.badge && (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-[#6C3BFF]/12 px-1.5 py-0.5 font-extrabold text-[#6C3BFF]">
+                                    <Sparkles className="h-2.5 w-2.5" />
+                                    {item.badge}
+                                  </span>
+                                )}
+                              </p>
                             )}
-                            {item.hint && (
-                              <span className="text-slate-400">
-                                · {item.hint}
-                              </span>
-                            )}
-                          </p>
+                          </>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 text-right font-mono font-semibold text-slate-700 tabular-nums whitespace-nowrap">
+                      <td className="px-3 py-3 text-right align-top font-mono font-semibold text-slate-700 tabular-nums whitespace-nowrap">
                         {selectedTestType === 'SOS'
                           ? item.sla || '-'
                           : formatRupiah(item.price)}
                       </td>
-                      <td className="px-3 py-2.5">
+                      <td className="px-3 py-3 align-top">
                         <div className="flex flex-col items-center gap-1">
                           <input
                             type="number"
@@ -1016,7 +1136,7 @@ export function CompetencyTestSection({
                           </div>
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                      <td className="px-3 py-3 text-center align-top whitespace-nowrap">
                         {status ? (
                           <span
                             className={`inline-block rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${getCompetencyStatusBadgeClasses(
@@ -1029,7 +1149,7 @@ export function CompetencyTestSection({
                           <span className="text-slate-300">-</span>
                         )}
                       </td>
-                      <td className="px-4 py-2.5">
+                      <td className="px-4 py-3 align-top">
                         <input
                           type="text"
                           value={row.notes}
@@ -1076,6 +1196,31 @@ export function CompetencyTestSection({
             </button>
           </div>
         </div>
+
+        {/* Photo Lightbox */}
+        {lightboxUrl && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs"
+            onClick={() => setLightboxUrl(null)}
+            role="dialog"
+            aria-modal="true"
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxUrl(null)}
+              aria-label="Tutup foto"
+              className="absolute top-4 right-4 rounded-xl bg-white/15 p-2 text-white hover:bg-white/25"
+            >
+              <X className="h-5 w-5" />
+            </button>
+            <img
+              src={lightboxUrl}
+              alt="Foto referensi plating NPD"
+              className="max-h-[86vh] max-w-full rounded-2xl shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            />
+          </div>
+        )}
       </div>
     );
   }
