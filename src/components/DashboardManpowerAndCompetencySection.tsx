@@ -762,7 +762,7 @@ export function DashboardManpowerAndCompetencySection({
           jabatan: r.jabatan,
           code: r.code,
         })),
-        sickCount: s.offRows.filter((r) => r.code.toUpperCase() === 'S').length,
+        offCount: s.offRows.length,
       })),
     });
     copyPlainTextSyncOrAsync(waText);

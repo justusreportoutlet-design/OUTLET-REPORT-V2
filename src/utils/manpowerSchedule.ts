@@ -321,7 +321,7 @@ export interface WorkingScheduleWaStaffItem {
 export interface WorkingScheduleWaOutletBlock {
   outlet: string;
   inchargeStaff: WorkingScheduleWaStaffItem[];
-  sickCount: number;
+  offCount: number;
 }
 
 const MONTH_NAME_ID = [
@@ -366,28 +366,13 @@ export function isCasualPosition(role?: string, jabatan?: string): boolean {
   return /\b(casual|daily\s*worker|dw|part\s*time|freelance)\b/i.test(combined);
 }
 
-function getWaPositionSortRank(label: string): number {
+function getWaDepartmentSortRank(label: string): number {
   const lower = label.trim().toLowerCase();
-  if (
-    lower.includes('manager') ||
-    lower.includes('supervisor') ||
-    lower.includes('spv') ||
-    lower.includes('leader') ||
-    lower.includes('captain') ||
-    lower === 'mod'
-  ) {
-    return 1;
-  }
+  if (lower.includes('leader')) return 1;
   if (lower.includes('checker')) return 2;
   if (lower.includes('cashier') || lower.includes('kasir')) return 3;
   if (lower.includes('greeter') || lower.includes('host')) return 4;
-  if (
-    lower.includes('server') ||
-    lower.includes('waiter') ||
-    lower.includes('runner')
-  ) {
-    return 5;
-  }
+  if (lower.includes('service') || lower.includes('server')) return 5;
   if (
     /\b(casual|daily\s*worker|dw|part\s*time|freelance)\b/.test(lower)
   ) {
@@ -396,19 +381,22 @@ function getWaPositionSortRank(label: string): number {
   return 10;
 }
 
-function resolveWaPositionLabel(role: string, jabatan: string): string {
+function formatDepartmentLabel(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '-') return 'Other';
+  if (trimmed === trimmed.toUpperCase()) {
+    return trimmed
+      .toLowerCase()
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+  return trimmed;
+}
+
+function resolveWaDepartmentLabel(role: string, jabatan: string): string {
   if (isCasualPosition(role, jabatan)) {
     return 'Casual';
   }
-  const cleanJabatan = jabatan.trim();
-  const cleanRole = role.trim();
-  if (cleanJabatan && cleanJabatan !== '-') {
-    return cleanJabatan;
-  }
-  if (cleanRole && cleanRole !== '-') {
-    return cleanRole;
-  }
-  return 'Staff';
+  return formatDepartmentLabel(role);
 }
 
 function formatWaShiftTimeLabel(code: string): string {
@@ -426,10 +414,10 @@ export function buildWorkingScheduleWaText(params: {
 
   let regularInCharge = 0;
   let casualCount = 0;
-  let sickCount = 0;
+  let offCount = 0;
 
   for (const block of outletBlocks) {
-    sickCount += block.sickCount;
+    offCount += block.offCount;
     for (const s of block.inchargeStaff) {
       if (isCasualPosition(s.role, s.jabatan)) {
         casualCount += 1;
@@ -445,7 +433,7 @@ export function buildWorkingScheduleWaText(params: {
     '*WORKING SCHEDULE*',
     dateLine,
     `*STAFF IN CHARGE* : ${regularInCharge > 0 ? regularInCharge : '-'}`,
-    `*STAFF DAY SICK* : ${sickCount > 0 ? sickCount : '-'}`,
+    `*STAFF DAY OFF* : ${offCount > 0 ? offCount : '-'}`,
     `*CASUAL* : ${casualCount > 0 ? casualCount : '-'}`,
     `*TOTAL MP* : ${totalMp > 0 ? totalMp : '-'}`,
   ];
@@ -472,26 +460,26 @@ export function buildWorkingScheduleWaText(params: {
       const timeLabel = formatWaShiftTimeLabel(shiftDef.code);
       lines.push('', `*${timeLabel} : ${shiftStaff.length} Orang*`);
 
-      const countsByPos = new Map<string, { label: string; count: number }>();
+      const countsByDept = new Map<string, { label: string; count: number }>();
       for (const member of shiftStaff) {
-        const label = resolveWaPositionLabel(member.role, member.jabatan);
+        const label = resolveWaDepartmentLabel(member.role, member.jabatan);
         const key = label.toLowerCase();
-        const existing = countsByPos.get(key);
+        const existing = countsByDept.get(key);
         if (existing) {
           existing.count += 1;
         } else {
-          countsByPos.set(key, { label, count: 1 });
+          countsByDept.set(key, { label, count: 1 });
         }
       }
 
-      const sortedPositions = Array.from(countsByPos.values()).sort(
+      const sortedDepts = Array.from(countsByDept.values()).sort(
         (a, b) =>
-          getWaPositionSortRank(a.label) - getWaPositionSortRank(b.label) ||
+          getWaDepartmentSortRank(a.label) - getWaDepartmentSortRank(b.label) ||
           a.label.localeCompare(b.label),
       );
 
-      for (const pos of sortedPositions) {
-        lines.push(`- ${pos.count} ${pos.label}`);
+      for (const dept of sortedDepts) {
+        lines.push(`* ${dept.count} ${dept.label}`);
       }
     }
   }
