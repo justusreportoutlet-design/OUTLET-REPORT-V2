@@ -73,6 +73,7 @@ import {
 } from '../utils/reservasiImageExport';
 import { ReservasiAiUploadModal } from './ReservasiAiUploadModal';
 import { DashboardMenuAndLostFoundSection } from './DashboardMenuAndLostFoundSection';
+import { DashboardManpowerAndCompetencySection } from './DashboardManpowerAndCompetencySection';
 import { MigrationButtonCard } from './MigrationButtonCard';
 
 interface AnalyticsDashboardProps {
@@ -1474,6 +1475,13 @@ export function AnalyticsDashboard({
         todayISO={summary.effectiveTodayISO}
         todayRevenue={summary.todayRevenue}
         mtdRevenue={summary.mtdRevenue}
+        onOpenMenuReport={(menuId) => onOpenMenuReport(menuId)}
+      />
+
+      {/* MAN POWER INCHARGE TOMORROW & HASIL UJI COMPETENCY & RANKING */}
+      <DashboardManpowerAndCompetencySection
+        selectedOutlet={selectedOutlet}
+        todayISO={summary.effectiveTodayISO}
         onOpenMenuReport={(menuId) => onOpenMenuReport(menuId)}
       />
 

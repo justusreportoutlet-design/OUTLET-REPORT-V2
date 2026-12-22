@@ -71,6 +71,7 @@ const OBJECT_STORE_PREFIXES = new Set([
   'competencyTest',
   'regionalServiceManager',
   'competencyMateri',
+  'manpowerSchedule',
 ]);
 
 const warnedErrors = new Set<string>();
@@ -789,6 +790,13 @@ function applyLaporanRowsToLocalCache(
         if (row.jenis_laporan === 'competencyMateri') {
           try {
             window.dispatchEvent(new Event('competencymateri-updated'));
+          } catch {
+            // Ignore dispatch error
+          }
+        }
+        if (row.jenis_laporan === 'manpowerSchedule') {
+          try {
+            window.dispatchEvent(new Event('manpowerschedule-updated'));
           } catch {
             // Ignore dispatch error
           }

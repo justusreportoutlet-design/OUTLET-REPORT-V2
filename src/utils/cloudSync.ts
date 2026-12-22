@@ -281,6 +281,7 @@ export async function syncLocalArrayStoreToCloud(
 export async function syncLocalObjectStoreToCloud(
   docPrefix:
     | 'manpower'
+    | 'manpowerSchedule'
     | 'overtime'
     | 'mtd_budget'
     | 'lostFound'

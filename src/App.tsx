@@ -496,7 +496,8 @@ export default function App() {
           !activeMenu ||
           detailMode === 'laporan' ||
           detailMode === 'materi' ||
-          activeMenu?.id === 'dailyRevenue'
+          activeMenu?.id === 'dailyRevenue' ||
+          activeMenu?.id === 'manPower'
             ? 'max-w-[1600px]'
             : 'max-w-5xl'
         }`}
