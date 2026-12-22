@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   Award,
+  CalendarCheck,
   CalendarClock,
   Check,
   ChevronDown,
@@ -49,14 +50,14 @@ interface DashboardManpowerAndCompetencySectionProps {
   onOpenMenuReport: (menuId: string) => void;
 }
 
-interface TomorrowDateInfo {
+interface ScheduleDateInfo {
   iso: string;
   monthKey: string;
   dayStr: string;
   labelID: string;
 }
 
-interface TomorrowStaffRow {
+interface ScheduleStaffRow {
   key: string;
   outlet: string;
   nama: string;
@@ -68,11 +69,11 @@ interface TomorrowStaffRow {
   staffOrder: number;
 }
 
-interface OutletTomorrowSummary {
+interface OutletDaySummary {
   outlet: string;
   totalManPower: number;
-  inchargeRows: TomorrowStaffRow[];
-  offRows: TomorrowStaffRow[];
+  inchargeRows: ScheduleStaffRow[];
+  offRows: ScheduleStaffRow[];
   unscheduledCount: number;
   shiftCounts: Record<string, number>;
 }
@@ -81,24 +82,27 @@ const SHIFT_ORDER_MAP = new Map<string, number>(
   SCHEDULE_SHIFT_CODES.map((def, idx) => [def.code, idx]),
 );
 
-function getTomorrowInfo(todayISO: string): TomorrowDateInfo {
+function getScheduleDateInfo(
+  todayISO: string,
+  offsetDays: number,
+): ScheduleDateInfo {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec((todayISO ?? '').trim());
   const base = match
     ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
     : new Date();
-  const tomorrow = new Date(
+  const target = new Date(
     base.getFullYear(),
     base.getMonth(),
-    base.getDate() + 1,
+    base.getDate() + offsetDays,
   );
-  const y = tomorrow.getFullYear();
-  const m = String(tomorrow.getMonth() + 1).padStart(2, '0');
-  const d = String(tomorrow.getDate()).padStart(2, '0');
+  const y = target.getFullYear();
+  const m = String(target.getMonth() + 1).padStart(2, '0');
+  const d = String(target.getDate()).padStart(2, '0');
   return {
     iso: `${y}-${m}-${d}`,
     monthKey: `${y}-${m}`,
-    dayStr: String(tomorrow.getDate()),
-    labelID: tomorrow.toLocaleDateString('id-ID', {
+    dayStr: String(target.getDate()),
+    labelID: target.toLocaleDateString('id-ID', {
       weekday: 'long',
       day: '2-digit',
       month: 'short',
@@ -107,17 +111,17 @@ function getTomorrowInfo(todayISO: string): TomorrowDateInfo {
   };
 }
 
-function buildOutletTomorrowSummary(
+function buildOutletDaySummary(
   outlet: string,
   monthKey: string,
   dayStr: string,
-): OutletTomorrowSummary {
+): OutletDaySummary {
   const data = loadManpowerData(outlet);
   const scheduleStore = loadManpowerScheduleStore(outlet);
   const monthMap = scheduleStore.months[monthKey] ?? {};
 
-  const inchargeRows: TomorrowStaffRow[] = [];
-  const offRows: TomorrowStaffRow[] = [];
+  const inchargeRows: ScheduleStaffRow[] = [];
+  const offRows: ScheduleStaffRow[] = [];
   const shiftCounts: Record<string, number> = {};
   let totalManPower = 0;
   let unscheduledCount = 0;
@@ -142,7 +146,7 @@ function buildOutletTomorrowSummary(
 
       const def = getScheduleCodeDef(rawCode);
       const normalizedCode = def?.code ?? rawCode;
-      const row: TomorrowStaffRow = {
+      const row: ScheduleStaffRow = {
         key: `${outlet}::${staffKey}::${curOrder}`,
         outlet,
         nama,
@@ -208,13 +212,516 @@ function getCategoryAccent(type: CompetencyTestType): {
   }
 }
 
+interface DashboardManpowerDayCardProps {
+  variant: 'today' | 'tomorrow';
+  dateInfo: ScheduleDateInfo;
+  selectedOutlet: string;
+  dataVersion: number;
+  copiedWaKey: string | null;
+  onCopyWa: (
+    key: string,
+    dateISO: string,
+    summaries: OutletDaySummary[],
+  ) => void;
+  onOpenSchedule: () => void;
+}
+
+function DashboardManpowerDayCard({
+  variant,
+  dateInfo,
+  selectedOutlet,
+  dataVersion,
+  copiedWaKey,
+  onCopyWa,
+  onOpenSchedule,
+}: DashboardManpowerDayCardProps) {
+  const [expandedOutlet, setExpandedOutlet] = useState<string | null>(null);
+
+  const isToday = variant === 'today';
+  const keyPrefix = isToday ? 'TODAY' : 'TOMORROW';
+  const dayWord = isToday ? 'hari ini' : 'besok';
+  const dayWordCap = isToday ? 'Hari Ini' : 'Besok';
+  const title = isToday
+    ? 'Man Power Incharge Today'
+    : 'Man Power Incharge Tomorrow';
+  const isAllOutlets = selectedOutlet === 'ALL';
+  const outletLabel = isAllOutlets ? 'Semua Outlet' : selectedOutlet;
+
+  useEffect(() => {
+    setExpandedOutlet(null);
+  }, [selectedOutlet]);
+
+  const summaries = useMemo(() => {
+    void dataVersion;
+    const targets = isAllOutlets ? [...OUTLETS] : [selectedOutlet];
+    return targets.map((out) =>
+      buildOutletDaySummary(out, dateInfo.monthKey, dateInfo.dayStr),
+    );
+  }, [
+    dataVersion,
+    isAllOutlets,
+    selectedOutlet,
+    dateInfo.monthKey,
+    dateInfo.dayStr,
+  ]);
+
+  const totals = useMemo(() => {
+    let totalManPower = 0;
+    let totalIncharge = 0;
+    let totalOff = 0;
+    let totalUnscheduled = 0;
+    const shiftCounts: Record<string, number> = {};
+
+    for (const s of summaries) {
+      totalManPower += s.totalManPower;
+      totalIncharge += s.inchargeRows.length;
+      totalOff += s.offRows.length;
+      totalUnscheduled += s.unscheduledCount;
+      for (const [code, cnt] of Object.entries(s.shiftCounts)) {
+        shiftCounts[code] = (shiftCounts[code] ?? 0) + cnt;
+      }
+    }
+
+    return {
+      totalManPower,
+      totalIncharge,
+      totalOff,
+      totalUnscheduled,
+      shiftCounts,
+    };
+  }, [summaries]);
+
+  const singleOutletSummary = isAllOutlets ? null : summaries[0] ?? null;
+  const headerCopyKey = `${keyPrefix}_HEADER`;
+
+  return (
+    <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-5">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+        <div className="flex items-start gap-2.5">
+          <div
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+              isToday
+                ? 'bg-[#EEF2FF] text-[#1E2A8A]'
+                : 'bg-[#F5F2FF] text-[#6C3BFF]'
+            }`}
+          >
+            {isToday ? (
+              <CalendarCheck className="h-4 w-4" />
+            ) : (
+              <CalendarClock className="h-4 w-4" />
+            )}
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-extrabold uppercase tracking-wide text-slate-900 sm:text-base">
+                {title}
+              </h2>
+              <span
+                className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
+                  isToday
+                    ? 'bg-[#1E2A8A] text-white'
+                    : 'bg-[#6C3BFF] text-white'
+                }`}
+              >
+                {dayWordCap}
+              </span>
+            </div>
+            <p className="text-xs font-medium text-slate-500">
+              {dateInfo.labelID} • {outletLabel}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onCopyWa(headerCopyKey, dateInfo.iso, summaries)}
+            title={`Salin Working Schedule ${dayWord} format WhatsApp`}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
+          >
+            {copiedWaKey === headerCopyKey ? (
+              <>
+                <Check className="h-3.5 w-3.5" />
+                <span>Tersalin!</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" />
+                <span>Copy WA</span>
+              </>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSchedule}
+            title="Buka Man Power & Schedule"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-1.5 text-xs font-bold text-[#1E2A8A] transition hover:bg-[#E0E7FF]"
+          >
+            <Eye className="h-3.5 w-3.5" />
+            <span>Schedule</span>
+          </button>
+        </div>
+      </div>
+
+      {/* KPI Cards */}
+      <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        <div className="rounded-xl border border-slate-200/90 bg-slate-50/80 px-3 py-2.5">
+          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+            <Users className="h-3.5 w-3.5 text-[#1E2A8A]" />
+            <span>Total Man Power</span>
+          </div>
+          <p className="mt-1 font-mono text-xl font-extrabold tabular-nums text-slate-900">
+            {totals.totalManPower}
+          </p>
+        </div>
+        <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3 py-2.5">
+          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700">
+            <UserCheck className="h-3.5 w-3.5" />
+            <span>Incharge {dayWordCap}</span>
+          </div>
+          <p className="mt-1 font-mono text-xl font-extrabold tabular-nums text-emerald-800">
+            {totals.totalIncharge}
+          </p>
+        </div>
+        <div className="rounded-xl border border-rose-200/80 bg-rose-50/70 px-3 py-2.5">
+          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-rose-700">
+            <UserX className="h-3.5 w-3.5" />
+            <span>OFF / CUTI</span>
+          </div>
+          <p className="mt-1 font-mono text-xl font-extrabold tabular-nums text-rose-800">
+            {totals.totalOff}
+          </p>
+        </div>
+        <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2.5">
+          <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-700">
+            <CalendarClock className="h-3.5 w-3.5" />
+            <span>Belum Diisi</span>
+          </div>
+          <p className="mt-1 font-mono text-xl font-extrabold tabular-nums text-amber-900">
+            {totals.totalUnscheduled}
+          </p>
+        </div>
+      </div>
+
+      {/* Shift breakdown pills */}
+      {totals.totalIncharge > 0 && (
+        <div className="mb-3 flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+            Shift {dayWordCap}:
+          </span>
+          {SCHEDULE_SHIFT_CODES.map((def) => {
+            const cnt = totals.shiftCounts[def.code] ?? 0;
+            if (cnt === 0) return null;
+            return (
+              <span
+                key={def.code}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${def.pillInactiveClasses}`}
+              >
+                <span>{def.label}</span>
+                <span className="rounded bg-white/80 px-1 font-mono text-[10px] font-extrabold text-slate-900">
+                  {cnt}
+                </span>
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Body: Single Outlet vs All Outlets */}
+      {isAllOutlets ? (
+        <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <table className="w-full min-w-[620px] border-collapse text-left text-xs">
+            <thead>
+              <tr className="bg-[#EEF2FF] text-[10px] font-extrabold uppercase tracking-wider text-[#1E2A8A]">
+                <th className="px-3 py-2.5">Outlet</th>
+                <th className="px-3 py-2.5 text-center">Total Man Power</th>
+                <th className="px-3 py-2.5 text-center">
+                  Incharge {dayWordCap}
+                </th>
+                <th className="px-3 py-2.5 text-center">OFF / CUTI</th>
+                <th className="px-3 py-2.5 text-center">Belum Diisi</th>
+                <th className="px-3 py-2.5">Breakdown Shift</th>
+                <th className="px-3 py-2.5 text-center">WA</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {summaries.map((s) => {
+                const isExpanded = expandedOutlet === s.outlet;
+                const outletCopyKey = `${keyPrefix}_OUTLET_${s.outlet}`;
+                const activeShifts = SCHEDULE_SHIFT_CODES.filter(
+                  (def) => (s.shiftCounts[def.code] ?? 0) > 0,
+                );
+                return (
+                  <Fragment key={s.outlet}>
+                    <tr
+                      onClick={() =>
+                        setExpandedOutlet((prev) =>
+                          prev === s.outlet ? null : s.outlet,
+                        )
+                      }
+                      className="cursor-pointer transition hover:bg-slate-50"
+                    >
+                      <td className="px-3 py-2.5 font-bold text-slate-900">
+                        <div className="flex items-center gap-1.5">
+                          {isExpanded ? (
+                            <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[#6C3BFF]" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          )}
+                          <span>{s.outlet}</span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-mono font-bold tabular-nums text-slate-800">
+                        {s.totalManPower}
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-mono font-extrabold tabular-nums text-emerald-700">
+                        {s.inchargeRows.length}
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-mono font-bold tabular-nums text-rose-700">
+                        {s.offRows.length}
+                      </td>
+                      <td className="px-3 py-2.5 text-center font-mono font-bold tabular-nums text-amber-700">
+                        {s.unscheduledCount}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {activeShifts.length > 0 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {activeShifts.map((def) => (
+                              <span
+                                key={def.code}
+                                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${def.cellClasses}`}
+                              >
+                                <span>{def.code}</span>
+                                <span className="font-mono">
+                                  {s.shiftCounts[def.code]}
+                                </span>
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] font-medium text-slate-400">
+                            Belum ada jadwal {dayWord}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-center">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onCopyWa(outletCopyKey, dateInfo.iso, [s]);
+                          }}
+                          title={`Copy WA Schedule ${dayWordCap} ${s.outlet}`}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700 transition hover:bg-emerald-100"
+                        >
+                          {copiedWaKey === outletCopyKey ? (
+                            <>
+                              <Check className="h-3 w-3" />
+                              <span>Ok</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              <span>WA</span>
+                            </>
+                          )}
+                        </button>
+                      </td>
+                    </tr>
+                    {isExpanded && (
+                      <tr className="bg-slate-50/90">
+                        <td colSpan={7} className="px-4 py-3">
+                          {s.inchargeRows.length === 0 &&
+                          s.offRows.length === 0 ? (
+                            <p className="text-xs font-medium text-slate-500">
+                              Belum ada jadwal Man Power untuk {s.outlet} pada{' '}
+                              {dateInfo.labelID}.
+                            </p>
+                          ) : (
+                            <div className="space-y-2">
+                              {s.inchargeRows.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {s.inchargeRows.map((row) => {
+                                    const def = getScheduleCodeDef(row.code);
+                                    return (
+                                      <span
+                                        key={row.key}
+                                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] ${
+                                          def?.pillInactiveClasses ??
+                                          'border-slate-200 bg-white text-slate-700'
+                                        }`}
+                                      >
+                                        <span className="font-extrabold">
+                                          {row.nama}
+                                        </span>
+                                        <span className="text-[10px] opacity-80">
+                                          ({row.jabatan})
+                                        </span>
+                                        <span className="rounded bg-white/80 px-1 font-mono text-[10px] font-extrabold text-slate-900">
+                                          {row.shiftLabel}
+                                        </span>
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                              {s.offRows.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                  <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700">
+                                    OFF / CUTI:
+                                  </span>
+                                  {s.offRows.map((row) => {
+                                    const def = getScheduleCodeDef(row.code);
+                                    return (
+                                      <span
+                                        key={row.key}
+                                        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                                          def?.pillInactiveClasses ??
+                                          'border-rose-200 bg-rose-50 text-rose-700'
+                                        }`}
+                                      >
+                                        <span>{row.nama}</span>
+                                        <span className="font-mono opacity-80">
+                                          {row.code}
+                                        </span>
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                );
+              })}
+            </tbody>
+            <tfoot>
+              <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-extrabold text-slate-900">
+                <td className="px-3 py-2.5">TOTAL SEMUA OUTLET</td>
+                <td className="px-3 py-2.5 text-center font-mono tabular-nums">
+                  {totals.totalManPower}
+                </td>
+                <td className="px-3 py-2.5 text-center font-mono tabular-nums text-emerald-700">
+                  {totals.totalIncharge}
+                </td>
+                <td className="px-3 py-2.5 text-center font-mono tabular-nums text-rose-700">
+                  {totals.totalOff}
+                </td>
+                <td className="px-3 py-2.5 text-center font-mono tabular-nums text-amber-700">
+                  {totals.totalUnscheduled}
+                </td>
+                <td className="px-3 py-2.5 text-[11px] font-semibold text-slate-500">
+                  Klik baris outlet untuk lihat daftar staff
+                </td>
+                <td className="px-3 py-2.5 text-center" />
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      ) : singleOutletSummary &&
+        (singleOutletSummary.inchargeRows.length > 0 ||
+          singleOutletSummary.offRows.length > 0) ? (
+        <div className="space-y-3">
+          {singleOutletSummary.inchargeRows.length > 0 ? (
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full min-w-[480px] border-collapse text-left text-xs">
+                <thead>
+                  <tr className="bg-[#EEF2FF] text-[10px] font-extrabold uppercase tracking-wider text-[#1E2A8A]">
+                    <th className="w-10 px-3 py-2 text-center">No</th>
+                    <th className="px-3 py-2">Nama</th>
+                    <th className="px-3 py-2">Role</th>
+                    <th className="px-3 py-2">Jabatan</th>
+                    <th className="px-3 py-2 text-center">Code Shift & Jam</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {singleOutletSummary.inchargeRows.map((row, idx) => {
+                    const def = getScheduleCodeDef(row.code);
+                    return (
+                      <tr key={row.key} className="hover:bg-slate-50">
+                        <td className="px-3 py-2 text-center font-mono text-[11px] font-semibold text-slate-500">
+                          {idx + 1}
+                        </td>
+                        <td className="px-3 py-2 font-bold text-slate-900">
+                          {row.nama}
+                        </td>
+                        <td className="px-3 py-2 text-slate-600">{row.role}</td>
+                        <td className="px-3 py-2 text-slate-700">
+                          {row.jabatan}
+                        </td>
+                        <td className="px-3 py-2 text-center">
+                          <span
+                            className={`inline-flex items-center rounded-lg border px-2 py-0.5 font-mono text-[11px] font-extrabold ${
+                              def?.pillInactiveClasses ??
+                              'border-slate-200 bg-slate-50 text-slate-800'
+                            }`}
+                          >
+                            {row.shiftLabel}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-4 text-center text-xs font-medium text-slate-500">
+              Belum ada staff yang dijadwalkan masuk (incharge) untuk {dayWord}.
+            </div>
+          )}
+
+          {singleOutletSummary.offRows.length > 0 && (
+            <div className="rounded-xl border border-rose-200/70 bg-rose-50/50 px-3 py-2.5">
+              <p className="mb-1.5 text-[10px] font-extrabold uppercase tracking-wider text-rose-700">
+                OFF / CUTI {dayWordCap} ({singleOutletSummary.offRows.length})
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {singleOutletSummary.offRows.map((row) => {
+                  const def = getScheduleCodeDef(row.code);
+                  return (
+                    <span
+                      key={row.key}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-bold ${
+                        def?.pillInactiveClasses ??
+                        'border-rose-200 bg-white text-rose-700'
+                      }`}
+                    >
+                      <span>{row.nama}</span>
+                      <span className="rounded bg-white/80 px-1 font-mono text-[10px] font-extrabold text-slate-800">
+                        {row.code}
+                      </span>
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center">
+          <p className="text-xs font-bold text-slate-700">
+            Belum ada jadwal Man Power untuk {dateInfo.labelID}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            Silakan isi jadwal shift (M85–M13, OFF, CUTI) di menu Man Power →
+            Schedule.
+          </p>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function DashboardManpowerAndCompetencySection({
   selectedOutlet,
   todayISO,
   onOpenMenuReport,
 }: DashboardManpowerAndCompetencySectionProps) {
   const [dataVersion, setDataVersion] = useState(0);
-  const [expandedOutlet, setExpandedOutlet] = useState<string | null>(null);
   const [copiedWaKey, setCopiedWaKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -235,63 +742,28 @@ export function DashboardManpowerAndCompetencySection({
 
   const isAllOutlets = selectedOutlet === 'ALL';
   const outletLabel = isAllOutlets ? 'Semua Outlet' : selectedOutlet;
-  const tomorrow = useMemo(() => getTomorrowInfo(todayISO), [todayISO]);
+  const todayInfo = useMemo(() => getScheduleDateInfo(todayISO, 0), [todayISO]);
+  const tomorrowInfo = useMemo(
+    () => getScheduleDateInfo(todayISO, 1),
+    [todayISO],
+  );
 
-  // Reset expanded row when switching filter
-  useEffect(() => {
-    setExpandedOutlet(null);
-  }, [selectedOutlet]);
-
-  const tomorrowSummaries = useMemo(() => {
-    void dataVersion;
-    const targets = isAllOutlets ? [...OUTLETS] : [selectedOutlet];
-    return targets.map((out) =>
-      buildOutletTomorrowSummary(out, tomorrow.monthKey, tomorrow.dayStr),
-    );
-  }, [dataVersion, isAllOutlets, selectedOutlet, tomorrow.monthKey, tomorrow.dayStr]);
-
-  const tomorrowTotals = useMemo(() => {
-    let totalManPower = 0;
-    let totalIncharge = 0;
-    let totalOff = 0;
-    let totalUnscheduled = 0;
-    const shiftCounts: Record<string, number> = {};
-
-    for (const s of tomorrowSummaries) {
-      totalManPower += s.totalManPower;
-      totalIncharge += s.inchargeRows.length;
-      totalOff += s.offRows.length;
-      totalUnscheduled += s.unscheduledCount;
-      for (const [code, cnt] of Object.entries(s.shiftCounts)) {
-        shiftCounts[code] = (shiftCounts[code] ?? 0) + cnt;
-      }
-    }
-
-    return {
-      totalManPower,
-      totalIncharge,
-      totalOff,
-      totalUnscheduled,
-      shiftCounts,
-    };
-  }, [tomorrowSummaries]);
-
-  const singleOutletSummary = isAllOutlets ? null : tomorrowSummaries[0] ?? null;
-
-  const buildOutletWaBlock = (s: OutletTomorrowSummary) => ({
-    outlet: s.outlet,
-    inchargeStaff: s.inchargeRows.map((r) => ({
-      role: r.role,
-      jabatan: r.jabatan,
-      code: r.code,
-    })),
-    sickCount: s.offRows.filter((r) => r.code.toUpperCase() === 'S').length,
-  });
-
-  const handleCopyWa = (key: string, summaries: OutletTomorrowSummary[]) => {
+  const handleCopyWa = (
+    key: string,
+    dateISO: string,
+    summaries: OutletDaySummary[],
+  ) => {
     const waText = buildWorkingScheduleWaText({
-      dateISO: tomorrow.iso,
-      outletBlocks: summaries.map(buildOutletWaBlock),
+      dateISO,
+      outletBlocks: summaries.map((s) => ({
+        outlet: s.outlet,
+        inchargeStaff: s.inchargeRows.map((r) => ({
+          role: r.role,
+          jabatan: r.jabatan,
+          code: r.code,
+        })),
+        sickCount: s.offRows.filter((r) => r.code.toUpperCase() === 'S').length,
+      })),
     });
     copyPlainTextSyncOrAsync(waText);
     setCopiedWaKey(key);
@@ -334,401 +806,27 @@ export function DashboardManpowerAndCompetencySection({
 
   return (
     <div className="space-y-4">
-      {/* SECTION 1: MAN POWER INCHARGE TOMORROW */}
-      <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-5">
-        <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-          <div className="flex items-start gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#EEF2FF] text-[#1E2A8A]">
-              <CalendarClock className="h-4 w-4" />
-            </div>
-            <div>
-              <h2 className="text-sm font-extrabold uppercase tracking-wide text-slate-900 sm:text-base">
-                Man Power Incharge Tomorrow
-              </h2>
-              <p className="text-xs font-medium text-slate-500">
-                {tomorrow.labelID} • {outletLabel}
-              </p>
-            </div>
-          </div>
+      {/* SECTION 1A: MAN POWER INCHARGE TODAY */}
+      <DashboardManpowerDayCard
+        variant="today"
+        dateInfo={todayInfo}
+        selectedOutlet={selectedOutlet}
+        dataVersion={dataVersion}
+        copiedWaKey={copiedWaKey}
+        onCopyWa={handleCopyWa}
+        onOpenSchedule={() => onOpenMenuReport('manPower')}
+      />
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => handleCopyWa('HEADER', tomorrowSummaries)}
-              title="Salin Working Schedule format WhatsApp"
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
-            >
-              {copiedWaKey === 'HEADER' ? (
-                <>
-                  <Check className="h-3.5 w-3.5" />
-                  <span>Tersalin!</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="h-3.5 w-3.5" />
-                  <span>Copy WA</span>
-                </>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenMenuReport('manPower')}
-              title="Buka Man Power & Schedule"
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-1.5 text-xs font-bold text-[#1E2A8A] transition hover:bg-[#E0E7FF]"
-            >
-              <Eye className="h-3.5 w-3.5" />
-              <span>Schedule</span>
-            </button>
-          </div>
-        </div>
-
-        {/* KPI Cards */}
-        <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          <div className="rounded-xl border border-slate-200/90 bg-slate-50/80 px-3 py-2.5">
-            <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              <Users className="h-3.5 w-3.5 text-[#1E2A8A]" />
-              <span>Total Man Power</span>
-            </div>
-            <p className="mt-1 font-mono text-xl font-extrabold tabular-nums text-slate-900">
-              {tomorrowTotals.totalManPower}
-            </p>
-          </div>
-          <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3 py-2.5">
-            <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-700">
-              <UserCheck className="h-3.5 w-3.5" />
-              <span>Incharge Besok</span>
-            </div>
-            <p className="mt-1 font-mono text-xl font-extrabold tabular-nums text-emerald-800">
-              {tomorrowTotals.totalIncharge}
-            </p>
-          </div>
-          <div className="rounded-xl border border-rose-200/80 bg-rose-50/70 px-3 py-2.5">
-            <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-rose-700">
-              <UserX className="h-3.5 w-3.5" />
-              <span>OFF / CUTI</span>
-            </div>
-            <p className="mt-1 font-mono text-xl font-extrabold tabular-nums text-rose-800">
-              {tomorrowTotals.totalOff}
-            </p>
-          </div>
-          <div className="rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2.5">
-            <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-amber-700">
-              <CalendarClock className="h-3.5 w-3.5" />
-              <span>Belum Diisi</span>
-            </div>
-            <p className="mt-1 font-mono text-xl font-extrabold tabular-nums text-amber-900">
-              {tomorrowTotals.totalUnscheduled}
-            </p>
-          </div>
-        </div>
-
-        {/* Shift breakdown pills */}
-        {tomorrowTotals.totalIncharge > 0 && (
-          <div className="mb-3 flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              Shift Besok:
-            </span>
-            {SCHEDULE_SHIFT_CODES.map((def) => {
-              const cnt = tomorrowTotals.shiftCounts[def.code] ?? 0;
-              if (cnt === 0) return null;
-              return (
-                <span
-                  key={def.code}
-                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${def.pillInactiveClasses}`}
-                >
-                  <span>{def.label}</span>
-                  <span className="rounded bg-white/80 px-1 font-mono text-[10px] font-extrabold text-slate-900">
-                    {cnt}
-                  </span>
-                </span>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Body: Single Outlet vs All Outlets */}
-        {isAllOutlets ? (
-          <div className="overflow-x-auto rounded-xl border border-slate-200">
-            <table className="w-full min-w-[620px] border-collapse text-left text-xs">
-              <thead>
-                <tr className="bg-[#EEF2FF] text-[10px] font-extrabold uppercase tracking-wider text-[#1E2A8A]">
-                  <th className="px-3 py-2.5">Outlet</th>
-                  <th className="px-3 py-2.5 text-center">Total Man Power</th>
-                  <th className="px-3 py-2.5 text-center">Incharge Besok</th>
-                  <th className="px-3 py-2.5 text-center">OFF / CUTI</th>
-                  <th className="px-3 py-2.5 text-center">Belum Diisi</th>
-                  <th className="px-3 py-2.5">Breakdown Shift</th>
-                  <th className="px-3 py-2.5 text-center">WA</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {tomorrowSummaries.map((s) => {
-                  const isExpanded = expandedOutlet === s.outlet;
-                  const activeShifts = SCHEDULE_SHIFT_CODES.filter(
-                    (def) => (s.shiftCounts[def.code] ?? 0) > 0,
-                  );
-                  return (
-                    <Fragment key={s.outlet}>
-                      <tr
-                        onClick={() =>
-                          setExpandedOutlet((prev) =>
-                            prev === s.outlet ? null : s.outlet,
-                          )
-                        }
-                        className="cursor-pointer transition hover:bg-slate-50"
-                      >
-                        <td className="px-3 py-2.5 font-bold text-slate-900">
-                          <div className="flex items-center gap-1.5">
-                            {isExpanded ? (
-                              <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[#6C3BFF]" />
-                            ) : (
-                              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                            )}
-                            <span>{s.outlet}</span>
-                          </div>
-                        </td>
-                        <td className="px-3 py-2.5 text-center font-mono font-bold tabular-nums text-slate-800">
-                          {s.totalManPower}
-                        </td>
-                        <td className="px-3 py-2.5 text-center font-mono font-extrabold tabular-nums text-emerald-700">
-                          {s.inchargeRows.length}
-                        </td>
-                        <td className="px-3 py-2.5 text-center font-mono font-bold tabular-nums text-rose-700">
-                          {s.offRows.length}
-                        </td>
-                        <td className="px-3 py-2.5 text-center font-mono font-bold tabular-nums text-amber-700">
-                          {s.unscheduledCount}
-                        </td>
-                        <td className="px-3 py-2.5">
-                          {activeShifts.length > 0 ? (
-                            <div className="flex flex-wrap gap-1">
-                              {activeShifts.map((def) => (
-                                <span
-                                  key={def.code}
-                                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold ${def.cellClasses}`}
-                                >
-                                  <span>{def.code}</span>
-                                  <span className="font-mono">
-                                    {s.shiftCounts[def.code]}
-                                  </span>
-                                </span>
-                              ))}
-                            </div>
-                          ) : (
-                            <span className="text-[11px] font-medium text-slate-400">
-                              Belum ada jadwal besok
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2.5 text-center">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleCopyWa(`OUTLET_${s.outlet}`, [s]);
-                            }}
-                            title={`Copy WA Schedule ${s.outlet}`}
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-bold text-emerald-700 transition hover:bg-emerald-100"
-                          >
-                            {copiedWaKey === `OUTLET_${s.outlet}` ? (
-                              <>
-                                <Check className="h-3 w-3" />
-                                <span>Ok</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="h-3 w-3" />
-                                <span>WA</span>
-                              </>
-                            )}
-                          </button>
-                        </td>
-                      </tr>
-                      {isExpanded && (
-                        <tr className="bg-slate-50/90">
-                          <td colSpan={7} className="px-4 py-3">
-                            {s.inchargeRows.length === 0 &&
-                            s.offRows.length === 0 ? (
-                              <p className="text-xs font-medium text-slate-500">
-                                Belum ada jadwal Man Power untuk {s.outlet} pada{' '}
-                                {tomorrow.labelID}.
-                              </p>
-                            ) : (
-                              <div className="space-y-2">
-                                {s.inchargeRows.length > 0 && (
-                                  <div className="flex flex-wrap gap-1.5">
-                                    {s.inchargeRows.map((row) => {
-                                      const def = getScheduleCodeDef(row.code);
-                                      return (
-                                        <span
-                                          key={row.key}
-                                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] ${
-                                            def?.pillInactiveClasses ??
-                                            'border-slate-200 bg-white text-slate-700'
-                                          }`}
-                                        >
-                                          <span className="font-extrabold">
-                                            {row.nama}
-                                          </span>
-                                          <span className="text-[10px] opacity-80">
-                                            ({row.jabatan})
-                                          </span>
-                                          <span className="rounded bg-white/80 px-1 font-mono text-[10px] font-extrabold text-slate-900">
-                                            {row.shiftLabel}
-                                          </span>
-                                        </span>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                                {s.offRows.length > 0 && (
-                                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                                    <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700">
-                                      OFF / CUTI:
-                                    </span>
-                                    {s.offRows.map((row) => {
-                                      const def = getScheduleCodeDef(row.code);
-                                      return (
-                                        <span
-                                          key={row.key}
-                                          className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold ${
-                                            def?.pillInactiveClasses ??
-                                            'border-rose-200 bg-rose-50 text-rose-700'
-                                          }`}
-                                        >
-                                          <span>{row.nama}</span>
-                                          <span className="font-mono opacity-80">
-                                            {row.code}
-                                          </span>
-                                        </span>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-              <tfoot>
-                <tr className="border-t-2 border-slate-200 bg-slate-50 text-xs font-extrabold text-slate-900">
-                  <td className="px-3 py-2.5">TOTAL SEMUA OUTLET</td>
-                  <td className="px-3 py-2.5 text-center font-mono tabular-nums">
-                    {tomorrowTotals.totalManPower}
-                  </td>
-                  <td className="px-3 py-2.5 text-center font-mono tabular-nums text-emerald-700">
-                    {tomorrowTotals.totalIncharge}
-                  </td>
-                  <td className="px-3 py-2.5 text-center font-mono tabular-nums text-rose-700">
-                    {tomorrowTotals.totalOff}
-                  </td>
-                  <td className="px-3 py-2.5 text-center font-mono tabular-nums text-amber-700">
-                    {tomorrowTotals.totalUnscheduled}
-                  </td>
-                  <td className="px-3 py-2.5 text-[11px] font-semibold text-slate-500">
-                    Klik baris outlet untuk lihat daftar staff
-                  </td>
-                  <td className="px-3 py-2.5 text-center" />
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        ) : singleOutletSummary &&
-          (singleOutletSummary.inchargeRows.length > 0 ||
-            singleOutletSummary.offRows.length > 0) ? (
-          <div className="space-y-3">
-            {singleOutletSummary.inchargeRows.length > 0 ? (
-              <div className="overflow-x-auto rounded-xl border border-slate-200">
-                <table className="w-full min-w-[480px] border-collapse text-left text-xs">
-                  <thead>
-                    <tr className="bg-[#EEF2FF] text-[10px] font-extrabold uppercase tracking-wider text-[#1E2A8A]">
-                      <th className="w-10 px-3 py-2 text-center">No</th>
-                      <th className="px-3 py-2">Nama</th>
-                      <th className="px-3 py-2">Role</th>
-                      <th className="px-3 py-2">Jabatan</th>
-                      <th className="px-3 py-2 text-center">Code Shift & Jam</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {singleOutletSummary.inchargeRows.map((row, idx) => {
-                      const def = getScheduleCodeDef(row.code);
-                      return (
-                        <tr key={row.key} className="hover:bg-slate-50">
-                          <td className="px-3 py-2 text-center font-mono text-[11px] font-semibold text-slate-500">
-                            {idx + 1}
-                          </td>
-                          <td className="px-3 py-2 font-bold text-slate-900">
-                            {row.nama}
-                          </td>
-                          <td className="px-3 py-2 text-slate-600">{row.role}</td>
-                          <td className="px-3 py-2 text-slate-700">
-                            {row.jabatan}
-                          </td>
-                          <td className="px-3 py-2 text-center">
-                            <span
-                              className={`inline-flex items-center rounded-lg border px-2 py-0.5 font-mono text-[11px] font-extrabold ${
-                                def?.pillInactiveClasses ??
-                                'border-slate-200 bg-slate-50 text-slate-800'
-                              }`}
-                            >
-                              {row.shiftLabel}
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-4 text-center text-xs font-medium text-slate-500">
-                Belum ada staff yang dijadwalkan masuk (incharge) untuk besok.
-              </div>
-            )}
-
-            {singleOutletSummary.offRows.length > 0 && (
-              <div className="rounded-xl border border-rose-200/70 bg-rose-50/50 px-3 py-2.5">
-                <p className="mb-1.5 text-[10px] font-extrabold uppercase tracking-wider text-rose-700">
-                  OFF / CUTI Besok ({singleOutletSummary.offRows.length})
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {singleOutletSummary.offRows.map((row) => {
-                    const def = getScheduleCodeDef(row.code);
-                    return (
-                      <span
-                        key={row.key}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-bold ${
-                          def?.pillInactiveClasses ??
-                          'border-rose-200 bg-white text-rose-700'
-                        }`}
-                      >
-                        <span>{row.nama}</span>
-                        <span className="rounded bg-white/80 px-1 font-mono text-[10px] font-extrabold text-slate-800">
-                          {row.code}
-                        </span>
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center">
-            <p className="text-xs font-bold text-slate-700">
-              Belum ada jadwal Man Power untuk {tomorrow.labelID}
-            </p>
-            <p className="mt-1 text-[11px] text-slate-500">
-              Silakan isi jadwal shift (M85–M13, OFF, CUTI) di menu Man Power →
-              Schedule.
-            </p>
-          </div>
-        )}
-      </section>
+      {/* SECTION 1B: MAN POWER INCHARGE TOMORROW */}
+      <DashboardManpowerDayCard
+        variant="tomorrow"
+        dateInfo={tomorrowInfo}
+        selectedOutlet={selectedOutlet}
+        dataVersion={dataVersion}
+        copiedWaKey={copiedWaKey}
+        onCopyWa={handleCopyWa}
+        onOpenSchedule={() => onOpenMenuReport('manPower')}
+      />
 
       {/* SECTION 2: HASIL UJI COMPETENCY & RANKING */}
       <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-5">
