@@ -540,8 +540,9 @@ export function GsiRegionalReportBox({
     const resp = SCALE_KEYS.reduce((a, k) => a + counts[k], 0);
     const poin = SCALE_KEYS.reduce((a, k) => a + counts[k] * SCALE_WEIGHTS[k], 0);
     const respByPoin = poin / 6;
+    const respPerSubject = resp / 6;
     const skor = resp > 0 ? (poin / (resp * 4)) * 100 : 0;
-    return { counts, resp, respByPoin, poin, skor, pred: getPredicate(skor, resp) };
+    return { counts, resp, respByPoin, respPerSubject, poin, skor, pred: getPredicate(skor, resp) };
   };
 
   const dailyBreakdown = useMemo(() => {
@@ -1186,7 +1187,7 @@ export function GsiRegionalReportBox({
               📅 REKAPAN GSI {period === 'harian' ? 'HARIAN' : 'BULANAN'} ({periodLabel})
             </div>
             <div className="text-[11px] font-medium text-slate-500">
-              Total Respon = jumlah respon dari seluruh subject
+              Total Respon = total respon 6 subject ÷ 6
             </div>
           </div>
           <div className="max-h-[420px] overflow-auto rounded-lg border border-slate-200 bg-white">
@@ -1221,7 +1222,7 @@ export function GsiRegionalReportBox({
                       <td className="px-2 py-2 text-slate-700">{fmtNum(dayRow.counts.average)}</td>
                       <td className="px-2 py-2 text-slate-700">{fmtNum(dayRow.counts.poor)}</td>
                       <td className="px-2 py-2 text-slate-700">{fmtNum(dayRow.counts.abstain)}</td>
-                      <td className="px-2 py-2 font-bold text-slate-900">{fmtNum(dayRow.resp)}</td>
+                      <td className="px-2 py-2 font-bold text-[#6C3BFF]">{fmtRespon(dayRow.respPerSubject)}</td>
                       <td className="px-2 py-2 font-bold text-slate-800">{fmtNum(dayRow.poin)}</td>
                       <td className="px-2 py-2 font-extrabold text-[#1E2A8A]">
                         {dayRow.resp > 0 ? `${dayRow.skor.toFixed(1)}%` : '-'}
