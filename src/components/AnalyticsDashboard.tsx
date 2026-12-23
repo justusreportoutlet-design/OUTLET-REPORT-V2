@@ -49,6 +49,7 @@ import { ReportDateFilterBar } from './ReportDateFilterBar';
 import {
   RESERVASI_CHECKIN_LOCK_MS,
   buildWaReservasiText,
+  buildWaReservasiTomorrowText,
   classifyWaktuReservasi,
   format24hFromEpoch,
   formatLockRemaining,
@@ -149,6 +150,7 @@ export function AnalyticsDashboard({
     getReportDateFilter(),
   );
   const [copiedWaReservasi, setCopiedWaReservasi] = useState(false);
+  const [copiedWaTomorrow, setCopiedWaTomorrow] = useState(false);
   const [copiedHtmlImg, setCopiedHtmlImg] = useState(false);
   const [showReservasiPhone, setShowReservasiPhone] = useState<boolean>(() =>
     loadReservasiShowPhonePref(),
@@ -1458,6 +1460,32 @@ export function AnalyticsDashboard({
                 <Copy className="h-3.5 w-3.5" />
               )}
               {copiedWaReservasi ? 'WA Reservasi Tersalin' : 'Copy WA Reservasi'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const txt = buildWaReservasiTomorrowText({
+                  tomorrowISO: reservasiDashboardData.tomorrowISO,
+                  tomorrowList: reservasiDashboardData.tomorrowList,
+                  selectedOutlet,
+                });
+                copyPlainTextSyncOrAsync(txt);
+                setCopiedWaTomorrow(true);
+                window.setTimeout(() => setCopiedWaTomorrow(false), 2500);
+              }}
+              title="Salin ringkasan WA Report Tomorrow (Lunch, Dinner, Total Reservation)"
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 ${
+                copiedWaTomorrow
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                  : 'border-amber-200 bg-amber-500 text-white hover:bg-amber-600'
+              }`}
+            >
+              {copiedWaTomorrow ? (
+                <Check className="h-3.5 w-3.5" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              {copiedWaTomorrow ? 'WA Tomorrow Tersalin' : 'Copy WA Tomorrow'}
             </button>
           </div>
         </div>

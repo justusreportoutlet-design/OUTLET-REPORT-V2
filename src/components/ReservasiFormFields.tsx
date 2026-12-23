@@ -278,6 +278,94 @@ export function buildWaReservasiText(params: {
   ].join('\n');
 }
 
+export function buildWaReservasiTomorrowText(params: {
+  tomorrowISO: string;
+  tomorrowList: SubmissionRecord[];
+  selectedOutlet?: string;
+}): string {
+  const formatEnglishDate = (iso: string): string => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '-';
+    const [y, m, d] = iso.split('-').map(Number);
+    const dt = new Date(y, (m || 1) - 1, d || 1);
+    if (Number.isNaN(dt.getTime())) return iso;
+    return dt.toLocaleDateString('en-US', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
+  };
+
+  const activeList = params.tomorrowList.filter(
+    (rec) => getReservasiStatus(rec) !== 'cancel',
+  );
+
+  const outletFilter = (params.selectedOutlet ?? '').trim();
+  const isAll = !outletFilter || outletFilter === 'ALL';
+
+  const buildOutletBlock = (outletLabel: string, list: SubmissionRecord[]) => {
+    let lunchPax = 0;
+    let lunchGroup = 0;
+    let dinnerPax = 0;
+    let dinnerGroup = 0;
+    let totalPax = 0;
+    const totalGroup = list.length;
+
+    for (const rec of list) {
+      const vals = rec.vals ?? [];
+      const pax = parseNumericInput(vals[3]);
+      const slot = classifyWaktuReservasi(vals[2], vals[7]);
+      totalPax += pax;
+      if (slot === 'lunch') {
+        lunchPax += pax;
+        lunchGroup += 1;
+      } else if (slot === 'dinner') {
+        dinnerPax += pax;
+        dinnerGroup += 1;
+      }
+    }
+
+    return [
+      `*${outletLabel}*`,
+      `- LUNCH : ${lunchPax} Pax // ${lunchGroup} Group`,
+      `- DINNER : ${dinnerPax} Pax // ${dinnerGroup} Group`,
+      ` TOTAL RESERVATION : ${totalPax} Pax // ${totalGroup} Group`,
+    ].join('\n');
+  };
+
+  let outletBlocks: string[] = [];
+  if (isAll) {
+    const grouped = new Map<string, SubmissionRecord[]>();
+    for (const rec of activeList) {
+      const outName = (rec.outlet ?? '').trim() || 'Outlet';
+      const existing = grouped.get(outName) ?? [];
+      existing.push(rec);
+      grouped.set(outName, existing);
+    }
+    if (grouped.size > 0) {
+      outletBlocks = Array.from(grouped.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([outName, list]) => buildOutletBlock(outName, list));
+    } else {
+      outletBlocks = [buildOutletBlock('Semua Outlet', [])];
+    }
+  } else {
+    outletBlocks = [buildOutletBlock(outletFilter, activeList)];
+  }
+
+  return [
+    'Helloooo, amazing team!! 🫡🔥',
+    '',
+    'We’re getting ready for TOMORROW!! 🚀',
+    formatEnglishDate(params.tomorrowISO),
+    '',
+    outletBlocks.join('\n\n'),
+    '',
+    'Let’s make it another great day!',
+    'Thank you for the amazing teamwork and dedication, everyone! 🤩🫶🏻',
+  ].join('\n');
+}
+
 export function extractTableTokens(rawTable: string): string[] {
   return rawTable
     .split(/[,/&+]+/)
