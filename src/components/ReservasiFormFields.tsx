@@ -12,7 +12,11 @@ import {
   UtensilsCrossed,
 } from 'lucide-react';
 import type { SubmissionRecord } from '../types/report';
-import { loadAllSubmissions, parseNumericInput } from '../utils/analytics';
+import {
+  getActiveSessionUser,
+  loadAllSubmissions,
+  parseNumericInput,
+} from '../utils/analytics';
 import type { ExtractedReservasiPayload } from '../utils/reservasiJson';
 import {
   getManpowerStaffOptions,
@@ -282,6 +286,8 @@ export function buildWaReservasiTomorrowText(params: {
   tomorrowISO: string;
   tomorrowList: SubmissionRecord[];
   selectedOutlet?: string;
+  senderName?: string;
+  senderRole?: string;
 }): string {
   const formatEnglishDate = (iso: string): string => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '-';
@@ -353,7 +359,14 @@ export function buildWaReservasiTomorrowText(params: {
     outletBlocks = [buildOutletBlock(outletFilter, activeList)];
   }
 
-  return [
+  const sessionUser = getActiveSessionUser();
+  const senderName = (params.senderName ?? sessionUser.name).trim();
+  const senderRole = (params.senderRole ?? sessionUser.role).trim();
+  const signatureLines: string[] = [];
+  if (senderName) signatureLines.push(`*${senderName}*`);
+  if (senderRole) signatureLines.push(senderRole);
+
+  const lines = [
     'Helloooo, amazing team!! 🫡🔥',
     '',
     'We’re getting ready for TOMORROW!! 🚀',
@@ -363,7 +376,11 @@ export function buildWaReservasiTomorrowText(params: {
     '',
     'Let’s make it another great day!',
     'Thank you for the amazing teamwork and dedication, everyone! 🤩🫶🏻',
-  ].join('\n');
+  ];
+  if (signatureLines.length > 0) {
+    lines.push('', ...signatureLines);
+  }
+  return lines.join('\n');
 }
 
 export function extractTableTokens(rawTable: string): string[] {
