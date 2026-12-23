@@ -72,6 +72,44 @@ function buildCutOffRanges(now: Date = new Date()): Array<{ label: string; range
   ];
 }
 
+export function getOvertimeCutOffPeriod(now: Date = new Date()): {
+  startISO: string;
+  endISO: string;
+  label: string;
+  shortLabel: string;
+} {
+  const day = now.getDate();
+  const baseYear = now.getFullYear();
+  const baseMonth = now.getMonth();
+
+  const endMonthDate =
+    day >= 26
+      ? new Date(baseYear, baseMonth + 1, 1)
+      : new Date(baseYear, baseMonth, 1);
+  const startMonthDate = new Date(
+    endMonthDate.getFullYear(),
+    endMonthDate.getMonth() - 1,
+    1,
+  );
+
+  const sYr = startMonthDate.getFullYear();
+  const sMo = startMonthDate.getMonth();
+  const eYr = endMonthDate.getFullYear();
+  const eMo = endMonthDate.getMonth();
+
+  const startISO = `${sYr}-${String(sMo + 1).padStart(2, '0')}-26`;
+  const endISO = `${eYr}-${String(eMo + 1).padStart(2, '0')}-25`;
+  const sShort = SHORT_MONTHS_ID[sMo];
+  const eShort = SHORT_MONTHS_ID[eMo];
+
+  return {
+    startISO,
+    endISO,
+    label: `26 ${sShort} ${sYr} - 25 ${eShort} ${eYr}`,
+    shortLabel: `26 ${sShort} - 25 ${eShort} ${eYr}`,
+  };
+}
+
 function getOvertimeStorageKey(outlet?: string): string {
   const normalized = outlet?.trim();
   if (normalized) return `overtime_${normalized}`;

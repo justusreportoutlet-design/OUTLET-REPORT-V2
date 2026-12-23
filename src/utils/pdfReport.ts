@@ -19,7 +19,10 @@ import {
 import { loadMtdBudgetPeriod } from './mtdBudgetPeriod';
 import { loadGoogleReviewEntries } from '../components/GoogleReviewInputBox';
 import { getManpowerSummary, loadManpowerData } from '../components/ManpowerTableSection';
-import { loadOvertimeSummary } from '../components/WeeklyOvertimeSection';
+import {
+  getOvertimeCutOffPeriod,
+  loadOvertimeSummary,
+} from '../components/WeeklyOvertimeSection';
 import {
   RESERVASI_CHECKIN_LOCK_MS,
   classifyWaktuReservasi,
@@ -567,16 +570,29 @@ function summarizeReservasi(list: SubmissionRecord[]) {
   };
 }
 
+function getFullMonthRange(refDate: Date): ReportDateRange {
+  const yr = refDate.getFullYear();
+  const mo = refDate.getMonth();
+  const lastDay = new Date(yr, mo + 1, 0).getDate();
+  const mm = String(mo + 1).padStart(2, '0');
+  return {
+    start: `${yr}-${mm}-01`,
+    end: `${yr}-${mm}-${String(lastDay).padStart(2, '0')}`,
+  };
+}
+
 function appendReservasiSection(
   state: PdfDocState,
   allRecords: SubmissionRecord[],
   outletFilter: string,
   effectiveToday: Date,
   includePhone = true,
+  customRange?: ReportDateRange | null,
 ): void {
   const nowMs = Date.now();
   const todayISO = getTodayDateISO(effectiveToday);
-  const weekEndISO = addDaysISO(effectiveToday, 7);
+  const rangeStartISO = customRange?.start || todayISO;
+  const rangeEndISO = customRange?.end || addDaysISO(effectiveToday, 7);
 
   const scoped = allRecords.filter(
     (r) =>
@@ -585,7 +601,7 @@ function appendReservasiSection(
   );
 
   const combinedWeekList = sortReservasiList(
-    scoped.filter((r) => r.date >= todayISO && r.date <= weekEndISO),
+    scoped.filter((r) => r.date >= rangeStartISO && r.date <= rangeEndISO),
   );
   const combinedStats = summarizeReservasi(combinedWeekList);
   const includeOutletCol = !outletFilter;
@@ -634,7 +650,7 @@ function appendReservasiSection(
   // Ringkasan Kategori Reservasi (Sales Manager & Regular)
   addSectionHeading(
     state,
-    `RINGKASAN KATEGORI RESERVASI (${formatShortDateID(todayISO)} - ${formatShortDateID(weekEndISO)})`,
+    `RINGKASAN KATEGORI RESERVASI (${formatShortDateID(rangeStartISO)} - ${formatShortDateID(rangeEndISO)})`,
     `${combinedStats.activeCount} Aktif · ${combinedStats.totalPax} Pax`,
   );
   renderAutoTable(
@@ -669,14 +685,46 @@ function appendReservasiSection(
     },
   );
 
-  // Tabel terpisah untuk setiap tanggal (Hari Ini s/d 7 hari ke depan)
+  // Tabel terpisah untuk setiap tanggal
   const headCols = buildReservasiHeadCols();
-  for (let offset = 0; offset <= 7; offset += 1) {
-    const dayISO = addDaysISO(effectiveToday, offset);
+  const dateList: string[] = [];
+  if (customRange?.start && customRange?.end) {
+    const uniqueDates = Array.from(
+      new Set(combinedWeekList.map((r) => r.date).filter(Boolean)),
+    ).sort();
+    dateList.push(...uniqueDates);
+  } else {
+    for (let offset = 0; offset <= 7; offset += 1) {
+      dateList.push(addDaysISO(effectiveToday, offset));
+    }
+  }
+
+  if (dateList.length === 0 && customRange?.start && customRange?.end) {
+    addSectionHeading(
+      state,
+      `RESERVASI (${formatShortDateID(rangeStartISO)} - ${formatShortDateID(rangeEndISO)})`,
+      '0 Reservasi',
+    );
+    renderAutoTable(state, headCols, [
+      [
+        {
+          content: `Belum ada data reservasi pada periode ${formatShortDateID(rangeStartISO)} - ${formatShortDateID(rangeEndISO)}.`,
+          colSpan: headCols[0].length,
+          styles: {
+            halign: 'center',
+            textColor: [100, 116, 139],
+            fontStyle: 'italic',
+          },
+        },
+      ],
+    ]);
+  }
+
+  for (const dayISO of dateList) {
     const dayList = sortReservasiList(scoped.filter((r) => r.date === dayISO));
     const dayStats = summarizeReservasi(dayList);
     const dateTitle =
-      offset === 0
+      dayISO === todayISO
         ? `HARI INI · ${formatShortDateID(dayISO).toUpperCase()}`
         : `TANGGAL: ${formatShortDateID(dayISO).toUpperCase()}`;
 
@@ -838,6 +886,7 @@ function appendMenuSection(
       ctx.outletFilter,
       ctx.effectiveToday,
       ctx.includePhone ?? loadReservasiShowPhonePref(),
+      ctx.dateRange,
     );
     return;
   }
@@ -1273,8 +1322,26 @@ function appendMenuSection(
     const todayISO = getTodayDateISO(ctx.effectiveToday);
     const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
     for (const outName of outletsToExport) {
-      const items = loadLostFoundItems(outName);
-      const sum = getLostFoundSummary(outName, todayISO);
+      const rawItems = loadLostFoundItems(outName);
+      const items = ctx.dateRange
+        ? rawItems.filter((it) =>
+            matchesReportDateRange(
+              it.tanggalTemuan || it.tanggalInput,
+              ctx.dateRange,
+            ),
+          )
+        : rawItems;
+      const sum = items.reduce(
+        (acc, it) => {
+          acc.total += 1;
+          const st = getLostFoundStatus(it, todayISO);
+          if (st === 'sudah_diambil') acc.sudahDiambil += 1;
+          else if (st === 'expired') acc.expired += 1;
+          else acc.belumDiambil += 1;
+          return acc;
+        },
+        { total: 0, sudahDiambil: 0, belumDiambil: 0, expired: 0 },
+      );
       addSectionHeading(
         state,
         `LOST & FOUND — ${outName}`,
@@ -1563,7 +1630,10 @@ function appendMenuSection(
 
   if (menu.id === 'competencyTest') {
     const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
-    const items = loadCompetencyTestItemsForOutlets(outletsToExport);
+    const rawItems = loadCompetencyTestItemsForOutlets(outletsToExport);
+    const items = ctx.dateRange
+      ? rawItems.filter((it) => matchesReportDateRange(it.tanggal, ctx.dateRange))
+      : rawItems;
     const staffSummary = buildCompetencyStaffSummary(items);
     const avg =
       items.length > 0
@@ -1682,9 +1752,10 @@ function appendMenuSection(
   }
 
   if (menu.id === 'overtime') {
+    const cutOff = getOvertimeCutOffPeriod(ctx.effectiveToday);
     const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
     for (const outName of outletsToExport) {
-      const ot = loadOvertimeSummary(outName);
+      const ot = loadOvertimeSummary(outName, ctx.effectiveToday);
       const serviceHours = ot.weeks.reduce((s, w) => s + w.service, 0);
       const barHours = ot.weeks.reduce((s, w) => s + w.bar, 0);
       const kitchenHours = ot.weeks.reduce((s, w) => s + w.kitchen, 0);
@@ -1694,7 +1765,7 @@ function appendMenuSection(
 
       addSectionHeading(
         state,
-        `WEEKLY OVERTIME — ${outName}`,
+        `WEEKLY OVERTIME — ${outName} (Cut-Off ${cutOff.label})`,
         `Rate ${formatRupiah(ot.rate)}/Jam · Total ${totalHours} Jam (${formatRupiah(totalCost)})`,
       );
       const body = ot.weeks.map((w) => {
@@ -1951,7 +2022,7 @@ function getPeriodSubtitle(
 export function downloadMenuReportPdf(ctx: PdfExportContext): void {
   const todayISO = getTodayDateISO(ctx.effectiveToday);
   const subtitle =
-    ctx.menu.id === 'reservasi'
+    ctx.menu.id === 'reservasi' && !(ctx.dateRange?.start && ctx.dateRange?.end)
       ? `Outlet: ${ctx.outletFilter || 'Semua Outlet'}  |  Hari Ini (${todayISO}) & 7 Hari Ke Depan`
       : getPeriodSubtitle(
           ctx.outletFilter,
@@ -1983,7 +2054,7 @@ export function downloadMenuReportPdf(ctx: PdfExportContext): void {
 export function downloadMenuReportHtml(ctx: PdfExportContext): void {
   const todayISO = getTodayDateISO(ctx.effectiveToday);
   const subtitle =
-    ctx.menu.id === 'reservasi'
+    ctx.menu.id === 'reservasi' && !(ctx.dateRange?.start && ctx.dateRange?.end)
       ? `Outlet: ${ctx.outletFilter || 'Semua Outlet'}  |  Hari Ini (${todayISO}) & 7 Hari Ke Depan`
       : getPeriodSubtitle(
           ctx.outletFilter,
@@ -2026,25 +2097,27 @@ export function downloadMenuReportHtml(ctx: PdfExportContext): void {
 function populateAllMenusReportState(
   state: PdfDocState,
   ctx: AllMenusPdfExportContext,
-  period: EyeReportPeriod,
-  todayISO: string,
+  monthRange: ReportDateRange,
+  cutOff: ReturnType<typeof getOvertimeCutOffPeriod>,
 ): void {
+  const monthLabel = `${formatShortDateID(monthRange.start)} - ${formatShortDateID(monthRange.end)}`;
+  const todayISO = getTodayDateISO(ctx.effectiveToday);
+
   // Executive overview table of all menus
   addSectionHeading(
     state,
     'RINGKASAN SEMUA MENU',
-    `${MENUS.length} Menu · ${ctx.outletFilter || 'Semua Outlet'}`,
+    `${MENUS.length} Menu · ${ctx.outletFilter || 'Semua Outlet'} · ${monthLabel}`,
   );
 
-  const nextWeekEnd = addDaysISO(ctx.effectiveToday, 7);
   const overviewRows = MENUS.map((m, idx) => {
     if (m.id === 'reservasi') {
       const resRecs = ctx.allRecords.filter(
         (r) =>
           r.menu === 'reservasi' &&
           (!ctx.outletFilter || (r.outlet ?? '').trim() === ctx.outletFilter) &&
-          r.date >= todayISO &&
-          r.date <= nextWeekEnd &&
+          r.date >= monthRange.start &&
+          r.date <= monthRange.end &&
           getReservasiStatus(r) !== 'cancel',
       );
       const resSum = summarizeReservasi(resRecs);
@@ -2052,7 +2125,7 @@ function populateAllMenusReportState(
         idx + 1,
         m.label,
         `${resSum.activeCount} Res (${resSum.totalPax} Pax) · SM: ${resSum.salesManagerCount} · Reg: ${resSum.regularCount}`,
-        'Hari Ini + 7 Hari Ke Depan (Per Tanggal)',
+        monthLabel,
       ];
     }
     if (m.id === 'manPower') {
@@ -2062,25 +2135,25 @@ function populateAllMenusReportState(
       return [idx + 1, m.label, `${totalAct} / ${totalBud} Staff`, 'Data Man Power'];
     }
     if (m.id === 'lostFound') {
-      const todayISO = getTodayDateISO(ctx.effectiveToday);
       const outlets = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
-      const total = outlets.reduce((s, o) => s + getLostFoundSummary(o, todayISO).total, 0);
-      const diambil = outlets.reduce((s, o) => s + getLostFoundSummary(o, todayISO).sudahDiambil, 0);
-      const belum = outlets.reduce((s, o) => s + getLostFoundSummary(o, todayISO).belumDiambil, 0);
-      const expired = outlets.reduce((s, o) => s + getLostFoundSummary(o, todayISO).expired, 0);
+      const items = outlets.flatMap((o) =>
+        loadLostFoundItems(o).filter((it) =>
+          matchesReportDateRange(it.tanggalTemuan || it.tanggalInput, monthRange),
+        ),
+      );
+      const diambil = items.filter((it) => getLostFoundStatus(it, todayISO) === 'sudah_diambil').length;
+      const expired = items.filter((it) => getLostFoundStatus(it, todayISO) === 'expired').length;
+      const belum = items.length - diambil - expired;
       return [
         idx + 1,
         m.label,
-        `${total} Barang`,
+        `${items.length} Barang`,
         `Diambil: ${diambil} · Belum (-): ${belum} · Expired (x): ${expired}`,
       ];
     }
     if (m.id === 'menuStrategi') {
       const outlets = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
-      const datePredicate = (d: string) =>
-        ctx.dateRange
-          ? matchesReportDateRange(d, ctx.dateRange)
-          : matchesReportPeriod(d, ctx.period ?? 'harian', ctx.effectiveToday);
+      const datePredicate = (d: string) => matchesReportDateRange(d, monthRange);
       const salesMap = getMenuSalesAggregated(outlets, datePredicate);
       const catalog = getEffectiveMenuCatalog(ctx.outletFilter || OUTLETS[0]);
       let totalQty = 0;
@@ -2096,7 +2169,7 @@ function populateAllMenusReportState(
         idx + 1,
         m.label,
         `${totalQty} Qty (${formatRupiah(totalSales)})`,
-        `${catalog.length} Menu Terdaftar`,
+        monthLabel,
       ];
     }
     if (m.id === 'qualityAssurance') {
@@ -2138,7 +2211,9 @@ function populateAllMenusReportState(
     }
     if (m.id === 'competencyTest') {
       const outlets = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
-      const items = loadCompetencyTestItemsForOutlets(outlets);
+      const items = loadCompetencyTestItemsForOutlets(outlets).filter((it) =>
+        matchesReportDateRange(it.tanggal, monthRange),
+      );
       const avg =
         items.length > 0
           ? items.reduce((s, it) => s + it.score, 0) / items.length
@@ -2155,10 +2230,15 @@ function populateAllMenusReportState(
     if (m.id === 'overtime') {
       const outlets = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
       const totalHrs = outlets.reduce((s, o) => {
-        const ot = loadOvertimeSummary(o);
+        const ot = loadOvertimeSummary(o, ctx.effectiveToday);
         return s + ot.weeks.reduce((ws, w) => ws + w.service + w.bar + w.kitchen, 0);
       }, 0);
-      return [idx + 1, m.label, `${totalHrs} Jam Lembur`, 'Cut-Off Bulanan'];
+      return [
+        idx + 1,
+        m.label,
+        `${totalHrs} Jam Lembur`,
+        `Cut-Off ${cutOff.label}`,
+      ];
     }
     if (m.id === 'mtdBudgetMenu') {
       const mtd = loadMtdBudgetPeriod(ctx.effectiveToday, ctx.outletFilter);
@@ -2174,9 +2254,9 @@ function populateAllMenusReportState(
       m.id,
       ctx.outletFilter,
       ctx.effectiveToday,
-      period,
+      'bulanan',
       '',
-      ctx.dateRange,
+      monthRange,
     );
     if (m.id === 'dailyRevenue') {
       const totalDisc = recs.reduce(
@@ -2187,10 +2267,10 @@ function populateAllMenusReportState(
         idx + 1,
         m.label,
         `${recs.length} Data · Disc ${formatRupiah(totalDisc)}`,
-        'Periode Aktif',
+        monthLabel,
       ];
     }
-    return [idx + 1, m.label, `${recs.length} Data`, 'Periode Aktif'];
+    return [idx + 1, m.label, `${recs.length} Data`, monthLabel];
   });
 
   renderAutoTable(
@@ -2204,29 +2284,27 @@ function populateAllMenusReportState(
       allRecords: ctx.allRecords,
       outletFilter: ctx.outletFilter,
       effectiveToday: ctx.effectiveToday,
-      period,
+      period: 'bulanan',
       dateFilter: '',
-      dateRange: ctx.dateRange,
+      dateRange: monthRange,
       includePhone: ctx.includePhone,
     });
   }
 }
 
 export function downloadAllMenusReportPdf(ctx: AllMenusPdfExportContext): void {
-  const period = ctx.period ?? 'bulanan';
+  const effectiveRange =
+    ctx.dateRange?.start && ctx.dateRange?.end
+      ? ctx.dateRange
+      : getFullMonthRange(ctx.effectiveToday);
+  const cutOff = getOvertimeCutOffPeriod(ctx.effectiveToday);
   const todayISO = getTodayDateISO(ctx.effectiveToday);
-  const subtitle = getPeriodSubtitle(
-    ctx.outletFilter,
-    ctx.effectiveToday,
-    period,
-    '',
-    ctx.dateRange,
-  );
+  const subtitle = `Outlet: ${ctx.outletFilter || 'Semua Outlet'}  |  Periode: ${formatDateRangeLabelID(effectiveRange).replace(' to ', ' - ')}  |  Overtime: ${cutOff.label}`;
   const state = createPdfDoc(
     'LAPORAN LENGKAP SEMUA MENU OPERASIONAL',
     subtitle,
   );
-  populateAllMenusReportState(state, ctx, period, todayISO);
+  populateAllMenusReportState(state, ctx, effectiveRange, cutOff);
   if (state.doc) {
     finalizeFooters(state.doc, 'OUTLET REPORT V2 · Semua Laporan Menu');
     const outletSlug = slugifyFilePart(ctx.outletFilter || 'Semua-Outlet');
@@ -2235,15 +2313,13 @@ export function downloadAllMenusReportPdf(ctx: AllMenusPdfExportContext): void {
 }
 
 export function downloadAllMenusReportHtml(ctx: AllMenusPdfExportContext): void {
-  const period = ctx.period ?? 'bulanan';
+  const effectiveRange =
+    ctx.dateRange?.start && ctx.dateRange?.end
+      ? ctx.dateRange
+      : getFullMonthRange(ctx.effectiveToday);
+  const cutOff = getOvertimeCutOffPeriod(ctx.effectiveToday);
   const todayISO = getTodayDateISO(ctx.effectiveToday);
-  const subtitle = getPeriodSubtitle(
-    ctx.outletFilter,
-    ctx.effectiveToday,
-    period,
-    '',
-    ctx.dateRange,
-  );
+  const subtitle = `Outlet: ${ctx.outletFilter || 'Semua Outlet'}  |  Periode: ${formatDateRangeLabelID(effectiveRange).replace(' to ', ' - ')}  |  Overtime: ${cutOff.label}`;
   const htmlBlocks: string[] = [];
   const state: PdfDocState = {
     doc: null,
@@ -2253,7 +2329,7 @@ export function downloadAllMenusReportHtml(ctx: AllMenusPdfExportContext): void 
     pageHeight: 0,
     marginX: 0,
   };
-  populateAllMenusReportState(state, ctx, period, todayISO);
+  populateAllMenusReportState(state, ctx, effectiveRange, cutOff);
   const html = buildStandaloneHtmlDocument({
     title: 'LAPORAN LENGKAP SEMUA MENU OPERASIONAL',
     subtitle,

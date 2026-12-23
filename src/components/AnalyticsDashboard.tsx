@@ -34,6 +34,7 @@ import {
   REPORT_FILTER_EVENT,
   computeAnalytics,
   computeOutletPeriodData,
+  formatDateRangeLabelID,
   formatRupiah,
   formatVarianceRupiah,
   getReportDateFilter,
@@ -163,6 +164,10 @@ export function AnalyticsDashboard({
     const timer = window.setInterval(() => setResNowMs(Date.now()), 15000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    setReservasiDayOffset(0);
+  }, [dateRange?.start, dateRange?.end]);
 
   useEffect(() => {
     const nextDefault = inputOutlet.trim() || 'ALL';
@@ -375,10 +380,83 @@ export function AnalyticsDashboard({
       });
     };
 
-    const headingText =
-      reservasiDayOffset === 0
+    const hasDateRange = Boolean(dateRange?.start && dateRange?.end);
+    const rangeStartISO = hasDateRange ? dateRange!.start : '';
+    const rangeEndISO = hasDateRange ? dateRange!.end : '';
+
+    const headingText = hasDateRange
+      ? rangeStartISO === rangeEndISO
+        ? `Reservasi ${formatShortDate(rangeStartISO)}`
+        : `Reservasi ${formatDateRangeLabelID(dateRange!).replace(' to ', ' - ')}`
+      : reservasiDayOffset === 0
         ? 'Reservasi Today & Tomorrow'
         : `Reservasi ${formatShortDate(slide1ISO)} & ${formatShortDate(slide2ISO)}`;
+
+    const slide1 = {
+      iso: slide1ISO,
+      title: getSlideTitle(slide1Offset, 1),
+      label: formatReservasiDateLabel(slide1ISO).headline,
+      list: slide1List,
+      activeCount: activeSlide1.length,
+      pax: sumPax(activeSlide1),
+    };
+    const slide2 = {
+      iso: slide2ISO,
+      title: getSlideTitle(slide2Offset, 2),
+      label: formatReservasiDateLabel(slide2ISO).headline,
+      list: slide2List,
+      activeCount: activeSlide2.length,
+      pax: sumPax(activeSlide2),
+    };
+
+    let slides = [slide1, slide2];
+    let rangeFilteredList: SubmissionRecord[] = [];
+    if (hasDateRange) {
+      rangeFilteredList = sortReservations(
+        scoped.filter((r) => r.date >= rangeStartISO && r.date <= rangeEndISO),
+      );
+      const uniqueDates = Array.from(
+        new Set(rangeFilteredList.map((r) => r.date).filter(Boolean)),
+      ).sort();
+      if (uniqueDates.length > 0) {
+        slides = uniqueDates.map((iso, idx) => {
+          const list = sortReservations(
+            rangeFilteredList.filter((r) => r.date === iso),
+          );
+          const active = list.filter((r) => getReservasiStatus(r) !== 'cancel');
+          return {
+            iso,
+            title: `${idx + 1}. Reservasi ${formatShortDate(iso)}`,
+            label: formatReservasiDateLabel(iso).headline,
+            list,
+            activeCount: active.length,
+            pax: sumPax(active),
+          };
+        });
+      } else if (rangeStartISO === rangeEndISO) {
+        slides = [
+          {
+            iso: rangeStartISO,
+            title: `1. Reservasi ${formatShortDate(rangeStartISO)}`,
+            label: formatReservasiDateLabel(rangeStartISO).headline,
+            list: [],
+            activeCount: 0,
+            pax: 0,
+          },
+        ];
+      } else {
+        slides = [
+          {
+            iso: `${rangeStartISO} - ${rangeEndISO}`,
+            title: `Reservasi ${formatDateRangeLabelID(dateRange!).replace(' to ', ' - ')}`,
+            label: 'Rentang Filter Tanggal',
+            list: [],
+            activeCount: 0,
+            pax: 0,
+          },
+        ];
+      }
+    }
 
     return {
       todayISO,
@@ -392,25 +470,16 @@ export function AnalyticsDashboard({
       todayPax: sumPax(activeToday),
       tomorrowPax: sumPax(activeTomorrow),
       headingText,
-      rangeShortLabel: `${formatShortDate(slide1ISO)} — ${formatShortDate(slide2ISO)}`,
-      slide1: {
-        iso: slide1ISO,
-        title: getSlideTitle(slide1Offset, 1),
-        label: formatReservasiDateLabel(slide1ISO).headline,
-        list: slide1List,
-        activeCount: activeSlide1.length,
-        pax: sumPax(activeSlide1),
-      },
-      slide2: {
-        iso: slide2ISO,
-        title: getSlideTitle(slide2Offset, 2),
-        label: formatReservasiDateLabel(slide2ISO).headline,
-        list: slide2List,
-        activeCount: activeSlide2.length,
-        pax: sumPax(activeSlide2),
-      },
+      rangeShortLabel: hasDateRange
+        ? formatDateRangeLabelID(dateRange!).replace(' to ', ' - ')
+        : `${formatShortDate(slide1ISO)} — ${formatShortDate(slide2ISO)}`,
+      isFilteredByDateRange: hasDateRange,
+      rangeFilteredList,
+      slide1,
+      slide2,
+      slides,
     };
-  }, [records, selectedOutlet, summary.effectiveTodayISO, reservasiDayOffset]);
+  }, [records, selectedOutlet, summary.effectiveTodayISO, reservasiDayOffset, dateRange]);
 
   const renderDashReservasiBadge = (rec: SubmissionRecord) => {
     const status = getReservasiStatus(rec);
@@ -516,6 +585,7 @@ export function AnalyticsDashboard({
 
           <button
             type="button"
+            title="Mengikuti filter tanggal utama (default tanggal 1 – akhir bulan; Overtime tetap cut-off 26 – 25)"
             onClick={() =>
               downloadAllMenusReportPdf({
                 allRecords: records,
@@ -534,6 +604,7 @@ export function AnalyticsDashboard({
 
           <button
             type="button"
+            title="Mengikuti filter tanggal utama (default tanggal 1 – akhir bulan; Overtime tetap cut-off 26 – 25)"
             onClick={() =>
               downloadAllMenusReportHtml({
                 allRecords: records,
@@ -1209,35 +1280,41 @@ export function AnalyticsDashboard({
             <h2 className="text-sm font-extrabold tracking-wide text-slate-900 uppercase sm:text-base">
               {reservasiDashboardData.headingText}
             </h2>
-            <div className="ml-1 inline-flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setReservasiDayOffset((prev) => prev - 1)}
-                aria-label="Slide reservasi hari sebelumnya"
-                title="Lihat hari sebelumnya"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-white shadow-xs transition-colors hover:bg-blue-700 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-              >
-                <ChevronLeft className="h-4 w-4 stroke-[2.75]" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setReservasiDayOffset((prev) => prev + 1)}
-                aria-label="Slide reservasi hari berikutnya"
-                title="Lihat hari berikutnya"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-white shadow-xs transition-colors hover:bg-blue-700 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-              >
-                <ChevronRight className="h-4 w-4 stroke-[2.75]" />
-              </button>
-              {reservasiDayOffset !== 0 && (
+            {reservasiDashboardData.isFilteredByDateRange ? (
+              <span className="ml-1 inline-flex items-center rounded-lg border border-indigo-200 bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-bold text-[#1E2A8A] whitespace-nowrap">
+                Filter: {reservasiDashboardData.rangeShortLabel}
+              </span>
+            ) : (
+              <div className="ml-1 inline-flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setReservasiDayOffset(0)}
-                  className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-700 transition-colors hover:bg-blue-100 whitespace-nowrap"
+                  onClick={() => setReservasiDayOffset((prev) => prev - 1)}
+                  aria-label="Slide reservasi hari sebelumnya"
+                  title="Lihat hari sebelumnya"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-white shadow-xs transition-colors hover:bg-blue-700 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
                 >
-                  Hari Ini
+                  <ChevronLeft className="h-4 w-4 stroke-[2.75]" />
                 </button>
-              )}
-            </div>
+                <button
+                  type="button"
+                  onClick={() => setReservasiDayOffset((prev) => prev + 1)}
+                  aria-label="Slide reservasi hari berikutnya"
+                  title="Lihat hari berikutnya"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-blue-600 text-white shadow-xs transition-colors hover:bg-blue-700 active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                >
+                  <ChevronRight className="h-4 w-4 stroke-[2.75]" />
+                </button>
+                {reservasiDayOffset !== 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setReservasiDayOffset(0)}
+                    className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-700 transition-colors hover:bg-blue-100 whitespace-nowrap"
+                  >
+                    Hari Ini
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="text-xs font-medium text-slate-500 tabular-nums">
@@ -1295,7 +1372,9 @@ export function AnalyticsDashboard({
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-100 whitespace-nowrap shrink-0"
             >
               <FileDown className="h-3.5 w-3.5" />
-              PDF Reservasi (Hari Ini + 7 Hari)
+              {reservasiDashboardData.isFilteredByDateRange
+                ? 'PDF Reservasi (Filter Tanggal)'
+                : 'PDF Reservasi (Hari Ini + 7 Hari)'}
             </button>
             <button
               type="button"
@@ -1315,7 +1394,9 @@ export function AnalyticsDashboard({
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-indigo-200 bg-[#EEF2FF] px-3 py-1.5 text-xs font-bold text-[#1E2A8A] transition-colors hover:bg-indigo-100 whitespace-nowrap shrink-0"
             >
               <FileCode2 className="h-3.5 w-3.5" />
-              HTML Reservasi
+              {reservasiDashboardData.isFilteredByDateRange
+                ? 'HTML Reservasi (Filter Tanggal)'
+                : 'HTML Reservasi'}
             </button>
             <button
               type="button"
@@ -1455,10 +1536,15 @@ export function AnalyticsDashboard({
           </div>
         )}
 
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          {[reservasiDashboardData.slide1, reservasiDashboardData.slide2].map(
-            (slide, slideIdx) => (
-              <div key={`dash-res-slide-${slideIdx}-${slide.iso}`}>
+        <div
+          className={`grid grid-cols-1 gap-6 ${
+            reservasiDashboardData.slides.length === 1
+              ? 'lg:grid-cols-1'
+              : 'lg:grid-cols-2'
+          }`}
+        >
+          {reservasiDashboardData.slides.map((slide, slideIdx) => (
+            <div key={`dash-res-slide-${slideIdx}-${slide.iso}`}>
                 <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-200 pb-2">
                   <h3 className="text-sm font-extrabold text-[#1E2A8A]">
                     {slide.title}
@@ -1549,8 +1635,7 @@ export function AnalyticsDashboard({
                   </div>
                 )}
               </div>
-            ),
-          )}
+          ))}
         </div>
       </section>
 

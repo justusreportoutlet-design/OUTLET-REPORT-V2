@@ -23,7 +23,9 @@ import {
 import { OUTLETS } from '../data/menus';
 import type { SubmissionRecord } from '../types/report';
 import {
+  formatDateRangeLabelID,
   formatRupiah,
+  matchesReportDateRange,
   resolveEffectiveTodayDate,
   type ReportDateRange,
 } from '../utils/analytics';
@@ -148,13 +150,20 @@ export function DashboardMenuAndLostFoundSection({
   // Month prefix for MTD (e.g. "2026-12-")
   const monthPrefix = todayISO.slice(0, 7);
 
-  // Menu Strategi Today + MTD calculation
+  const hasDateRange = Boolean(dateRange?.start && dateRange?.end);
+  const activeRangeLabel = hasDateRange
+    ? formatDateRangeLabelID(dateRange!).replace(' to ', ' - ')
+    : '';
+
+  // Menu Strategi Today (or active date filter) + MTD calculation
   const menuSoldData = useMemo(() => {
     void dataVersion;
     const catalog = getEffectiveMenuCatalog();
     const todaySalesMap = getMenuSalesAggregated(
       targetOutlets,
-      (d) => d === todayISO,
+      hasDateRange
+        ? (d) => matchesReportDateRange(d, dateRange)
+        : (d) => d === todayISO,
     );
     const mtdSalesMap = getMenuSalesAggregated(
       targetOutlets,
@@ -245,7 +254,7 @@ export function DashboardMenuAndLostFoundSection({
       totalSalesToday,
       totalPctToday,
     };
-  }, [targetOutlets, todayISO, monthPrefix, todayRevenue, mtdRevenue, dataVersion]);
+  }, [targetOutlets, todayISO, monthPrefix, todayRevenue, mtdRevenue, dataVersion, hasDateRange, dateRange]);
 
   const activeMenuCategory = useMemo(() => {
     if (selectedCategory === 'ALL') return 'ALL';
@@ -288,11 +297,14 @@ export function DashboardMenuAndLostFoundSection({
         (b.item.createdAt || 0) - (a.item.createdAt || 0),
     );
 
-    const todayItems = allItems.filter(
-      ({ item }) =>
-        item.tanggalInput === todayISO ||
-        item.tanggalTemuan === todayISO ||
-        item.tanggalPengambilan === todayISO,
+    const todayItems = allItems.filter(({ item }) =>
+      hasDateRange
+        ? matchesReportDateRange(item.tanggalInput, dateRange) ||
+          matchesReportDateRange(item.tanggalTemuan, dateRange) ||
+          matchesReportDateRange(item.tanggalPengambilan, dateRange)
+        : item.tanggalInput === todayISO ||
+          item.tanggalTemuan === todayISO ||
+          item.tanggalPengambilan === todayISO,
     );
 
     const countStatus = (list: typeof allItems) => {
@@ -313,7 +325,7 @@ export function DashboardMenuAndLostFoundSection({
       allSummary: countStatus(allItems),
       todaySummary: countStatus(todayItems),
     };
-  }, [targetOutlets, todayISO, dataVersion]);
+  }, [targetOutlets, todayISO, dataVersion, hasDateRange, dateRange]);
 
   const activeLfRows =
     lfTab === 'today' ? lostFoundData.todayItems : lostFoundData.allItems;
@@ -331,11 +343,11 @@ export function DashboardMenuAndLostFoundSection({
             </span>
             <div>
               <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
-                Menu Terjual Hari Ini
+                {hasDateRange ? 'Menu Terjual' : 'Menu Terjual Hari Ini'}
               </h2>
               <p className="text-[11px] font-medium text-slate-500">
                 {selectedOutlet === 'ALL' ? 'Semua Outlet' : selectedOutlet} ·{' '}
-                {formatLostFoundDateID(todayISO)}
+                {hasDateRange ? activeRangeLabel : formatLostFoundDateID(todayISO)}
               </p>
             </div>
           </div>
@@ -582,7 +594,10 @@ export function DashboardMenuAndLostFoundSection({
                 Lost &amp; Found
               </h2>
               <p className="text-[11px] font-medium text-slate-500">
-                {selectedOutlet === 'ALL' ? 'Semua Outlet' : selectedOutlet} · Today &amp; Semua Periode
+                {selectedOutlet === 'ALL' ? 'Semua Outlet' : selectedOutlet} ·{' '}
+                {hasDateRange
+                  ? `${activeRangeLabel} & Semua Periode`
+                  : 'Today & Semua Periode'}
               </p>
             </div>
           </div>
@@ -620,7 +635,9 @@ export function DashboardMenuAndLostFoundSection({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Today ({lostFoundData.todaySummary.total})
+              {hasDateRange
+                ? `Sesuai Filter (${lostFoundData.todaySummary.total})`
+                : `Today (${lostFoundData.todaySummary.total})`}
             </button>
             <button
               type="button"

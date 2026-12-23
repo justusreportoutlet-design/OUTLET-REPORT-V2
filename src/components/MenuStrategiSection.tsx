@@ -9,10 +9,12 @@ import {
   Save,
   Search,
   Sparkles,
+  Target,
   Trash2,
   TrendingUp,
   X,
 } from 'lucide-react';
+import { MenuProjectionSection } from './MenuProjectionSection';
 import {
   BASE_MENU_CATEGORIES,
   MENU_STRATEGI_UPDATED_EVENT,
@@ -52,8 +54,8 @@ interface MenuStrategiSectionProps {
   onDataChange?: () => void;
 }
 
-type InputViewTab = 'sales' | 'menuList';
-type ReportViewTab = 'report' | 'menuList';
+type InputViewTab = 'sales' | 'projection' | 'menuList';
+type ReportViewTab = 'report' | 'projection' | 'menuList';
 type SortMode = 'contribution' | 'total' | 'qty' | 'name' | 'category';
 
 function computeDailyRevenueSum(
@@ -819,7 +821,7 @@ export function MenuStrategiSection({
     return (
       <div className="space-y-4">
         {/* Sub-tab Switcher */}
-        <div className="grid grid-cols-2 gap-2 rounded-2xl bg-[#F4F5F9] p-1.5">
+        <div className="grid grid-cols-1 gap-2 rounded-2xl bg-[#F4F5F9] p-1.5 sm:grid-cols-3">
           <button
             type="button"
             onClick={() => setInputTab('sales')}
@@ -831,6 +833,18 @@ export function MenuStrategiSection({
           >
             <TrendingUp className="h-4 w-4 shrink-0" />
             Input Qty Penjualan
+          </button>
+          <button
+            type="button"
+            onClick={() => setInputTab('projection')}
+            className={`flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold transition-all sm:text-sm ${
+              inputTab === 'projection'
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'text-slate-600 hover:bg-white/70 hover:text-slate-900'
+            }`}
+          >
+            <Target className="h-4 w-4 shrink-0" />
+            Menu Projection Harian
           </button>
           <button
             type="button"
@@ -848,6 +862,17 @@ export function MenuStrategiSection({
 
         {inputTab === 'menuList' ? (
           renderMenuListView()
+        ) : inputTab === 'projection' ? (
+          <MenuProjectionSection
+            outlet={normalizedOutlet}
+            date={activeDate}
+            mode="input"
+            editable={editable}
+            defaultPeriod={period}
+            dateRange={dateRange}
+            effectiveToday={resolvedToday}
+            onDataChange={onDataChange}
+          />
         ) : (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#C7D2FE]/80 bg-[#EEF2FF]/70 px-4 py-2.5 text-xs">
@@ -1041,7 +1066,7 @@ export function MenuStrategiSection({
     <div className="space-y-5">
       {/* Report Sub-tabs */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex rounded-xl bg-[#F4F5F9] p-1">
+        <div className="inline-flex flex-wrap gap-1 rounded-xl bg-[#F4F5F9] p-1">
           <button
             type="button"
             onClick={() => setReportTab('report')}
@@ -1053,6 +1078,18 @@ export function MenuStrategiSection({
           >
             <TrendingUp className="h-3.5 w-3.5" />
             Tabel Laporan
+          </button>
+          <button
+            type="button"
+            onClick={() => setReportTab('projection')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-extrabold transition-all ${
+              reportTab === 'projection'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Target className="h-3.5 w-3.5" />
+            Menu Projection Harian
           </button>
           <button
             type="button"
@@ -1074,6 +1111,17 @@ export function MenuStrategiSection({
 
       {reportTab === 'menuList' ? (
         renderMenuListView()
+      ) : reportTab === 'projection' ? (
+        <MenuProjectionSection
+          outlet={normalizedOutlet}
+          date={activeDate}
+          mode="report"
+          editable={editable}
+          defaultPeriod={period}
+          dateRange={dateRange}
+          effectiveToday={resolvedToday}
+          onDataChange={onDataChange}
+        />
       ) : (
         <div className="space-y-5">
           {renderSummaryCards()}

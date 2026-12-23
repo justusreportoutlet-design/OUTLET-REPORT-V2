@@ -17,6 +17,8 @@ import {
 import { OUTLETS } from '../data/menus';
 import type { SubmissionRecord } from '../types/report';
 import {
+  formatDateRangeLabelID,
+  matchesReportDateRange,
   resolveEffectiveTodayDate,
   type ReportDateRange,
 } from '../utils/analytics';
@@ -801,12 +803,20 @@ export function DashboardManpowerAndCompetencySection({
     }, 2000);
   };
 
+  const hasDateRange = Boolean(dateRange?.start && dateRange?.end);
+  const activeRangeLabel = hasDateRange
+    ? formatDateRangeLabelID(dateRange!).replace(' to ', ' - ')
+    : '';
+
   const competencyItems = useMemo(() => {
     void dataVersion;
-    return isAllOutlets
+    const raw = isAllOutlets
       ? loadCompetencyTestItemsForOutlets([...OUTLETS])
       : loadCompetencyTestItems(selectedOutlet);
-  }, [dataVersion, isAllOutlets, selectedOutlet]);
+    return hasDateRange
+      ? raw.filter((it) => matchesReportDateRange(it.tanggal, dateRange))
+      : raw;
+  }, [dataVersion, isAllOutlets, selectedOutlet, hasDateRange, dateRange]);
 
   const competencyRanking = useMemo(
     () => buildCompetencyStaffSummary(competencyItems),
@@ -875,7 +885,9 @@ export function DashboardManpowerAndCompetencySection({
                 Hasil Uji Competency & Ranking
               </h2>
               <p className="text-xs font-medium text-slate-500">
-                {outletLabel} • {competencyRanking.length} staff diuji •{' '}
+                {outletLabel}
+                {hasDateRange ? ` • ${activeRangeLabel}` : ''} •{' '}
+                {competencyRanking.length} staff diuji •{' '}
                 {competencyItems.length} total uji
                 {overallCompetencyAvg !== null
                   ? ` • Rata-rata ${formatCompetencyScore(overallCompetencyAvg)}`
