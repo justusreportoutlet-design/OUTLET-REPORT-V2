@@ -8,6 +8,8 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  FileCode2,
+  Image as ImageIcon,
   ListChecks,
   Plus,
   Save,
@@ -51,6 +53,20 @@ import {
   type StaffProjectionEntry,
 } from '../utils/menuProjection';
 import { copyPlainTextSyncOrAsync } from '../utils/reservasiImageExport';
+import {
+  MANPOWER_SCHEDULE_UPDATED_EVENT,
+  getScheduleCodeDef,
+  isOffShiftCode,
+  isWorkShiftCode,
+  loadManpowerScheduleStore,
+  makeStaffScheduleKey,
+} from '../utils/manpowerSchedule';
+import {
+  downloadMenuProjectionHtmlFile,
+  downloadMenuProjectionImagePng,
+  renderMenuProjectionCanvasDataUrl,
+  type MenuProjectionExportData,
+} from '../utils/menuProjectionImageExport';
 import { getManpowerStaffOptions } from './ManpowerTableSection';
 
 interface MenuProjectionSectionProps {
@@ -115,6 +131,7 @@ export function MenuProjectionSection({
   hasUnsavedRef.current = hasUnsaved;
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [copiedWa, setCopiedWa] = useState(false);
+  const [showAllStaffOverride, setShowAllStaffOverride] = useState(false);
 
   const [draft, setDraft] = useState<DailyMenuProjection>(() =>
     normalizedOutlet
@@ -142,13 +159,16 @@ export function MenuProjectionSection({
     const onProjUpdate = () => reload();
     const onMpUpdate = () => reload();
     const onMenuUpdate = () => reload();
+    const onScheduleUpdate = () => reload();
     window.addEventListener(MENU_PROJECTION_UPDATED_EVENT, onProjUpdate);
     window.addEventListener('manpower-updated', onMpUpdate);
     window.addEventListener(MENU_STRATEGI_UPDATED_EVENT, onMenuUpdate);
+    window.addEventListener(MANPOWER_SCHEDULE_UPDATED_EVENT, onScheduleUpdate);
     return () => {
       window.removeEventListener(MENU_PROJECTION_UPDATED_EVENT, onProjUpdate);
       window.removeEventListener('manpower-updated', onMpUpdate);
       window.removeEventListener(MENU_STRATEGI_UPDATED_EVENT, onMenuUpdate);
+      window.removeEventListener(MANPOWER_SCHEDULE_UPDATED_EVENT, onScheduleUpdate);
     };
   }, [reload]);
 
@@ -201,6 +221,47 @@ export function MenuProjectionSection({
     void revision;
     return normalizedOutlet ? getManpowerStaffOptions(normalizedOutlet) : [];
   }, [normalizedOutlet, revision]);
+
+  // Schedule attendance lookup for inputDate (months[YYYY-MM][staffKey][dayStr])
+  const scheduleInfo = useMemo(() => {
+    void revision;
+    if (!normalizedOutlet || !/^\d{4}-\d{2}-\d{2}$/.test(inputDate)) {
+      return {
+        hasScheduleForDate: false,
+        shiftByStaff: new Map<string, { code: string; time: string; isWork: boolean; isOff: boolean }>(),
+        presentStaff: manpowerStaff,
+      };
+    }
+    const monthKey = inputDate.slice(0, 7);
+    const dayStr = String(Number(inputDate.slice(8, 10)));
+    const store = loadManpowerScheduleStore(normalizedOutlet);
+    const monthMap = store.months[monthKey] ?? {};
+    const shiftByStaff = new Map<
+      string,
+      { code: string; time: string; isWork: boolean; isOff: boolean }
+    >();
+    let anyScheduleRecorded = false;
+    for (const mp of manpowerStaff) {
+      const code = (monthMap[makeStaffScheduleKey(mp.name)]?.[dayStr] ?? '').trim().toUpperCase();
+      if (!code) continue;
+      anyScheduleRecorded = true;
+      const def = getScheduleCodeDef(code);
+      shiftByStaff.set(mp.name.toLowerCase(), {
+        code,
+        time: def?.time ?? code,
+        isWork: isWorkShiftCode(code),
+        isOff: isOffShiftCode(code),
+      });
+    }
+    const presentStaff = anyScheduleRecorded
+      ? manpowerStaff.filter((mp) => shiftByStaff.get(mp.name.toLowerCase())?.isWork)
+      : manpowerStaff;
+    return {
+      hasScheduleForDate: anyScheduleRecorded,
+      shiftByStaff,
+      presentStaff,
+    };
+  }, [normalizedOutlet, inputDate, manpowerStaff, revision]);
 
   const defaultProjectionCount = useMemo(() => {
     void revision;
@@ -292,12 +353,16 @@ export function MenuProjectionSection({
 
   const handleLoadServiceStaff = () => {
     if (manpowerStaff.length === 0) return;
-    const serviceOnly = manpowerStaff.filter((m) =>
+    const basePool =
+      scheduleInfo.hasScheduleForDate && scheduleInfo.presentStaff.length > 0
+        ? scheduleInfo.presentStaff
+        : manpowerStaff;
+    const serviceOnly = basePool.filter((m) =>
       /(service|foh|floor|front|waiter|server|captain|supervisor|greeter|manager)/i.test(
         `${m.department} ${m.role}`,
       ),
     );
-    const pool = serviceOnly.length > 0 ? serviceOnly : manpowerStaff;
+    const pool = serviceOnly.length > 0 ? serviceOnly : basePool;
     setDraft((prev) => {
       const existingLower = new Set(
         prev.staffEntries.map((s) => s.staffName.toLowerCase()),
@@ -520,7 +585,11 @@ export function MenuProjectionSection({
     const assignedStaffSet = new Set(
       draft.staffEntries.map((s) => s.staffName.toLowerCase()),
     );
-    const availableManpower = manpowerStaff.filter(
+    const staffSourcePool =
+      scheduleInfo.hasScheduleForDate && !showAllStaffOverride
+        ? scheduleInfo.presentStaff
+        : manpowerStaff;
+    const availableManpower = staffSourcePool.filter(
       (m) => !assignedStaffSet.has(m.name.toLowerCase()),
     );
 
@@ -768,47 +837,66 @@ export function MenuProjectionSection({
             </div>
 
             {manpowerStaff.length > 0 && (
-              <button
-                type="button"
-                onClick={handleLoadServiceStaff}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-1 text-[11px] font-extrabold text-[#1E2A8A] transition-colors hover:bg-[#E0E7FF]"
-              >
-                <Users className="h-3.5 w-3.5" />
-                Muat Semua Staff Service
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {scheduleInfo.hasScheduleForDate && (
+                  <span className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-extrabold text-emerald-700">
+                    Sesuai Schedule Hadir: {scheduleInfo.presentStaff.length} staff
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={handleLoadServiceStaff}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-[#C7D2FE] bg-[#EEF2FF] px-3 py-1 text-[11px] font-extrabold text-[#1E2A8A] transition-colors hover:bg-[#E0E7FF]"
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  {scheduleInfo.hasScheduleForDate
+                    ? 'Muat Staff Hadir (Schedule)'
+                    : 'Muat Semua Staff Service'}
+                </button>
+              </div>
             )}
           </div>
 
           {/* Add Staff Controls */}
-          <div className="flex flex-wrap items-center gap-2">
-            {manpowerStaff.length > 0 ? (
-              <>
-                <select
-                  value={selectedStaffToAdd}
-                  onChange={(e) => setSelectedStaffToAdd(e.target.value)}
-                  aria-label="Pilih nama staff dari Man Power"
-                  className="min-h-[40px] min-w-[220px] flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-800 focus:border-[#3B5BDB] focus:outline-none"
-                >
-                  <option value="">
-                    -- Pilih Staff Man Power ({availableManpower.length} tersedia) --
-                  </option>
-                  {availableManpower.map((mp) => (
-                    <option key={`${mp.department}-${mp.name}`} value={mp.name}>
-                      {mp.name} {mp.role ? `— ${mp.role}` : ''} ({mp.department})
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {manpowerStaff.length > 0 ? (
+                <>
+                  <select
+                    value={selectedStaffToAdd}
+                    onChange={(e) => setSelectedStaffToAdd(e.target.value)}
+                    aria-label="Pilih nama staff sesuai schedule kehadiran"
+                    className="min-h-[40px] min-w-[220px] flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-800 focus:border-[#3B5BDB] focus:outline-none"
+                  >
+                    <option value="">
+                      {scheduleInfo.hasScheduleForDate && !showAllStaffOverride
+                        ? `-- Pilih Staff Hadir Sesuai Schedule (${availableManpower.length} tersedia) --`
+                        : `-- Pilih Staff Man Power (${availableManpower.length} tersedia) --`}
                     </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={() => handleAddStaff()}
-                  disabled={!selectedStaffToAdd}
-                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#6C3BFF] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#5B2BE8] disabled:opacity-50"
-                >
-                  <UserPlus className="h-4 w-4" />
-                  Tambah Staff
-                </button>
-              </>
-            ) : (
+                    {availableManpower.map((mp) => {
+                      const sh = scheduleInfo.shiftByStaff.get(mp.name.toLowerCase());
+                      const shiftLabel = sh
+                        ? ` [${sh.isWork ? sh.time : sh.code}]`
+                        : '';
+                      return (
+                        <option key={`${mp.department}-${mp.name}`} value={mp.name}>
+                          {mp.name}
+                          {mp.role ? ` — ${mp.role}` : ''} ({mp.department}){shiftLabel}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => handleAddStaff()}
+                    disabled={!selectedStaffToAdd}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#6C3BFF] px-4 py-2 text-xs font-bold text-white transition-colors hover:bg-[#5B2BE8] disabled:opacity-50"
+                  >
+                    <UserPlus className="h-4 w-4" />
+                    Tambah Staff
+                  </button>
+                </>
+              ) : (
               <div className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
                 <p className="w-full text-[11px] font-semibold text-amber-800">
                   Data Man Power untuk outlet <b>{normalizedOutlet || '-'}</b> belum tersedia. Isi menu Man Power agar nama staff otomatis muncul, atau tambahkan nama secara manual di bawah:
@@ -830,6 +918,18 @@ export function MenuProjectionSection({
                   Tambah
                 </button>
               </div>
+            )}
+            </div>
+            {manpowerStaff.length > 0 && scheduleInfo.hasScheduleForDate && (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={showAllStaffOverride}
+                  onChange={(e) => setShowAllStaffOverride(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded accent-[#6C3BFF]"
+                />
+                Tampilkan semua staff Man Power (termasuk OFF / CUTI / belum terjadwal)
+              </label>
             )}
           </div>
 
@@ -1170,6 +1270,59 @@ export function MenuProjectionSection({
                 Filter: {formatDateRangeLabelID(dateRange!).replace(' to ', ' - ')}
               </span>
             )}
+            <button
+              type="button"
+              onClick={() => {
+                const expData: MenuProjectionExportData = {
+                  outletLabel: normalizedOutlet || 'Semua Outlet',
+                  dateLabel: hasDateRange
+                    ? formatDateRangeLabelID(dateRange!).replace(' to ', ' - ')
+                    : `${activePeriodLabel} (${reportSummary.uniqueDates} Hari)`,
+                  fileDateSlug: hasDateRange
+                    ? `${dateRange!.start}_${dateRange!.end}`
+                    : `${reportPeriod}-${getTodayDateISO(resolvedToday)}`,
+                  totalTargetQty: reportSummary.targetQty,
+                  totalActualQty: reportSummary.actualQty,
+                  totalQtyPct: reportSummary.qtyPct,
+                  totalTargetValue: reportSummary.targetValue,
+                  totalActualValue: reportSummary.actualValue,
+                  staffRows: staffRanking,
+                  showOutletCol: !normalizedOutlet,
+                };
+                const url = renderMenuProjectionCanvasDataUrl(expData);
+                downloadMenuProjectionImagePng(url, expData.outletLabel, expData.fileDateSlug);
+              }}
+              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-indigo-200 bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-extrabold text-[#1E2A8A] hover:bg-indigo-100"
+            >
+              <ImageIcon className="h-3.5 w-3.5" />
+              Gambar PNG
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const expData: MenuProjectionExportData = {
+                  outletLabel: normalizedOutlet || 'Semua Outlet',
+                  dateLabel: hasDateRange
+                    ? formatDateRangeLabelID(dateRange!).replace(' to ', ' - ')
+                    : `${activePeriodLabel} (${reportSummary.uniqueDates} Hari)`,
+                  fileDateSlug: hasDateRange
+                    ? `${dateRange!.start}_${dateRange!.end}`
+                    : `${reportPeriod}-${getTodayDateISO(resolvedToday)}`,
+                  totalTargetQty: reportSummary.targetQty,
+                  totalActualQty: reportSummary.actualQty,
+                  totalQtyPct: reportSummary.qtyPct,
+                  totalTargetValue: reportSummary.targetValue,
+                  totalActualValue: reportSummary.actualValue,
+                  staffRows: staffRanking,
+                  showOutletCol: !normalizedOutlet,
+                };
+                downloadMenuProjectionHtmlFile(expData);
+              }}
+              className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-emerald-700 hover:bg-emerald-100"
+            >
+              <FileCode2 className="h-3.5 w-3.5" />
+              HTML
+            </button>
           </div>
         </div>
 

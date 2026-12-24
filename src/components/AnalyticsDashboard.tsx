@@ -79,6 +79,7 @@ import {
 } from '../utils/reservasiImageExport';
 import { ReservasiAiUploadModal } from './ReservasiAiUploadModal';
 import { DashboardMenuAndLostFoundSection } from './DashboardMenuAndLostFoundSection';
+import { DashboardMenuProjectionSection } from './DashboardMenuProjectionSection';
 import { DashboardManpowerAndCompetencySection } from './DashboardManpowerAndCompetencySection';
 import { MigrationButtonCard } from './MigrationButtonCard';
 
@@ -1683,6 +1684,14 @@ export function AnalyticsDashboard({
         todayISO={summary.effectiveTodayISO}
         todayRevenue={summary.todayRevenue}
         mtdRevenue={summary.mtdRevenue}
+        onOpenMenuReport={(menuId) => onOpenMenuReport(menuId)}
+      />
+
+      {/* MENU PROJECTION & ACHIEVEMENT STAFF */}
+      <DashboardMenuProjectionSection
+        selectedOutlet={selectedOutlet}
+        todayISO={summary.effectiveTodayISO}
+        dateRange={dateRange}
         onOpenMenuReport={(menuId) => onOpenMenuReport(menuId)}
       />
 

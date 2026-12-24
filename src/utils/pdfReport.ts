@@ -65,6 +65,11 @@ import {
   getCompetencyTestTypeShortLabel,
   loadCompetencyTestItemsForOutlets,
 } from './competencyTest';
+import {
+  aggregateStaffProjectionRanking,
+  computeAchievementStats,
+  loadMenuProjectionForOutlets,
+} from './menuProjection';
 
 export interface PdfExportContext {
   menu: MenuDefinition;
@@ -1529,6 +1534,75 @@ function appendMenuSection(
     return;
   }
 
+  if (menu.id === 'menuProjection') {
+    const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+    const datePredicate = (d: string) =>
+      ctx.dateRange
+        ? matchesReportDateRange(d, ctx.dateRange)
+        : ctx.dateFilter
+          ? d === ctx.dateFilter
+          : matchesReportPeriod(d, ctx.period, ctx.effectiveToday);
+    const entries = loadMenuProjectionForOutlets(outletsToExport).filter((row) =>
+      datePredicate(row.date),
+    );
+    const staffRanking = aggregateStaffProjectionRanking(entries);
+    const totals = computeAchievementStats(
+      entries.flatMap((r) => r.daily.staffEntries.flatMap((s) => s.items)),
+    );
+
+    addSectionHeading(
+      state,
+      `ACHIEVEMENT MENU PROJECTION — ${ctx.outletFilter || 'Semua Outlet'}`,
+      `Actual ${totals.actualQty}/${totals.targetQty} Qty (${totals.qtyPct.toFixed(1)}%) · ${formatRupiah(totals.actualValue)}`,
+    );
+
+    if (staffRanking.length === 0) {
+      addSummaryLine(state, 'Belum ada data Menu Projection pada periode ini.');
+      return;
+    }
+
+    renderAutoTable(
+      state,
+      [
+        [
+          'No',
+          'Outlet',
+          'Nama Staff',
+          'Menu & Target (Actual/Target)',
+          'Hari',
+          'Actual/Target',
+          'Nilai Actual',
+          'Achievement',
+        ],
+      ],
+      staffRanking.map((st, idx) => [
+        idx + 1,
+        st.outlet,
+        st.staffName,
+        st.menus.map((m) => `${m.menuName} (${m.actualQty}/${m.targetQty})`).join(', ') || '-',
+        st.daysActive,
+        `${st.actualQty}/${st.targetQty}`,
+        formatRupiah(st.actualValue),
+        `${st.qtyPct.toFixed(1)}%`,
+      ]),
+      {
+        foot: [
+          [
+            '',
+            'TOTAL',
+            `${staffRanking.length} Staff`,
+            '-',
+            '-',
+            `${totals.actualQty}/${totals.targetQty}`,
+            formatRupiah(totals.actualValue),
+            `${totals.qtyPct.toFixed(1)}%`,
+          ],
+        ],
+      },
+    );
+    return;
+  }
+
   if (menu.id === 'menuStrategi') {
     const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
     const datePredicate = (d: string) =>
@@ -2169,6 +2243,21 @@ function populateAllMenusReportState(
         idx + 1,
         m.label,
         `${totalQty} Qty (${formatRupiah(totalSales)})`,
+        monthLabel,
+      ];
+    }
+    if (m.id === 'menuProjection') {
+      const outlets = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+      const entries = loadMenuProjectionForOutlets(outlets).filter((row) =>
+        matchesReportDateRange(row.date, monthRange),
+      );
+      const totals = computeAchievementStats(
+        entries.flatMap((r) => r.daily.staffEntries.flatMap((s) => s.items)),
+      );
+      return [
+        idx + 1,
+        m.label,
+        `${totals.actualQty}/${totals.targetQty} Qty (${totals.qtyPct.toFixed(1)}%)`,
         monthLabel,
       ];
     }

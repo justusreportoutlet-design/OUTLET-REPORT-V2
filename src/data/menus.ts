@@ -406,6 +406,14 @@ export const MENUS: MenuDefinition[] = [
     ],
   },
   {
+    id: 'menuProjection',
+    label: 'ACHIEVEMENT MENU PROJECTION',
+    icon: 'target',
+    accentColor: '#10B981',
+    type: 'fields',
+    fields: [],
+  },
+  {
     id: 'lostFound',
     label: 'LOST & FOUND',
     icon: 'package',

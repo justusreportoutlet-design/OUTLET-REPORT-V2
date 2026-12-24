@@ -85,6 +85,7 @@ import {
   getManpowerSummary,
 } from './ManpowerTableSection';
 import { MenuStrategiSection } from './MenuStrategiSection';
+import { MenuProjectionSection } from './MenuProjectionSection';
 import { PettyCashDailyTableBox } from './PettyCashDailyTableBox';
 import { CompetencyTestSection } from './CompetencyTestSection';
 import { QualityAssuranceSection } from './QualityAssuranceSection';
@@ -356,6 +357,7 @@ export function ReportView({
   const isOvertime = menu.id === 'overtime';
   const isLostFound = menu.id === 'lostFound';
   const isMenuStrategi = menu.id === 'menuStrategi';
+  const isMenuProjection = menu.id === 'menuProjection';
   const isQualityAssurance = menu.id === 'qualityAssurance';
   const isListAsset = menu.id === 'listAsset';
   const isCompetencyTest = menu.id === 'competencyTest';
@@ -1823,6 +1825,7 @@ export function ReportView({
       isOvertime ||
       isLostFound ||
       isMenuStrategi ||
+      isMenuProjection ||
       isQualityAssurance ||
       isListAsset ||
       isCompetencyTest ||
@@ -1980,6 +1983,7 @@ export function ReportView({
     isOvertime,
     isLostFound,
     isMenuStrategi,
+    isMenuProjection,
     isQualityAssurance,
     isListAsset,
     isCompetencyTest,
@@ -4774,6 +4778,21 @@ export function ReportView({
           </div>
         )}
 
+        {isMenuProjection && (
+          <div className="mb-5">
+            <MenuProjectionSection
+              outlet={outletFilter}
+              date={dateFilter}
+              mode="report"
+              editable={Boolean(!lockedOutlet || !outletFilter || outletFilter === lockedOutlet)}
+              defaultPeriod={period}
+              dateRange={dateRange}
+              effectiveToday={effectiveToday}
+              onDataChange={onDataChange}
+            />
+          </div>
+        )}
+
         {isQualityAssurance && (
           <div className="mb-5">
             <QualityAssuranceSection
@@ -5473,6 +5492,7 @@ export function ReportView({
           isOvertime ||
           isLostFound ||
           isMenuStrategi ||
+          isMenuProjection ||
           isQualityAssurance ||
           isListAsset ||
           isCompetencyTest ||

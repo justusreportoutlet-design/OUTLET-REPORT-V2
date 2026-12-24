@@ -28,6 +28,7 @@ import { ListAssetSection } from './ListAssetSection';
 import { LostFoundSection } from './LostFoundSection';
 import { ManpowerTableSection } from './ManpowerTableSection';
 import { MenuStrategiSection } from './MenuStrategiSection';
+import { MenuProjectionSection } from './MenuProjectionSection';
 import { MtdBudgetMenuFields } from './MtdBudgetMenuFields';
 import { QualityAssuranceSection } from './QualityAssuranceSection';
 import { CompetencyTestSection } from './CompetencyTestSection';
@@ -1122,6 +1123,14 @@ export function FormDetailView({
             editable
             onDataChange={onDataChange}
           />
+        ) : menu.id === 'menuProjection' ? (
+          <MenuProjectionSection
+            outlet={outlet || lockedOutlet}
+            date={date}
+            mode="input"
+            editable
+            onDataChange={onDataChange}
+          />
         ) : menu.id === 'qualityAssurance' ? (
           <QualityAssuranceSection
             outlet={outlet || lockedOutlet}
@@ -1254,6 +1263,7 @@ export function FormDetailView({
           menu.id !== 'overtime' &&
           menu.id !== 'lostFound' &&
           menu.id !== 'menuStrategi' &&
+          menu.id !== 'menuProjection' &&
           menu.id !== 'qualityAssurance' &&
           menu.id !== 'listAsset' &&
           menu.id !== 'competencyTest' &&
