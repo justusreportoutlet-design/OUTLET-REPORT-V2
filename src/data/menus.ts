@@ -466,4 +466,12 @@ export const MENUS: MenuDefinition[] = [
       { label: 'Catatan', placeholder: 'Catatan Product Knowledge', multiline: true },
     ],
   },
+  {
+    id: 'managerTableVisit',
+    label: 'MANAGER TABLE VISIT',
+    icon: 'message',
+    accentColor: '#6C3BFF',
+    type: 'fields',
+    fields: [],
+  },
 ];

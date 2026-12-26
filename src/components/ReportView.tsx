@@ -86,6 +86,7 @@ import {
 } from './ManpowerTableSection';
 import { MenuStrategiSection } from './MenuStrategiSection';
 import { MenuProjectionSection } from './MenuProjectionSection';
+import { ManagerTableVisitSection } from './ManagerTableVisitSection';
 import { PettyCashDailyTableBox } from './PettyCashDailyTableBox';
 import { CompetencyTestSection } from './CompetencyTestSection';
 import { QualityAssuranceSection } from './QualityAssuranceSection';
@@ -361,6 +362,7 @@ export function ReportView({
   const isQualityAssurance = menu.id === 'qualityAssurance';
   const isListAsset = menu.id === 'listAsset';
   const isCompetencyTest = menu.id === 'competencyTest';
+  const isManagerTableVisit = menu.id === 'managerTableVisit';
   const isReservasi = menu.id === 'reservasi';
 
   const scopedMenuRecords = useMemo(() => {
@@ -1829,6 +1831,7 @@ export function ReportView({
       isQualityAssurance ||
       isListAsset ||
       isCompetencyTest ||
+      isManagerTableVisit ||
       isMtdBudgetMenu ||
       isReservasi
     ) {
@@ -1987,6 +1990,7 @@ export function ReportView({
     isQualityAssurance,
     isListAsset,
     isCompetencyTest,
+    isManagerTableVisit,
     isMtdBudgetMenu,
     isReservasi,
     effectiveToday,
@@ -4793,6 +4797,19 @@ export function ReportView({
           </div>
         )}
 
+        {isManagerTableVisit && (
+          <div className="mb-5">
+            <ManagerTableVisitSection
+              outlet={outletFilter}
+              date={dateFilter}
+              mode="report"
+              editable={Boolean(!lockedOutlet || !outletFilter || outletFilter === lockedOutlet)}
+              dateRange={dateRange}
+              onDataChange={onDataChange}
+            />
+          </div>
+        )}
+
         {isQualityAssurance && (
           <div className="mb-5">
             <QualityAssuranceSection
@@ -5496,6 +5513,7 @@ export function ReportView({
           isQualityAssurance ||
           isListAsset ||
           isCompetencyTest ||
+          isManagerTableVisit ||
           isMtdBudgetMenu ? (
           filteredRecords.length > 0 ? (
             <div className="space-y-3">

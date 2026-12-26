@@ -70,6 +70,10 @@ import {
   computeAchievementStats,
   loadMenuProjectionForOutlets,
 } from './menuProjection';
+import {
+  formatTableVisitDateID,
+  loadManagerTableVisitItemsForOutlets,
+} from './managerTableVisit';
 
 export interface PdfExportContext {
   menu: MenuDefinition;
@@ -1603,6 +1607,64 @@ function appendMenuSection(
     return;
   }
 
+  if (menu.id === 'managerTableVisit') {
+    const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+    const datePredicate = (d: string) =>
+      ctx.dateRange
+        ? matchesReportDateRange(d, ctx.dateRange)
+        : ctx.dateFilter
+          ? d === ctx.dateFilter
+          : matchesReportPeriod(d, ctx.period, ctx.effectiveToday);
+    const items = loadManagerTableVisitItemsForOutlets(outletsToExport).filter((it) =>
+      datePredicate(it.tanggal),
+    );
+    const complaintCount = items.filter((it) => it.jenis === 'Complaint').length;
+    const masukanCount = items.filter((it) => it.jenis === 'Masukan').length;
+    const commentCount = items.filter((it) => it.jenis === 'Comment').length;
+
+    addSectionHeading(
+      state,
+      `MANAGER TABLE VISIT — ${ctx.outletFilter || 'Semua Outlet'}`,
+      `Total ${items.length} Visit (Complaint: ${complaintCount} · Masukan: ${masukanCount} · Comment: ${commentCount})`,
+    );
+
+    if (items.length === 0) {
+      addSummaryLine(state, 'Belum ada data Manager Table Visit pada periode ini.');
+      return;
+    }
+
+    renderAutoTable(
+      state,
+      [
+        [
+          'No',
+          'Tanggal',
+          'Waktu',
+          'Outlet',
+          'Table',
+          'Jenis',
+          'Detail Keluhan',
+          'Handle By',
+          'PIC / Leader',
+          'Action Plan',
+        ],
+      ],
+      items.map((it, idx) => [
+        idx + 1,
+        formatTableVisitDateID(it.tanggal),
+        it.waktu || '-',
+        it.outlet || '-',
+        it.nomorTable || '-',
+        it.jenis,
+        it.detailKeluhan || '-',
+        it.handleBy || '-',
+        it.picLeader || '-',
+        it.actionPlan || '-',
+      ]),
+    );
+    return;
+  }
+
   if (menu.id === 'menuStrategi') {
     const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
     const datePredicate = (d: string) =>
@@ -2259,6 +2321,21 @@ function populateAllMenusReportState(
         m.label,
         `${totals.actualQty}/${totals.targetQty} Qty (${totals.qtyPct.toFixed(1)}%)`,
         monthLabel,
+      ];
+    }
+    if (m.id === 'managerTableVisit') {
+      const outlets = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+      const items = loadManagerTableVisitItemsForOutlets(outlets).filter((it) =>
+        matchesReportDateRange(it.tanggal, monthRange),
+      );
+      const complaintCount = items.filter((it) => it.jenis === 'Complaint').length;
+      const masukanCount = items.filter((it) => it.jenis === 'Masukan').length;
+      const commentCount = items.filter((it) => it.jenis === 'Comment').length;
+      return [
+        idx + 1,
+        m.label,
+        `${items.length} Visit`,
+        `C: ${complaintCount} · M: ${masukanCount} · K: ${commentCount}`,
       ];
     }
     if (m.id === 'qualityAssurance') {

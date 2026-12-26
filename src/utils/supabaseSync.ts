@@ -73,6 +73,7 @@ const OBJECT_STORE_PREFIXES = new Set([
   'competencyMateri',
   'manpowerSchedule',
   'menuProjection',
+  'managerTableVisit',
 ]);
 
 const warnedErrors = new Set<string>();
@@ -805,6 +806,13 @@ function applyLaporanRowsToLocalCache(
         if (row.jenis_laporan === 'menuProjection') {
           try {
             window.dispatchEvent(new Event('menuprojection-updated'));
+          } catch {
+            // Ignore dispatch error
+          }
+        }
+        if (row.jenis_laporan === 'managerTableVisit') {
+          try {
+            window.dispatchEvent(new Event('managertablevisit-updated'));
           } catch {
             // Ignore dispatch error
           }

@@ -287,6 +287,7 @@ export async function syncLocalObjectStoreToCloud(
     | 'lostFound'
     | 'menuStrategi'
     | 'menuProjection'
+    | 'managerTableVisit'
     | 'qualityAssurance'
     | 'listAsset'
     | 'competencyTest',
