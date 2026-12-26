@@ -74,6 +74,7 @@ const OBJECT_STORE_PREFIXES = new Set([
   'manpowerSchedule',
   'menuProjection',
   'managerTableVisit',
+  'guestComplaintReport',
 ]);
 
 const warnedErrors = new Set<string>();
@@ -779,7 +780,10 @@ function applyLaporanRowsToLocalCache(
           ? rawObj.storageKey
           : `${row.jenis_laporan}_${row.outlet}`;
       try {
-        if (row.jenis_laporan === 'managerTableVisit') {
+        if (
+          row.jenis_laporan === 'managerTableVisit' ||
+          row.jenis_laporan === 'guestComplaintReport'
+        ) {
           try {
             const existingRaw = localStorage.getItem(key);
             if (existingRaw) {
@@ -830,6 +834,13 @@ function applyLaporanRowsToLocalCache(
         if (row.jenis_laporan === 'managerTableVisit') {
           try {
             window.dispatchEvent(new Event('managertablevisit-updated'));
+          } catch {
+            // Ignore dispatch error
+          }
+        }
+        if (row.jenis_laporan === 'guestComplaintReport') {
+          try {
+            window.dispatchEvent(new Event('guestcomplaint-updated'));
           } catch {
             // Ignore dispatch error
           }

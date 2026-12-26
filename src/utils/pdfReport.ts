@@ -39,6 +39,10 @@ import {
   loadLostFoundItems,
 } from './lostFound';
 import {
+  formatGuestComplaintDateID,
+  loadGuestComplaintItemsForOutlets,
+} from './guestComplaintReport';
+import {
   NPD_CATEGORY_NAME,
   getEffectiveMenuCatalog,
   getMenuReportCategory,
@@ -72,6 +76,7 @@ import {
 } from './menuProjection';
 import {
   formatTableVisitDateID,
+  getTableVisitJenisDisplayLabel,
   loadManagerTableVisitItemsForOutlets,
 } from './managerTableVisit';
 
@@ -1625,7 +1630,7 @@ function appendMenuSection(
     addSectionHeading(
       state,
       `MANAGER TABLE VISIT — ${ctx.outletFilter || 'Semua Outlet'}`,
-      `Total ${items.length} Visit (Complaint: ${complaintCount} · Masukan: ${masukanCount} · Comment: ${commentCount})`,
+      `Total ${items.length} Visit (Bad Comment: ${complaintCount} · Masukan: ${masukanCount} · Good Comment: ${commentCount})`,
     );
 
     if (items.length === 0) {
@@ -1638,16 +1643,17 @@ function appendMenuSection(
       [
         [
           'No',
-          'Tanggal',
-          'Waktu',
+          'Tanggal Kunjungan',
+          'Jam Visit',
           'Outlet',
-          'Table',
-          'Jenis',
-          'Detail Keluhan',
-          'Handle By',
-          'PIC / Leader',
+          'Nomor Table',
+          'Nama Staff',
+          'Kategori',
+          'Feedback Tamu',
           'Action Plan',
-          'Status',
+          'Status Tamu',
+          'PIC',
+          'Validasi',
         ],
       ],
       items.map((it, idx) => [
@@ -1656,12 +1662,82 @@ function appendMenuSection(
         it.waktu || '-',
         it.outlet || '-',
         it.nomorTable || '-',
-        it.jenis,
-        it.detailKeluhan || '-',
         it.handleBy || '-',
-        it.picLeader || '-',
+        getTableVisitJenisDisplayLabel(it.jenis),
+        it.detailKeluhan || '-',
         it.actionPlan || '-',
+        it.statusTamu || '-',
+        it.picLeader || '-',
         it.validated ? 'Tervalidasi' : 'Draft',
+      ]),
+    );
+    return;
+  }
+
+  if (menu.id === 'guestComplaintReport') {
+    const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+    const datePredicate = (d: string) =>
+      ctx.dateRange
+        ? matchesReportDateRange(d, ctx.dateRange)
+        : ctx.dateFilter
+          ? d === ctx.dateFilter
+          : matchesReportPeriod(d, ctx.period, ctx.effectiveToday);
+    const items = loadGuestComplaintItemsForOutlets(outletsToExport).filter((it) =>
+      datePredicate(it.tanggalKunjungan),
+    );
+    const resolvedCount = items.filter((it) =>
+      (it.statusAkhirTamu || '').toLowerCase().includes('resolved'),
+    ).length;
+
+    addSectionHeading(
+      state,
+      `GUEST EXPERIENCE COMPLAINT REPORT — ${ctx.outletFilter || 'Semua Outlet'}`,
+      `Total ${items.length} Laporan (Resolved: ${resolvedCount} · Perlu Tindak Lanjut: ${items.length - resolvedCount})`,
+    );
+
+    if (items.length === 0) {
+      addSummaryLine(
+        state,
+        'Belum ada data Guest Experience Complaint Report pada periode ini.',
+      );
+      return;
+    }
+
+    renderAutoTable(
+      state,
+      [
+        [
+          'No',
+          'Tanggal & Waktu',
+          'Outlet',
+          'Sumber Keluhan',
+          'Informasi Tamu',
+          'Detail Keluhan',
+          'Kronologi Kejadian',
+          'Hasil Investigasi & Analisa',
+          'Action Plan',
+          'Langkah Preventif',
+          'Status Akhir Tamu',
+        ],
+      ],
+      items.map((it, idx) => [
+        idx + 1,
+        `${formatGuestComplaintDateID(it.tanggalKunjungan)}${it.waktuKunjungan ? ` · ${it.waktuKunjungan}` : ''}`,
+        it.outlet || '-',
+        it.sumberKeluhan || '-',
+        [
+          it.namaTamu || '-',
+          it.nomorTelepon ? `Telp: ${it.nomorTelepon}` : '',
+          it.jumlahTamu ? `${it.jumlahTamu} Tamu` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+        it.detailKeluhan || '-',
+        it.kronologiKejadian || '-',
+        it.hasilInvestigasi || '-',
+        it.actionPlan || '-',
+        it.langkahPreventif || '-',
+        it.statusAkhirTamu || '-',
       ]),
     );
     return;
@@ -2337,7 +2413,22 @@ function populateAllMenusReportState(
         idx + 1,
         m.label,
         `${items.length} Visit`,
-        `C: ${complaintCount} · M: ${masukanCount} · K: ${commentCount}`,
+        `Bad: ${complaintCount} · Masukan: ${masukanCount} · Good: ${commentCount}`,
+      ];
+    }
+    if (m.id === 'guestComplaintReport') {
+      const outlets = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+      const items = loadGuestComplaintItemsForOutlets(outlets).filter((it) =>
+        matchesReportDateRange(it.tanggalKunjungan, monthRange),
+      );
+      const resolvedCount = items.filter((it) =>
+        (it.statusAkhirTamu || '').toLowerCase().includes('resolved'),
+      ).length;
+      return [
+        idx + 1,
+        m.label,
+        `${items.length} Laporan`,
+        `Resolved: ${resolvedCount} · Follow-Up: ${items.length - resolvedCount}`,
       ];
     }
     if (m.id === 'qualityAssurance') {

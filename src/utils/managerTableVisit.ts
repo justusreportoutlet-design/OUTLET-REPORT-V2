@@ -19,9 +19,10 @@ export interface ManagerTableVisitItem {
   nomorTable: string;
   jenis: TableVisitJenis;
   detailKeluhan: string;
-  handleBy: string;
-  picLeader: string;
-  actionPlan: string;
+  handleBy: string; // Nama Staff (yang melakukan visit)
+  picLeader: string; // PIC
+  actionPlan: string; // Action Plan (apabila ada Bad Comment)
+  statusTamu?: string; // Status Tamu
   validated?: boolean;
   validatedAt?: number;
   createdAt: number;
@@ -29,6 +30,13 @@ export interface ManagerTableVisitItem {
   submittedByName?: string;
   submittedByRole?: string;
 }
+
+export const TABLE_VISIT_STATUS_TAMU_OPTIONS: readonly string[] = [
+  'Puas',
+  'Biasa / Netral',
+  'Kurang Puas',
+  'Perlu Follow-Up',
+];
 
 interface ManagerTableVisitStorePayload {
   items: ManagerTableVisitItem[];
@@ -60,13 +68,45 @@ export function getManagerTableVisitStorageKey(outlet: string): string {
 
 export function normalizeTableVisitJenis(raw?: unknown): TableVisitJenis {
   const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  if (val.includes('complaint') || val.includes('komplain') || val.includes('keluhan')) {
+  if (
+    val.includes('complaint') ||
+    val.includes('komplain') ||
+    val.includes('keluhan') ||
+    val.includes('bad')
+  ) {
     return 'Complaint';
   }
   if (val.includes('masukan') || val.includes('saran') || val.includes('suggest')) {
     return 'Masukan';
   }
   return 'Comment';
+}
+
+export function getTableVisitJenisDisplayLabel(jenis: TableVisitJenis): string {
+  switch (jenis) {
+    case 'Complaint':
+      return 'Bad Comment';
+    case 'Masukan':
+      return 'Masukan';
+    case 'Comment':
+    default:
+      return 'Good Comment';
+  }
+}
+
+export function getTableVisitStatusTamuBadgeClasses(status?: string): string {
+  const s = (status ?? '').trim().toLowerCase();
+  if (!s) return 'border-slate-200 bg-slate-50 text-slate-500';
+  if (s.includes('tidak puas') || s.includes('kurang puas') || s.includes('escalat')) {
+    return 'border-rose-200 bg-rose-50 text-rose-700';
+  }
+  if (s.includes('follow')) {
+    return 'border-amber-200 bg-amber-50 text-amber-800';
+  }
+  if (s.includes('puas') || s.includes('resolved')) {
+    return 'border-emerald-200 bg-emerald-50 text-emerald-700';
+  }
+  return 'border-sky-200 bg-sky-50 text-sky-700';
 }
 
 export function getTableVisitJenisBadgeClasses(jenis: TableVisitJenis): string {
@@ -111,6 +151,7 @@ function sanitizeItem(raw: Partial<ManagerTableVisitItem>, fallbackOutlet: strin
     handleBy: String(raw.handleBy ?? '').trim(),
     picLeader: String(raw.picLeader ?? '').trim(),
     actionPlan: String(raw.actionPlan ?? '').trim(),
+    statusTamu: String(raw.statusTamu ?? '').trim(),
     validated: Boolean(raw.validated),
     ...(raw.validatedAt ? { validatedAt: Number(raw.validatedAt) || undefined } : {}),
     createdAt: Number(raw.createdAt) || Date.now(),
@@ -130,17 +171,21 @@ export function getManagerTableVisitMissingFields(input: {
   handleBy?: string;
   picLeader?: string;
   actionPlan?: string;
+  statusTamu?: string;
 }): string[] {
   const missing: string[] = [];
   if (!normalizeOutlet(input.outlet)) missing.push('Nama Outlet');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test((input.tanggal ?? '').trim())) missing.push('Tanggal');
-  if (!(input.waktu ?? '').trim()) missing.push('Waktu');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test((input.tanggal ?? '').trim())) missing.push('Tanggal Kunjungan');
+  if (!(input.waktu ?? '').trim()) missing.push('Jam Visit');
   if (!(input.nomorTable ?? '').trim()) missing.push('Nomor Table');
-  if (!(input.jenis ?? '').trim()) missing.push('Jenis');
-  if (!(input.detailKeluhan ?? '').trim()) missing.push('Detail Keluhan / Masukan / Comment');
-  if (!(input.handleBy ?? '').trim()) missing.push('Handle By');
-  if (!(input.picLeader ?? '').trim()) missing.push('PIC / Leader');
-  if (!(input.actionPlan ?? '').trim()) missing.push('Action Plan');
+  if (!(input.handleBy ?? '').trim()) missing.push('Nama Staff');
+  if (!(input.detailKeluhan ?? '').trim()) missing.push('Feedback Tamu');
+  const normalizedJenis = normalizeTableVisitJenis(input.jenis);
+  if (normalizedJenis === 'Complaint' && !(input.actionPlan ?? '').trim()) {
+    missing.push('Action Plan (wajib untuk Bad Comment)');
+  }
+  if (!(input.statusTamu ?? '').trim()) missing.push('Status Tamu');
+  if (!(input.picLeader ?? '').trim()) missing.push('PIC');
   return missing;
 }
 
@@ -217,6 +262,7 @@ export function addManagerTableVisitItem(
     handleBy: string;
     picLeader: string;
     actionPlan: string;
+    statusTamu?: string;
     validated?: boolean;
   },
 ): ManagerTableVisitItem | null {
@@ -236,6 +282,7 @@ export function addManagerTableVisitItem(
     handleBy: input.handleBy.trim(),
     picLeader: input.picLeader.trim(),
     actionPlan: input.actionPlan.trim(),
+    statusTamu: (input.statusTamu ?? '').trim(),
     validated: isValidated,
     ...(isValidated ? { validatedAt: now } : {}),
     createdAt: now,
@@ -260,6 +307,7 @@ export function updateManagerTableVisitItem(
     handleBy: string;
     picLeader: string;
     actionPlan: string;
+    statusTamu?: string;
     validated?: boolean;
   },
 ): boolean {
@@ -283,6 +331,7 @@ export function updateManagerTableVisitItem(
       handleBy: updates.handleBy.trim(),
       picLeader: updates.picLeader.trim(),
       actionPlan: updates.actionPlan.trim(),
+      statusTamu: updates.statusTamu !== undefined ? updates.statusTamu.trim() : (it.statusTamu ?? ''),
       validated: nextValidated,
       ...(nextValidated
         ? { validatedAt: it.validatedAt || now }
@@ -312,6 +361,7 @@ export function validateManagerTableVisitItem(outlet: string, id: string): boole
     handleBy: target.handleBy,
     picLeader: target.picLeader,
     actionPlan: target.actionPlan,
+    statusTamu: target.statusTamu,
     validated: true,
   });
 }
@@ -385,17 +435,18 @@ export function buildManagerTableVisitWaText(
   const lines: string[] = [
     '*MANAGER TABLE VISIT REPORT*',
     `Outlet: *${outletLabel}*`,
-    `Tanggal: ${group.label}`,
-    `Total: *${group.items.length}* (Complaint: ${group.complaintCount} | Masukan: ${group.masukanCount} | Comment: ${group.commentCount})`,
+    `Tanggal Kunjungan: ${group.label}`,
+    `Total: *${group.items.length}* (Bad Comment: ${group.complaintCount} | Masukan: ${group.masukanCount} | Good Comment: ${group.commentCount})`,
     '',
   ];
   group.items.forEach((it, idx) => {
     lines.push(
-      `${idx + 1}. *[${it.jenis}]* Table *${it.nomorTable || '-'}*${it.waktu ? ` (${it.waktu})` : ''} — ${it.validated ? 'Tervalidasi' : 'Draft'}`,
-      `   • Detail: ${it.detailKeluhan || '-'}`,
-      `   • Handle By: ${it.handleBy || '-'}`,
-      `   • PIC / Leader: ${it.picLeader || '-'}`,
+      `${idx + 1}. *[${getTableVisitJenisDisplayLabel(it.jenis)}]* Table *${it.nomorTable || '-'}*${it.waktu ? ` (${it.waktu})` : ''} — ${it.validated ? 'Tervalidasi' : 'Draft'}`,
+      `   • Nama Staff: ${it.handleBy || '-'}`,
+      `   • Feedback Tamu: ${it.detailKeluhan || '-'}`,
       `   • Action Plan: ${it.actionPlan || '-'}`,
+      `   • Status Tamu: ${it.statusTamu || '-'}`,
+      `   • PIC: ${it.picLeader || '-'}`,
       '',
     );
   });

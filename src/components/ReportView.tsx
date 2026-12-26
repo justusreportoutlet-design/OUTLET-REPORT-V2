@@ -87,6 +87,7 @@ import {
 import { MenuStrategiSection } from './MenuStrategiSection';
 import { MenuProjectionSection } from './MenuProjectionSection';
 import { ManagerTableVisitSection } from './ManagerTableVisitSection';
+import { GuestComplaintReportSection } from './GuestComplaintReportSection';
 import { PettyCashDailyTableBox } from './PettyCashDailyTableBox';
 import { CompetencyTestSection } from './CompetencyTestSection';
 import { QualityAssuranceSection } from './QualityAssuranceSection';
@@ -363,6 +364,7 @@ export function ReportView({
   const isListAsset = menu.id === 'listAsset';
   const isCompetencyTest = menu.id === 'competencyTest';
   const isManagerTableVisit = menu.id === 'managerTableVisit';
+  const isGuestComplaintReport = menu.id === 'guestComplaintReport';
   const isReservasi = menu.id === 'reservasi';
 
   const scopedMenuRecords = useMemo(() => {
@@ -1832,6 +1834,7 @@ export function ReportView({
       isListAsset ||
       isCompetencyTest ||
       isManagerTableVisit ||
+      isGuestComplaintReport ||
       isMtdBudgetMenu ||
       isReservasi
     ) {
@@ -1991,6 +1994,7 @@ export function ReportView({
     isListAsset,
     isCompetencyTest,
     isManagerTableVisit,
+    isGuestComplaintReport,
     isMtdBudgetMenu,
     isReservasi,
     effectiveToday,
@@ -4810,6 +4814,19 @@ export function ReportView({
           </div>
         )}
 
+        {isGuestComplaintReport && (
+          <div className="mb-5">
+            <GuestComplaintReportSection
+              outlet={outletFilter}
+              date={dateFilter}
+              mode="report"
+              editable={Boolean(!lockedOutlet || !outletFilter || outletFilter === lockedOutlet)}
+              dateRange={dateRange}
+              onDataChange={onDataChange}
+            />
+          </div>
+        )}
+
         {isQualityAssurance && (
           <div className="mb-5">
             <QualityAssuranceSection
@@ -5514,6 +5531,7 @@ export function ReportView({
           isListAsset ||
           isCompetencyTest ||
           isManagerTableVisit ||
+          isGuestComplaintReport ||
           isMtdBudgetMenu ? (
           filteredRecords.length > 0 ? (
             <div className="space-y-3">

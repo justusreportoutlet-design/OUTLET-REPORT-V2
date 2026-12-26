@@ -30,6 +30,7 @@ import { ManpowerTableSection } from './ManpowerTableSection';
 import { MenuStrategiSection } from './MenuStrategiSection';
 import { MenuProjectionSection } from './MenuProjectionSection';
 import { ManagerTableVisitSection } from './ManagerTableVisitSection';
+import { GuestComplaintReportSection } from './GuestComplaintReportSection';
 import { MtdBudgetMenuFields } from './MtdBudgetMenuFields';
 import { QualityAssuranceSection } from './QualityAssuranceSection';
 import { CompetencyTestSection } from './CompetencyTestSection';
@@ -890,7 +891,8 @@ export function FormDetailView({
             menu.id === 'qualityAssurance' ||
             menu.id === 'listAsset' ||
             menu.id === 'competencyTest' ||
-            menu.id === 'managerTableVisit'
+            menu.id === 'managerTableVisit' ||
+            menu.id === 'guestComplaintReport'
               ? ''
               : 'sm:grid-cols-2'
           }`}
@@ -972,7 +974,8 @@ export function FormDetailView({
             menu.id !== 'qualityAssurance' &&
             menu.id !== 'listAsset' &&
             menu.id !== 'competencyTest' &&
-            menu.id !== 'managerTableVisit' && (
+            menu.id !== 'managerTableVisit' &&
+            menu.id !== 'guestComplaintReport' && (
             <div>
               <label
                 htmlFor="date-input"
@@ -1163,6 +1166,14 @@ export function FormDetailView({
             editable
             onDataChange={onDataChange}
           />
+        ) : menu.id === 'guestComplaintReport' ? (
+          <GuestComplaintReportSection
+            outlet={outlet || lockedOutlet}
+            date={date}
+            mode="input"
+            editable
+            onDataChange={onDataChange}
+          />
         ) : menu.id === 'customerSatisfaction' ||
           menu.id === 'cityLedger' ||
           menu.id === 'complimentary' ? (
@@ -1279,6 +1290,7 @@ export function FormDetailView({
           menu.id !== 'listAsset' &&
           menu.id !== 'competencyTest' &&
           menu.id !== 'managerTableVisit' &&
+          menu.id !== 'guestComplaintReport' &&
           menu.id !== 'googleReview' && (
           <div className="mt-7 space-y-4 border-t border-slate-100 pt-5">
             {reservasiConflictWarning && reservasiConflictWarning.length > 0 && (() => {

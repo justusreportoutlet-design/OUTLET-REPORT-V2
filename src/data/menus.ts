@@ -474,4 +474,12 @@ export const MENUS: MenuDefinition[] = [
     type: 'fields',
     fields: [],
   },
+  {
+    id: 'guestComplaintReport',
+    label: 'GUEST EXPERIENCE COMPLAINT REPORT',
+    icon: 'alert',
+    accentColor: '#E11D48',
+    type: 'fields',
+    fields: [],
+  },
 ];

@@ -288,6 +288,7 @@ export async function syncLocalObjectStoreToCloud(
     | 'menuStrategi'
     | 'menuProjection'
     | 'managerTableVisit'
+    | 'guestComplaintReport'
     | 'qualityAssurance'
     | 'listAsset'
     | 'competencyTest',

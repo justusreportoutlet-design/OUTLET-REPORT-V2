@@ -21,6 +21,8 @@ import {
   buildManagerTableVisitWaText,
   formatTableVisitDateID,
   getTableVisitJenisBadgeClasses,
+  getTableVisitJenisDisplayLabel,
+  getTableVisitStatusTamuBadgeClasses,
   groupManagerTableVisitsByDate,
   loadManagerTableVisitItemsForOutlets,
   type TableVisitJenis,
@@ -194,12 +196,12 @@ export function DashboardManagerTableVisitSection({
         </div>
         <div className="rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-2.5">
           <p className="text-[10px] font-extrabold tracking-wide text-rose-700 uppercase">
-            Complaint
+            Bad Comment
           </p>
           <p className="mt-0.5 font-mono text-lg font-black text-rose-700 tabular-nums">
             {visitData.complaint}
           </p>
-          <p className="text-[10px] font-medium text-rose-600/80">Perlu tindak lanjut</p>
+          <p className="text-[10px] font-medium text-rose-600/80">Perlu Action Plan</p>
         </div>
         <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2.5">
           <p className="text-[10px] font-extrabold tracking-wide text-amber-700 uppercase">
@@ -212,12 +214,12 @@ export function DashboardManagerTableVisitSection({
         </div>
         <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2.5">
           <p className="text-[10px] font-extrabold tracking-wide text-sky-700 uppercase">
-            Comment
+            Good Comment
           </p>
           <p className="mt-0.5 font-mono text-lg font-black text-sky-800 tabular-nums">
             {visitData.comment}
           </p>
-          <p className="text-[10px] font-medium text-sky-700/80">Apresiasi / catatan</p>
+          <p className="text-[10px] font-medium text-sky-700/80">Apresiasi tamu</p>
         </div>
       </div>
 
@@ -235,7 +237,7 @@ export function DashboardManagerTableVisitSection({
                   : 'bg-[#F4F5F9] text-slate-600 hover:bg-slate-200'
               }`}
             >
-              {opt === 'ALL' ? 'Semua' : opt}
+              {opt === 'ALL' ? 'Semua' : getTableVisitJenisDisplayLabel(opt)}
             </button>
           ))}
         </div>
@@ -273,15 +275,16 @@ export function DashboardManagerTableVisitSection({
           <table className="w-full min-w-[780px] border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-[10px] font-extrabold tracking-wide text-slate-600 uppercase">
-                <th className="px-3 py-2 text-left">Tanggal & Waktu</th>
+                <th className="px-3 py-2 text-left">Tanggal & Jam Visit</th>
                 {isAllOutlets && <th className="px-3 py-2 text-left">Outlet</th>}
-                <th className="px-3 py-2 text-left">Table</th>
-                <th className="px-3 py-2 text-center">Jenis</th>
-                <th className="px-3 py-2 text-left">Detail Keluhan / Masukan</th>
-                <th className="px-3 py-2 text-left">Handle By</th>
-                <th className="px-3 py-2 text-left">PIC / Leader</th>
+                <th className="px-3 py-2 text-left">Nomor Table</th>
+                <th className="px-3 py-2 text-left">Nama Staff</th>
+                <th className="px-3 py-2 text-center">Kategori</th>
+                <th className="px-3 py-2 text-left">Feedback Tamu</th>
                 <th className="px-3 py-2 text-left">Action Plan</th>
-                <th className="px-3 py-2 text-center">Status</th>
+                <th className="px-3 py-2 text-center">Status Tamu</th>
+                <th className="px-3 py-2 text-left">PIC</th>
+                <th className="px-3 py-2 text-center">Validasi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -301,26 +304,39 @@ export function DashboardManagerTableVisitSection({
                   <td className="px-3 py-2 font-extrabold text-[#1E2A8A] whitespace-nowrap">
                     {item.nomorTable || '-'}
                   </td>
+                  <td className="px-3 py-2 font-semibold text-slate-700 whitespace-nowrap">
+                    {item.handleBy || '-'}
+                  </td>
                   <td className="px-3 py-2 text-center whitespace-nowrap">
                     <span
                       className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${getTableVisitJenisBadgeClasses(
                         item.jenis,
                       )}`}
                     >
-                      {item.jenis}
+                      {getTableVisitJenisDisplayLabel(item.jenis)}
                     </span>
                   </td>
                   <td className="max-w-[240px] px-3 py-2 whitespace-pre-wrap text-slate-800">
                     {item.detailKeluhan || '-'}
                   </td>
-                  <td className="px-3 py-2 font-semibold text-slate-700 whitespace-nowrap">
-                    {item.handleBy || '-'}
+                  <td className="max-w-[220px] px-3 py-2 whitespace-pre-wrap text-slate-700">
+                    {item.actionPlan || '-'}
+                  </td>
+                  <td className="px-3 py-2 text-center whitespace-nowrap">
+                    {item.statusTamu ? (
+                      <span
+                        className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${getTableVisitStatusTamuBadgeClasses(
+                          item.statusTamu,
+                        )}`}
+                      >
+                        {item.statusTamu}
+                      </span>
+                    ) : (
+                      <span className="text-slate-400">-</span>
+                    )}
                   </td>
                   <td className="px-3 py-2 font-semibold text-[#1E2A8A] whitespace-nowrap">
                     {item.picLeader || '-'}
-                  </td>
-                  <td className="max-w-[220px] px-3 py-2 whitespace-pre-wrap text-slate-700">
-                    {item.actionPlan || '-'}
                   </td>
                   <td className="px-3 py-2 text-center whitespace-nowrap">
                     {item.validated ? (
