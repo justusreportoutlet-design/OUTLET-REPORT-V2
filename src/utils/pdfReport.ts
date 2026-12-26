@@ -1688,11 +1688,12 @@ function appendMenuSection(
     const resolvedCount = items.filter((it) =>
       (it.statusAkhirTamu || '').toLowerCase().includes('resolved'),
     ).length;
+    const completedCount = items.filter((it) => Boolean(it.validated)).length;
 
     addSectionHeading(
       state,
       `GUEST EXPERIENCE COMPLAINT REPORT — ${ctx.outletFilter || 'Semua Outlet'}`,
-      `Total ${items.length} Laporan (Resolved: ${resolvedCount} · Perlu Tindak Lanjut: ${items.length - resolvedCount})`,
+      `Total ${items.length} Laporan (Selesai: ${completedCount} · Draft: ${items.length - completedCount} · Resolved: ${resolvedCount})`,
     );
 
     if (items.length === 0) {
@@ -1718,6 +1719,7 @@ function appendMenuSection(
           'Action Plan',
           'Langkah Preventif',
           'Status Akhir Tamu',
+          'Status Laporan',
         ],
       ],
       items.map((it, idx) => [
@@ -1727,6 +1729,7 @@ function appendMenuSection(
         it.sumberKeluhan || '-',
         [
           it.namaTamu || '-',
+          it.nomorTable ? `Table: ${it.nomorTable}` : '',
           it.nomorTelepon ? `Telp: ${it.nomorTelepon}` : '',
           it.jumlahTamu ? `${it.jumlahTamu} Tamu` : '',
         ]
@@ -1738,6 +1741,7 @@ function appendMenuSection(
         it.actionPlan || '-',
         it.langkahPreventif || '-',
         it.statusAkhirTamu || '-',
+        it.validated ? 'Selesai' : 'Draft',
       ]),
     );
     return;
@@ -2424,11 +2428,12 @@ function populateAllMenusReportState(
       const resolvedCount = items.filter((it) =>
         (it.statusAkhirTamu || '').toLowerCase().includes('resolved'),
       ).length;
+      const completedCount = items.filter((it) => Boolean(it.validated)).length;
       return [
         idx + 1,
         m.label,
         `${items.length} Laporan`,
-        `Resolved: ${resolvedCount} · Follow-Up: ${items.length - resolvedCount}`,
+        `Selesai: ${completedCount} · Draft: ${items.length - completedCount} · Resolved: ${resolvedCount}`,
       ];
     }
     if (m.id === 'qualityAssurance') {

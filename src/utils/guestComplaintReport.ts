@@ -26,6 +26,7 @@ export interface GuestComplaintItem {
   sumberKeluhan: string;
   // 1. Informasi Tamu
   namaTamu: string;
+  nomorTable: string;
   nomorTelepon: string;
   tanggalKunjungan: string; // YYYY-MM-DD
   waktuKunjungan: string; // HH:mm
@@ -37,6 +38,8 @@ export interface GuestComplaintItem {
   actionPlan: string;
   langkahPreventif: string;
   statusAkhirTamu: string;
+  validated?: boolean;
+  validatedAt?: number;
   createdAt: number;
   updatedAt: number;
   submittedByName?: string;
@@ -111,6 +114,7 @@ function sanitizeComplaintItem(
     outlet,
     sumberKeluhan: String(raw.sumberKeluhan ?? '').trim(),
     namaTamu: String(raw.namaTamu ?? '').trim(),
+    nomorTable: String(raw.nomorTable ?? '').trim(),
     nomorTelepon: String(raw.nomorTelepon ?? '').trim(),
     tanggalKunjungan,
     waktuKunjungan: String(raw.waktuKunjungan ?? '').trim(),
@@ -121,11 +125,47 @@ function sanitizeComplaintItem(
     actionPlan: String(raw.actionPlan ?? '').trim(),
     langkahPreventif: String(raw.langkahPreventif ?? '').trim(),
     statusAkhirTamu: String(raw.statusAkhirTamu ?? '').trim(),
+    validated: Boolean(raw.validated),
+    ...(raw.validatedAt ? { validatedAt: Number(raw.validatedAt) || undefined } : {}),
     createdAt: Number(raw.createdAt) || Date.now(),
     updatedAt: Number(raw.updatedAt) || Date.now(),
     ...(raw.submittedByName ? { submittedByName: String(raw.submittedByName).trim() } : {}),
     ...(raw.submittedByRole ? { submittedByRole: String(raw.submittedByRole).trim() } : {}),
   };
+}
+
+export function getGuestComplaintMissingFields(input: {
+  outlet?: string;
+  sumberKeluhan?: string;
+  namaTamu?: string;
+  nomorTable?: string;
+  tanggalKunjungan?: string;
+  waktuKunjungan?: string;
+  jumlahTamu?: string;
+  detailKeluhan?: string;
+  kronologiKejadian?: string;
+  hasilInvestigasi?: string;
+  actionPlan?: string;
+  langkahPreventif?: string;
+  statusAkhirTamu?: string;
+}): string[] {
+  const missing: string[] = [];
+  if (!normalizeOutlet(input.outlet)) missing.push('Outlet');
+  if (!(input.sumberKeluhan ?? '').trim()) missing.push('Sumber Keluhan');
+  if (!(input.namaTamu ?? '').trim()) missing.push('Nama Tamu');
+  if (!(input.nomorTable ?? '').trim()) missing.push('Nomor Table');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test((input.tanggalKunjungan ?? '').trim())) {
+    missing.push('Tanggal Kunjungan');
+  }
+  if (!(input.waktuKunjungan ?? '').trim()) missing.push('Waktu Kunjungan');
+  if (!(input.jumlahTamu ?? '').trim()) missing.push('Jumlah Tamu');
+  if (!(input.detailKeluhan ?? '').trim()) missing.push('Detail Keluhan');
+  if (!(input.kronologiKejadian ?? '').trim()) missing.push('Kronologi Kejadian');
+  if (!(input.hasilInvestigasi ?? '').trim()) missing.push('Hasil Investigasi & Analisa');
+  if (!(input.actionPlan ?? '').trim()) missing.push('Action Plan');
+  if (!(input.langkahPreventif ?? '').trim()) missing.push('Langkah Preventif');
+  if (!(input.statusAkhirTamu ?? '').trim()) missing.push('Status Akhir Tamu');
+  return missing;
 }
 
 export function loadGuestComplaintItems(outlet?: string): GuestComplaintItem[] {
@@ -189,7 +229,7 @@ function saveGuestComplaintItems(outlet: string, items: GuestComplaintItem[]): v
 
 export type GuestComplaintInput = Omit<
   GuestComplaintItem,
-  'id' | 'outlet' | 'createdAt' | 'updatedAt' | 'submittedByName' | 'submittedByRole'
+  'id' | 'outlet' | 'createdAt' | 'updatedAt' | 'validatedAt' | 'submittedByName' | 'submittedByRole'
 >;
 
 export function addGuestComplaintItem(
@@ -200,11 +240,13 @@ export function addGuestComplaintItem(
   if (!cleanOutlet) return null;
   const now = Date.now();
   const user = getActiveSessionUser();
+  const isValidated = Boolean(input.validated);
   const item: GuestComplaintItem = {
     id: `gecr_${now}_${Math.random().toString(36).slice(2, 8)}`,
     outlet: cleanOutlet,
     sumberKeluhan: input.sumberKeluhan.trim(),
     namaTamu: input.namaTamu.trim(),
+    nomorTable: input.nomorTable.trim(),
     nomorTelepon: input.nomorTelepon.trim(),
     tanggalKunjungan: input.tanggalKunjungan.trim() || getTodayDateISO(),
     waktuKunjungan: input.waktuKunjungan.trim(),
@@ -215,6 +257,8 @@ export function addGuestComplaintItem(
     actionPlan: input.actionPlan.trim(),
     langkahPreventif: input.langkahPreventif.trim(),
     statusAkhirTamu: input.statusAkhirTamu.trim(),
+    validated: isValidated,
+    ...(isValidated ? { validatedAt: now } : {}),
     createdAt: now,
     updatedAt: now,
     ...(user.name ? { submittedByName: user.name } : {}),
@@ -233,14 +277,18 @@ export function updateGuestComplaintItem(
   const cleanOutlet = normalizeOutlet(outlet);
   if (!cleanOutlet || !id) return false;
   const current = loadGuestComplaintItems(cleanOutlet);
+  const now = Date.now();
   let found = false;
   const next = current.map((it) => {
     if (it.id !== id) return it;
     found = true;
+    const nextValidated =
+      updates.validated !== undefined ? Boolean(updates.validated) : Boolean(it.validated);
     return {
       ...it,
       sumberKeluhan: updates.sumberKeluhan.trim(),
       namaTamu: updates.namaTamu.trim(),
+      nomorTable: updates.nomorTable.trim(),
       nomorTelepon: updates.nomorTelepon.trim(),
       tanggalKunjungan: updates.tanggalKunjungan.trim() || it.tanggalKunjungan,
       waktuKunjungan: updates.waktuKunjungan.trim(),
@@ -251,12 +299,41 @@ export function updateGuestComplaintItem(
       actionPlan: updates.actionPlan.trim(),
       langkahPreventif: updates.langkahPreventif.trim(),
       statusAkhirTamu: updates.statusAkhirTamu.trim(),
-      updatedAt: Date.now(),
+      validated: nextValidated,
+      ...(nextValidated
+        ? { validatedAt: it.validatedAt || now }
+        : { validatedAt: undefined }),
+      updatedAt: now,
     };
   });
   if (!found) return false;
   saveGuestComplaintItems(cleanOutlet, next);
   return true;
+}
+
+export function validateGuestComplaintItem(outlet: string, id: string): boolean {
+  const cleanOutlet = normalizeOutlet(outlet);
+  if (!cleanOutlet || !id) return false;
+  const current = loadGuestComplaintItems(cleanOutlet);
+  const target = current.find((it) => it.id === id);
+  if (!target) return false;
+  if (getGuestComplaintMissingFields(target).length > 0) return false;
+  return updateGuestComplaintItem(cleanOutlet, id, {
+    sumberKeluhan: target.sumberKeluhan,
+    namaTamu: target.namaTamu,
+    nomorTable: target.nomorTable,
+    nomorTelepon: target.nomorTelepon,
+    tanggalKunjungan: target.tanggalKunjungan,
+    waktuKunjungan: target.waktuKunjungan,
+    jumlahTamu: target.jumlahTamu,
+    detailKeluhan: target.detailKeluhan,
+    kronologiKejadian: target.kronologiKejadian,
+    hasilInvestigasi: target.hasilInvestigasi,
+    actionPlan: target.actionPlan,
+    langkahPreventif: target.langkahPreventif,
+    statusAkhirTamu: target.statusAkhirTamu,
+    validated: true,
+  });
 }
 
 export function deleteGuestComplaintItem(outlet: string, id: string): boolean {
@@ -300,10 +377,12 @@ export function buildGuestComplaintWaText(item: GuestComplaintItem): string {
     '',
     `Outlet : ${item.outlet || '-'}`,
     `Sumber Keluhan : ${item.sumberKeluhan || '-'}`,
+    `Status Laporan : ${item.validated ? 'SELESAI / TERVALIDASI' : 'DRAFT'}`,
     '',
     '*1. INFORMASI TAMU*',
     '',
     `- Nama Tamu: ${item.namaTamu || '-'}`,
+    `- Nomor Table : ${item.nomorTable || '-'}`,
     `- Nomor Telepon : ${item.nomorTelepon || '-'}`,
     `- Tanggal Kunjungan : ${item.tanggalKunjungan ? formatGuestComplaintDateID(item.tanggalKunjungan) : '-'}`,
     `- Waktu Kunjungan : ${item.waktuKunjungan || '-'}`,

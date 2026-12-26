@@ -35,11 +35,13 @@ import {
   buildGuestComplaintWaText,
   deleteGuestComplaintItem,
   formatGuestComplaintDateID,
+  getGuestComplaintMissingFields,
   getGuestComplaintStatusBadgeClasses,
   groupGuestComplaintsByDate,
   loadGuestComplaintItems,
   loadGuestComplaintItemsForOutlets,
   updateGuestComplaintItem,
+  validateGuestComplaintItem,
   type GuestComplaintItem,
 } from '../utils/guestComplaintReport';
 import { copyPlainTextSyncOrAsync } from '../utils/reservasiImageExport';
@@ -81,6 +83,7 @@ export function GuestComplaintReportSection({
 
   const inputDateRef = useRef<HTMLInputElement>(null);
   const reportDateRef = useRef<HTMLInputElement>(null);
+  const activeDraftRef = useRef<{ id: string; outlet: string } | null>(null);
 
   const [revision, setRevision] = useState(0);
   const [innerTab, setInnerTab] = useState<'input' | 'report'>(
@@ -93,6 +96,7 @@ export function GuestComplaintReportSection({
   );
   const [sumberKeluhan, setSumberKeluhan] = useState('');
   const [namaTamu, setNamaTamu] = useState('');
+  const [nomorTable, setNomorTable] = useState('');
   const [nomorTelepon, setNomorTelepon] = useState('');
   const [tanggalKunjungan, setTanggalKunjungan] = useState(defaultDate);
   const [waktuKunjungan, setWaktuKunjungan] = useState<string>(() => getCurrentTimeHHMM());
@@ -108,6 +112,7 @@ export function GuestComplaintReportSection({
     id: string;
     outlet: string;
   } | null>(null);
+  const [autoSavedAt, setAutoSavedAt] = useState<number | null>(null);
   const [formNotice, setFormNotice] = useState<{
     tone: 'success' | 'error';
     text: string;
@@ -200,7 +205,7 @@ export function GuestComplaintReportSection({
         }
       }
       if (!q) return true;
-      const hay = `${it.outlet} ${it.sumberKeluhan} ${it.namaTamu} ${it.nomorTelepon} ${it.tanggalKunjungan} ${it.detailKeluhan} ${it.kronologiKejadian} ${it.hasilInvestigasi} ${it.actionPlan} ${it.langkahPreventif} ${it.statusAkhirTamu}`.toLowerCase();
+      const hay = `${it.outlet} ${it.sumberKeluhan} ${it.namaTamu} ${it.nomorTable} ${it.nomorTelepon} ${it.tanggalKunjungan} ${it.detailKeluhan} ${it.kronologiKejadian} ${it.hasilInvestigasi} ${it.actionPlan} ${it.langkahPreventif} ${it.statusAkhirTamu}`.toLowerCase();
       return hay.includes(q);
     });
   }, [allItems, reportDateFilter, isDateRangeApplied, dateRange, statusFilter, searchQuery]);
@@ -214,14 +219,101 @@ export function GuestComplaintReportSection({
     let resolved = 0;
     let followUp = 0;
     let escalated = 0;
+    let validated = 0;
     for (const it of filteredItems) {
       const s = (it.statusAkhirTamu || '').toLowerCase();
       if (s.includes('tidak puas') || s.includes('escalat')) escalated += 1;
       else if (s.includes('follow')) followUp += 1;
       else if (s.includes('puas') || s.includes('resolved')) resolved += 1;
+      if (it.validated) validated += 1;
     }
-    return { total: filteredItems.length, resolved, followUp, escalated };
+    return {
+      total: filteredItems.length,
+      resolved,
+      followUp,
+      escalated,
+      validated,
+      draft: filteredItems.length - validated,
+    };
   }, [filteredItems]);
+
+  // Auto-save new report entries as Draft while typing so data is never lost
+  // and the Submit button strictly marks that the report is complete & validated.
+  useEffect(() => {
+    if (!editable || editingItem) return;
+    const targetOutlet = isAllOutlets ? selectedFormOutlet.trim() : normalizedOutlet;
+    if (!targetOutlet) return;
+    const hasContent = Boolean(
+      namaTamu.trim() ||
+        nomorTable.trim() ||
+        detailKeluhan.trim() ||
+        kronologiKejadian.trim() ||
+        hasilInvestigasi.trim() ||
+        actionPlan.trim() ||
+        langkahPreventif.trim(),
+    );
+    if (!hasContent) return;
+
+    const timer = window.setTimeout(() => {
+      const cleanTanggal = tanggalKunjungan.trim() || getTodayDateISO();
+      const draftPayload = {
+        sumberKeluhan,
+        namaTamu,
+        nomorTable,
+        nomorTelepon,
+        tanggalKunjungan: cleanTanggal,
+        waktuKunjungan,
+        jumlahTamu,
+        detailKeluhan,
+        kronologiKejadian,
+        hasilInvestigasi,
+        actionPlan,
+        langkahPreventif,
+        statusAkhirTamu,
+        validated: false,
+      };
+      const draft = activeDraftRef.current;
+      if (draft && draft.outlet === targetOutlet) {
+        const ok = updateGuestComplaintItem(draft.outlet, draft.id, draftPayload);
+        if (ok) {
+          setAutoSavedAt(Date.now());
+          reload();
+          onDataChange?.();
+          return;
+        }
+      }
+      const created = addGuestComplaintItem(targetOutlet, draftPayload);
+      if (created) {
+        activeDraftRef.current = { id: created.id, outlet: created.outlet };
+        setAutoSavedAt(Date.now());
+        reload();
+        onDataChange?.();
+      }
+    }, 500);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    editable,
+    editingItem,
+    isAllOutlets,
+    selectedFormOutlet,
+    normalizedOutlet,
+    sumberKeluhan,
+    namaTamu,
+    nomorTable,
+    nomorTelepon,
+    tanggalKunjungan,
+    waktuKunjungan,
+    jumlahTamu,
+    detailKeluhan,
+    kronologiKejadian,
+    hasilInvestigasi,
+    actionPlan,
+    langkahPreventif,
+    statusAkhirTamu,
+    reload,
+    onDataChange,
+  ]);
 
   const openDatePicker = (ref: React.RefObject<HTMLInputElement | null>) => {
     const el = ref.current;
@@ -239,8 +331,11 @@ export function GuestComplaintReportSection({
   };
 
   const resetForm = (keepDate?: string) => {
+    activeDraftRef.current = null;
+    setAutoSavedAt(null);
     setSumberKeluhan('');
     setNamaTamu('');
+    setNomorTable('');
     setNomorTelepon('');
     setTanggalKunjungan(keepDate || (date || '').trim() || getTodayDateISO());
     setWaktuKunjungan(getCurrentTimeHHMM());
@@ -254,10 +349,13 @@ export function GuestComplaintReportSection({
     setEditingItem(null);
   };
 
-  const handleStartEdit = (item: GuestComplaintItem) => {
+  const handleStartEdit = (item: GuestComplaintItem, showMissingNotice = false) => {
+    activeDraftRef.current = null;
+    setAutoSavedAt(null);
     setEditingItem({ id: item.id, outlet: item.outlet });
     setSumberKeluhan(item.sumberKeluhan);
     setNamaTamu(item.namaTamu);
+    setNomorTable(item.nomorTable || '');
     setNomorTelepon(item.nomorTelepon);
     setTanggalKunjungan(item.tanggalKunjungan);
     setWaktuKunjungan(item.waktuKunjungan || getCurrentTimeHHMM());
@@ -268,10 +366,39 @@ export function GuestComplaintReportSection({
     setActionPlan(item.actionPlan);
     setLangkahPreventif(item.langkahPreventif);
     setStatusAkhirTamu(item.statusAkhirTamu);
-    setFormNotice(null);
+    if (showMissingNotice) {
+      const missing = getGuestComplaintMissingFields(item);
+      setFormNotice(
+        missing.length > 0
+          ? {
+              tone: 'error',
+              text: `Lengkapi field berikut untuk menandai laporan selesai: ${missing.join(', ')}.`,
+            }
+          : null,
+      );
+    } else {
+      setFormNotice(null);
+    }
     setReportNotice(null);
     setInnerTab('input');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleQuickValidateRow = (item: GuestComplaintItem) => {
+    const missing = getGuestComplaintMissingFields(item);
+    if (missing.length > 0) {
+      handleStartEdit(item, true);
+      return;
+    }
+    const ok = validateGuestComplaintItem(item.outlet, item.id);
+    if (ok) {
+      setLastSavedId(item.id);
+      setReportNotice(
+        `Laporan selesai & tervalidasi — ${item.namaTamu}${item.nomorTable ? ` (Table ${item.nomorTable})` : ''}.`,
+      );
+      reload();
+      onDataChange?.();
+    }
   };
 
   const ensureDateVisible = (savedDate: string) => {
@@ -285,27 +412,14 @@ export function GuestComplaintReportSection({
     e.preventDefault();
     const targetOutlet =
       editingItem?.outlet || (isAllOutlets ? selectedFormOutlet.trim() : normalizedOutlet);
-    if (!targetOutlet) {
-      setFormNotice({
-        tone: 'error',
-        text: 'Pilih Nama Outlet terlebih dahulu sebelum submit.',
-      });
-      return;
-    }
-    if (!namaTamu.trim()) {
-      setFormNotice({ tone: 'error', text: 'Nama Tamu wajib diisi.' });
-      return;
-    }
-    if (!detailKeluhan.trim()) {
-      setFormNotice({ tone: 'error', text: 'Detail Keluhan wajib diisi.' });
-      return;
-    }
+    const cleanTanggal = tanggalKunjungan.trim() || getTodayDateISO();
 
-    const payload = {
+    const basePayload = {
       sumberKeluhan,
       namaTamu,
+      nomorTable,
       nomorTelepon,
-      tanggalKunjungan: tanggalKunjungan.trim() || getTodayDateISO(),
+      tanggalKunjungan: cleanTanggal,
       waktuKunjungan,
       jumlahTamu,
       detailKeluhan,
@@ -316,21 +430,74 @@ export function GuestComplaintReportSection({
       statusAkhirTamu,
     };
 
+    // Submit strictly acts as validation & completion marker ("Laporan Sudah Selesai").
+    const missing = getGuestComplaintMissingFields({
+      outlet: targetOutlet,
+      ...basePayload,
+    });
+
+    if (missing.length > 0) {
+      if (
+        targetOutlet &&
+        (namaTamu.trim() ||
+          nomorTable.trim() ||
+          detailKeluhan.trim() ||
+          kronologiKejadian.trim() ||
+          hasilInvestigasi.trim() ||
+          actionPlan.trim() ||
+          langkahPreventif.trim())
+      ) {
+        const draft = activeDraftRef.current;
+        if (editingItem) {
+          updateGuestComplaintItem(editingItem.outlet, editingItem.id, {
+            ...basePayload,
+            validated: false,
+          });
+        } else if (draft && draft.outlet === targetOutlet) {
+          updateGuestComplaintItem(draft.outlet, draft.id, {
+            ...basePayload,
+            validated: false,
+          });
+        } else {
+          const created = addGuestComplaintItem(targetOutlet, {
+            ...basePayload,
+            validated: false,
+          });
+          if (created) {
+            activeDraftRef.current = { id: created.id, outlet: created.outlet };
+          }
+        }
+        setAutoSavedAt(Date.now());
+        reload();
+        onDataChange?.();
+      }
+      setFormNotice({
+        tone: 'error',
+        text: `Laporan belum selesai — lengkapi data berikut: ${missing.join(', ')}. (Progres otomatis tersimpan sebagai Draft di Laporan.)`,
+      });
+      return;
+    }
+
+    const finalPayload = {
+      ...basePayload,
+      validated: true,
+    };
+
     if (editingItem) {
-      const ok = updateGuestComplaintItem(editingItem.outlet, editingItem.id, payload);
+      const ok = updateGuestComplaintItem(editingItem.outlet, editingItem.id, finalPayload);
       if (!ok) {
-        setFormNotice({ tone: 'error', text: 'Gagal memperbarui laporan keluhan.' });
+        setFormNotice({ tone: 'error', text: 'Gagal menyimpan validasi laporan.' });
         return;
       }
       setLastSavedId(editingItem.id);
       setReportNotice(
-        `Perubahan Guest Experience Complaint Report (${namaTamu.trim()}) berhasil disimpan.`,
+        `Laporan selesai & tervalidasi — ${namaTamu.trim()} (Table ${nomorTable.trim()}) sudah ditandai selesai.`,
       );
       setFormNotice(null);
-      ensureDateVisible(payload.tanggalKunjungan);
+      ensureDateVisible(finalPayload.tanggalKunjungan);
       setSearchQuery('');
       setStatusFilter('ALL');
-      resetForm(payload.tanggalKunjungan);
+      resetForm(finalPayload.tanggalKunjungan);
       reload();
       setInnerTab('report');
       onDataChange?.();
@@ -338,14 +505,35 @@ export function GuestComplaintReportSection({
       return;
     }
 
-    const saved = addGuestComplaintItem(targetOutlet, payload);
+    const draft = activeDraftRef.current;
+    if (draft && draft.outlet === targetOutlet) {
+      const ok = updateGuestComplaintItem(draft.outlet, draft.id, finalPayload);
+      if (ok) {
+        setLastSavedId(draft.id);
+        setReportNotice(
+          `Laporan selesai & tervalidasi — ${namaTamu.trim()} (Table ${nomorTable.trim()} · ${targetOutlet}) sudah ditandai selesai.`,
+        );
+        setFormNotice(null);
+        ensureDateVisible(finalPayload.tanggalKunjungan);
+        setSearchQuery('');
+        setStatusFilter('ALL');
+        resetForm(finalPayload.tanggalKunjungan);
+        reload();
+        setInnerTab('report');
+        onDataChange?.();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+    }
+
+    const saved = addGuestComplaintItem(targetOutlet, finalPayload);
     if (!saved) {
       setFormNotice({ tone: 'error', text: 'Gagal menyimpan laporan keluhan.' });
       return;
     }
     setLastSavedId(saved.id);
     setReportNotice(
-      `Guest Experience Complaint Report (${saved.namaTamu} · ${saved.outlet}) berhasil masuk ke Laporan.`,
+      `Laporan selesai & tervalidasi — ${saved.namaTamu} (Table ${saved.nomorTable} · ${saved.outlet}) sudah ditandai selesai.`,
     );
     setFormNotice(null);
     ensureDateVisible(saved.tanggalKunjungan);
@@ -392,19 +580,31 @@ export function GuestComplaintReportSection({
             </p>
           </div>
         </div>
-        {editingItem && (
-          <button
-            type="button"
-            onClick={() => {
-              resetForm();
-              setFormNotice(null);
-            }}
-            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
-          >
-            <X className="h-3.5 w-3.5" />
-            Batal Edit
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {!editingItem && autoSavedAt && (
+            <span className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-700">
+              <Save className="h-3 w-3" />
+              Draft tersimpan{' '}
+              {new Date(autoSavedAt).toLocaleTimeString('id-ID', {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </span>
+          )}
+          {editingItem && (
+            <button
+              type="button"
+              onClick={() => {
+                resetForm();
+                setFormNotice(null);
+              }}
+              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+            >
+              <X className="h-3.5 w-3.5" />
+              Batal Edit
+            </button>
+          )}
+        </div>
       </div>
 
       {formNotice && (
@@ -456,7 +656,7 @@ export function GuestComplaintReportSection({
             htmlFor="gecr-sumber"
             className="mb-1.5 block text-xs font-bold text-slate-700"
           >
-            Sumber Keluhan
+            Sumber Keluhan <span className="text-rose-500">*</span>
           </label>
           <div className="mb-2 flex flex-wrap gap-1.5">
             {COMPLAINT_SOURCE_OPTIONS.map((opt) => {
@@ -495,7 +695,7 @@ export function GuestComplaintReportSection({
           1. Informasi Tamu
         </h3>
 
-        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
           <div>
             <label
               htmlFor="gecr-nama"
@@ -509,6 +709,23 @@ export function GuestComplaintReportSection({
               value={namaTamu}
               onChange={(e) => setNamaTamu(e.target.value)}
               placeholder="Nama lengkap tamu"
+              className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-900 placeholder-slate-400 focus:border-[#6C3BFF] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="gecr-table"
+              className="mb-1.5 block text-xs font-bold text-slate-700"
+            >
+              Nomor Table <span className="text-rose-500">*</span>
+            </label>
+            <input
+              id="gecr-table"
+              type="text"
+              value={nomorTable}
+              onChange={(e) => setNomorTable(e.target.value)}
+              placeholder="Contoh: T12 / VIP 2"
               className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-900 placeholder-slate-400 focus:border-[#6C3BFF] focus:outline-none"
             />
           </div>
@@ -538,7 +755,7 @@ export function GuestComplaintReportSection({
               htmlFor="gecr-pax"
               className="mb-1.5 block text-xs font-bold text-slate-700"
             >
-              Jumlah Tamu
+              Jumlah Tamu <span className="text-rose-500">*</span>
             </label>
             <div className="relative">
               <Users className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -619,7 +836,7 @@ export function GuestComplaintReportSection({
               htmlFor="gecr-waktu"
               className="mb-1.5 block text-xs font-bold text-slate-700"
             >
-              Waktu Kunjungan
+              Waktu Kunjungan <span className="text-rose-500">*</span>
             </label>
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
@@ -668,7 +885,7 @@ export function GuestComplaintReportSection({
           htmlFor="gecr-kronologi"
           className="mb-1.5 block text-xs font-black tracking-wide text-[#1E2A8A] uppercase"
         >
-          3. Kronologi Kejadian
+          3. Kronologi Kejadian <span className="text-rose-500">*</span>
         </label>
         <textarea
           id="gecr-kronologi"
@@ -686,7 +903,7 @@ export function GuestComplaintReportSection({
           htmlFor="gecr-investigasi"
           className="mb-1.5 block text-xs font-black tracking-wide text-[#1E2A8A] uppercase"
         >
-          4. Hasil Investigasi dan Analisa
+          4. Hasil Investigasi dan Analisa <span className="text-rose-500">*</span>
         </label>
         <textarea
           id="gecr-investigasi"
@@ -704,7 +921,7 @@ export function GuestComplaintReportSection({
           htmlFor="gecr-action"
           className="mb-1.5 block text-xs font-black tracking-wide text-[#1E2A8A] uppercase"
         >
-          5. Action Plan / Tindakan Perbaikan
+          5. Action Plan / Tindakan Perbaikan <span className="text-rose-500">*</span>
         </label>
         <textarea
           id="gecr-action"
@@ -722,7 +939,7 @@ export function GuestComplaintReportSection({
           htmlFor="gecr-preventif"
           className="mb-1.5 block text-xs font-black tracking-wide text-[#1E2A8A] uppercase"
         >
-          6. Langkah Preventif
+          6. Langkah Preventif <span className="text-rose-500">*</span>
         </label>
         <textarea
           id="gecr-preventif"
@@ -740,7 +957,7 @@ export function GuestComplaintReportSection({
           htmlFor="gecr-status"
           className="mb-1.5 block text-xs font-black tracking-wide text-[#1E2A8A] uppercase"
         >
-          7. Status Akhir Tamu
+          7. Status Akhir Tamu <span className="text-rose-500">*</span>
         </label>
         <div className="mb-2 flex flex-wrap gap-1.5">
           {COMPLAINT_FINAL_STATUS_OPTIONS.map((opt) => {
@@ -772,13 +989,18 @@ export function GuestComplaintReportSection({
       </div>
 
       {/* Submit */}
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+        <p className="text-[11px] font-medium text-slate-500">
+          Data otomatis tersimpan sebagai <b className="text-amber-700">Draft</b> di Laporan saat
+          diisi. Tombol Submit menandai laporan{' '}
+          <b className="text-emerald-700">sudah selesai &amp; lengkap</b>.
+        </p>
         <button
           type="submit"
           className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E2A8A] px-6 py-2.5 text-sm font-black tracking-wide text-white uppercase shadow-sm transition-colors hover:bg-[#17206B] sm:w-auto"
         >
-          {editingItem ? <Save className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-          {editingItem ? 'Simpan Perubahan' : 'Submit Laporan'}
+          <CheckCircle2 className="h-4 w-4" />
+          {editingItem ? 'Submit (Validasi Selesai)' : 'Submit (Laporan Selesai)'}
         </button>
       </div>
     </form>
@@ -850,7 +1072,7 @@ export function GuestComplaintReportSection({
             {summary.total}
           </p>
           <p className="mt-0.5 text-[11px] font-medium text-slate-500">
-            {dayGroups.length} tanggal kunjungan
+            {summary.validated} Selesai · {summary.draft} Draft
           </p>
         </div>
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5">
@@ -890,7 +1112,7 @@ export function GuestComplaintReportSection({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari nama tamu, telepon, sumber, keluhan, kronologi, atau action plan..."
+            placeholder="Cari nama tamu, nomor table, telepon, sumber, keluhan, atau action plan..."
             className="min-h-[38px] w-full rounded-xl border border-slate-200 bg-white py-1.5 pr-8 pl-9 text-xs text-slate-900 placeholder-slate-400 focus:border-[#3B5BDB] focus:outline-none"
           />
         </div>
@@ -1016,8 +1238,24 @@ export function GuestComplaintReportSection({
                             {item.statusAkhirTamu}
                           </span>
                         )}
+                        {item.validated ? (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">
+                            <CheckCircle2 className="h-3 w-3" />
+                            Selesai
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
+                            <AlertCircle className="h-3 w-3" />
+                            Draft
+                          </span>
+                        )}
                       </div>
                       <p className="mt-1 flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-500">
+                        <span>
+                          Table:{' '}
+                          <b className="font-mono text-slate-700">{item.nomorTable || '-'}</b>
+                        </span>
+                        <span>·</span>
                         <span>{item.nomorTelepon || 'No. Telp -'}</span>
                         <span>·</span>
                         <span>Jam: {item.waktuKunjungan || '-'}</span>
@@ -1071,6 +1309,16 @@ export function GuestComplaintReportSection({
                           </div>
                         ) : (
                           <>
+                            {!item.validated && (
+                              <button
+                                type="button"
+                                onClick={() => handleQuickValidateRow(item)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-emerald-700 hover:bg-emerald-100"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                Tandai Selesai
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => handleStartEdit(item)}
