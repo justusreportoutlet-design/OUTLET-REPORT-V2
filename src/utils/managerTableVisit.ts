@@ -22,6 +22,8 @@ export interface ManagerTableVisitItem {
   handleBy: string;
   picLeader: string;
   actionPlan: string;
+  validated?: boolean;
+  validatedAt?: number;
   createdAt: number;
   updatedAt: number;
   submittedByName?: string;
@@ -109,11 +111,37 @@ function sanitizeItem(raw: Partial<ManagerTableVisitItem>, fallbackOutlet: strin
     handleBy: String(raw.handleBy ?? '').trim(),
     picLeader: String(raw.picLeader ?? '').trim(),
     actionPlan: String(raw.actionPlan ?? '').trim(),
+    validated: Boolean(raw.validated),
+    ...(raw.validatedAt ? { validatedAt: Number(raw.validatedAt) || undefined } : {}),
     createdAt: Number(raw.createdAt) || Date.now(),
     updatedAt: Number(raw.updatedAt) || Date.now(),
     ...(raw.submittedByName ? { submittedByName: String(raw.submittedByName).trim() } : {}),
     ...(raw.submittedByRole ? { submittedByRole: String(raw.submittedByRole).trim() } : {}),
   };
+}
+
+export function getManagerTableVisitMissingFields(input: {
+  outlet?: string;
+  tanggal?: string;
+  waktu?: string;
+  nomorTable?: string;
+  jenis?: string;
+  detailKeluhan?: string;
+  handleBy?: string;
+  picLeader?: string;
+  actionPlan?: string;
+}): string[] {
+  const missing: string[] = [];
+  if (!normalizeOutlet(input.outlet)) missing.push('Nama Outlet');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test((input.tanggal ?? '').trim())) missing.push('Tanggal');
+  if (!(input.waktu ?? '').trim()) missing.push('Waktu');
+  if (!(input.nomorTable ?? '').trim()) missing.push('Nomor Table');
+  if (!(input.jenis ?? '').trim()) missing.push('Jenis');
+  if (!(input.detailKeluhan ?? '').trim()) missing.push('Detail Keluhan / Masukan / Comment');
+  if (!(input.handleBy ?? '').trim()) missing.push('Handle By');
+  if (!(input.picLeader ?? '').trim()) missing.push('PIC / Leader');
+  if (!(input.actionPlan ?? '').trim()) missing.push('Action Plan');
+  return missing;
 }
 
 export function loadManagerTableVisitItems(outlet?: string): ManagerTableVisitItem[] {
@@ -189,12 +217,14 @@ export function addManagerTableVisitItem(
     handleBy: string;
     picLeader: string;
     actionPlan: string;
+    validated?: boolean;
   },
 ): ManagerTableVisitItem | null {
   const cleanOutlet = normalizeOutlet(outlet);
   if (!cleanOutlet) return null;
   const now = Date.now();
   const user = getActiveSessionUser();
+  const isValidated = Boolean(input.validated);
   const item: ManagerTableVisitItem = {
     id: `mtv_${now}_${Math.random().toString(36).slice(2, 8)}`,
     outlet: cleanOutlet,
@@ -206,6 +236,8 @@ export function addManagerTableVisitItem(
     handleBy: input.handleBy.trim(),
     picLeader: input.picLeader.trim(),
     actionPlan: input.actionPlan.trim(),
+    validated: isValidated,
+    ...(isValidated ? { validatedAt: now } : {}),
     createdAt: now,
     updatedAt: now,
     ...(user.name ? { submittedByName: user.name } : {}),
@@ -228,15 +260,19 @@ export function updateManagerTableVisitItem(
     handleBy: string;
     picLeader: string;
     actionPlan: string;
+    validated?: boolean;
   },
 ): boolean {
   const cleanOutlet = normalizeOutlet(outlet);
   if (!cleanOutlet || !id) return false;
   const current = loadManagerTableVisitItems(cleanOutlet);
+  const now = Date.now();
   let found = false;
   const next = current.map((it) => {
     if (it.id !== id) return it;
     found = true;
+    const nextValidated =
+      updates.validated !== undefined ? Boolean(updates.validated) : Boolean(it.validated);
     return {
       ...it,
       tanggal: updates.tanggal.trim() || it.tanggal,
@@ -247,12 +283,37 @@ export function updateManagerTableVisitItem(
       handleBy: updates.handleBy.trim(),
       picLeader: updates.picLeader.trim(),
       actionPlan: updates.actionPlan.trim(),
-      updatedAt: Date.now(),
+      validated: nextValidated,
+      ...(nextValidated
+        ? { validatedAt: it.validatedAt || now }
+        : { validatedAt: undefined }),
+      updatedAt: now,
     };
   });
   if (!found) return false;
   saveManagerTableVisitItems(cleanOutlet, next);
   return true;
+}
+
+export function validateManagerTableVisitItem(outlet: string, id: string): boolean {
+  const cleanOutlet = normalizeOutlet(outlet);
+  if (!cleanOutlet || !id) return false;
+  const current = loadManagerTableVisitItems(cleanOutlet);
+  const target = current.find((it) => it.id === id);
+  if (!target) return false;
+  const missing = getManagerTableVisitMissingFields(target);
+  if (missing.length > 0) return false;
+  return updateManagerTableVisitItem(cleanOutlet, id, {
+    tanggal: target.tanggal,
+    waktu: target.waktu,
+    nomorTable: target.nomorTable,
+    jenis: target.jenis,
+    detailKeluhan: target.detailKeluhan,
+    handleBy: target.handleBy,
+    picLeader: target.picLeader,
+    actionPlan: target.actionPlan,
+    validated: true,
+  });
 }
 
 export function deleteManagerTableVisitItem(outlet: string, id: string): boolean {
@@ -330,7 +391,7 @@ export function buildManagerTableVisitWaText(
   ];
   group.items.forEach((it, idx) => {
     lines.push(
-      `${idx + 1}. *[${it.jenis}]* Table *${it.nomorTable || '-'}*${it.waktu ? ` (${it.waktu})` : ''}`,
+      `${idx + 1}. *[${it.jenis}]* Table *${it.nomorTable || '-'}*${it.waktu ? ` (${it.waktu})` : ''} — ${it.validated ? 'Tervalidasi' : 'Draft'}`,
       `   • Detail: ${it.detailKeluhan || '-'}`,
       `   • Handle By: ${it.handleBy || '-'}`,
       `   • PIC / Leader: ${it.picLeader || '-'}`,

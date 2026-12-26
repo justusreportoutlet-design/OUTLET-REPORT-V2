@@ -1647,6 +1647,7 @@ function appendMenuSection(
           'Handle By',
           'PIC / Leader',
           'Action Plan',
+          'Status',
         ],
       ],
       items.map((it, idx) => [
@@ -1660,6 +1661,7 @@ function appendMenuSection(
         it.handleBy || '-',
         it.picLeader || '-',
         it.actionPlan || '-',
+        it.validated ? 'Tervalidasi' : 'Draft',
       ]),
     );
     return;

@@ -34,12 +34,14 @@ import {
   buildManagerTableVisitWaText,
   deleteManagerTableVisitItem,
   formatTableVisitDateID,
+  getManagerTableVisitMissingFields,
   getTableVisitJenisBadgeClasses,
   getTableVisitJenisButtonActiveClasses,
   groupManagerTableVisitsByDate,
   loadManagerTableVisitItems,
   loadManagerTableVisitItemsForOutlets,
   updateManagerTableVisitItem,
+  validateManagerTableVisitItem,
   type ManagerTableVisitItem,
   type TableVisitJenis,
 } from '../utils/managerTableVisit';
@@ -83,6 +85,7 @@ export function ManagerTableVisitSection({
 
   const inputDateRef = useRef<HTMLInputElement>(null);
   const reportDateRef = useRef<HTMLInputElement>(null);
+  const activeDraftRef = useRef<{ id: string; outlet: string } | null>(null);
 
   const [revision, setRevision] = useState(0);
   const [innerTab, setInnerTab] = useState<'input' | 'report'>(
@@ -101,6 +104,7 @@ export function ManagerTableVisitSection({
   const [handleBy, setHandleBy] = useState('');
   const [picLeader, setPicLeader] = useState('');
   const [actionPlan, setActionPlan] = useState('');
+  const [autoSavedAt, setAutoSavedAt] = useState<number | null>(null);
   const [editingItem, setEditingItem] = useState<{
     id: string;
     outlet: string;
@@ -226,19 +230,94 @@ export function ManagerTableVisitSection({
     let complaint = 0;
     let masukan = 0;
     let comment = 0;
+    let validated = 0;
     for (const it of filteredItems) {
       if (it.jenis === 'Complaint') complaint += 1;
       else if (it.jenis === 'Masukan') masukan += 1;
       else comment += 1;
+      if (it.validated) validated += 1;
     }
     return {
       total: filteredItems.length,
       complaint,
       masukan,
       comment,
+      validated,
+      draft: filteredItems.length - validated,
       days: dayGroups.length,
     };
   }, [filteredItems, dayGroups.length]);
+
+  // Auto-save draft to Laporan whenever a new entry has outlet + content so data is never lost
+  // and the Submit button strictly acts as final completeness validation.
+  useEffect(() => {
+    if (!editable || editingItem) return;
+    const targetOutlet = isAllOutlets ? selectedFormOutlet.trim() : normalizedOutlet;
+    if (!targetOutlet) return;
+    const hasContent = Boolean(
+      nomorTable.trim() || detailKeluhan.trim() || actionPlan.trim(),
+    );
+    if (!hasContent) return;
+
+    const timer = window.setTimeout(() => {
+      const cleanTanggal = tanggal.trim() || getTodayDateISO();
+      const draft = activeDraftRef.current;
+      if (draft && draft.outlet === targetOutlet) {
+        const ok = updateManagerTableVisitItem(draft.outlet, draft.id, {
+          tanggal: cleanTanggal,
+          waktu,
+          nomorTable,
+          jenis,
+          detailKeluhan,
+          handleBy,
+          picLeader,
+          actionPlan,
+          validated: false,
+        });
+        if (ok) {
+          setAutoSavedAt(Date.now());
+          reload();
+          onDataChange?.();
+          return;
+        }
+      }
+      const created = addManagerTableVisitItem(targetOutlet, {
+        tanggal: cleanTanggal,
+        waktu,
+        nomorTable,
+        jenis,
+        detailKeluhan,
+        handleBy,
+        picLeader,
+        actionPlan,
+        validated: false,
+      });
+      if (created) {
+        activeDraftRef.current = { id: created.id, outlet: created.outlet };
+        setAutoSavedAt(Date.now());
+        reload();
+        onDataChange?.();
+      }
+    }, 500);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    editable,
+    editingItem,
+    isAllOutlets,
+    selectedFormOutlet,
+    normalizedOutlet,
+    tanggal,
+    waktu,
+    nomorTable,
+    jenis,
+    detailKeluhan,
+    handleBy,
+    picLeader,
+    actionPlan,
+    reload,
+    onDataChange,
+  ]);
 
   const openDatePicker = (ref: React.RefObject<HTMLInputElement | null>) => {
     const el = ref.current;
@@ -256,6 +335,8 @@ export function ManagerTableVisitSection({
   };
 
   const resetForm = (keepDate?: string) => {
+    activeDraftRef.current = null;
+    setAutoSavedAt(null);
     setTanggal(keepDate || (date || '').trim() || getTodayDateISO());
     setWaktu(getCurrentTimeHHMM());
     setNomorTable('');
@@ -267,7 +348,9 @@ export function ManagerTableVisitSection({
     setEditingItem(null);
   };
 
-  const handleStartEdit = (item: ManagerTableVisitItem) => {
+  const handleStartEdit = (item: ManagerTableVisitItem, showMissingNotice = false) => {
+    activeDraftRef.current = null;
+    setAutoSavedAt(null);
     setEditingItem({ id: item.id, outlet: item.outlet });
     setTanggal(item.tanggal);
     setWaktu(item.waktu || getCurrentTimeHHMM());
@@ -277,47 +360,123 @@ export function ManagerTableVisitSection({
     setHandleBy(item.handleBy);
     setPicLeader(item.picLeader);
     setActionPlan(item.actionPlan);
-    setFormNotice(null);
+    if (showMissingNotice) {
+      const missing = getManagerTableVisitMissingFields(item);
+      setFormNotice(
+        missing.length > 0
+          ? {
+              tone: 'error',
+              text: `Lengkapi field berikut untuk validasi selesai: ${missing.join(', ')}.`,
+            }
+          : null,
+      );
+    } else {
+      setFormNotice(null);
+    }
     setReportNotice(null);
     setInnerTab('input');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleQuickValidateRow = (item: ManagerTableVisitItem) => {
+    const missing = getManagerTableVisitMissingFields(item);
+    if (missing.length > 0) {
+      handleStartEdit(item, true);
+      return;
+    }
+    const ok = validateManagerTableVisitItem(item.outlet, item.id);
+    if (ok) {
+      setLastSavedId(item.id);
+      setReportNotice(
+        `Validasi selesai — Table ${item.nomorTable} (${item.jenis}) sudah lengkap dan tervalidasi.`,
+      );
+      reload();
+      onDataChange?.();
+    }
+  };
+
+  const ensureDateVisibleInReport = (savedDate: string) => {
+    if (reportDateFilter && reportDateFilter !== savedDate) {
+      setReportDateFilter('');
+    }
+    if (hasDateRange && !matchesReportDateRange(savedDate, dateRange)) {
+      setBypassDateRange(true);
+    }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const targetOutlet =
       editingItem?.outlet || (isAllOutlets ? selectedFormOutlet.trim() : normalizedOutlet);
-    if (!targetOutlet) {
-      setFormNotice({
-        tone: 'error',
-        text: 'Pilih Nama Outlet terlebih dahulu sebelum submit.',
-      });
-      return;
-    }
     const cleanTanggal = tanggal.trim() || getTodayDateISO();
-    if (!nomorTable.trim()) {
-      setFormNotice({
-        tone: 'error',
-        text: 'Nomor Table wajib diisi.',
-      });
-      return;
-    }
-    if (!detailKeluhan.trim()) {
-      setFormNotice({
-        tone: 'error',
-        text: 'Detail Keluhan / Masukan / Comment wajib diisi.',
-      });
-      return;
-    }
 
-    const ensureDateVisibleInReport = (savedDate: string) => {
-      if (reportDateFilter && reportDateFilter !== savedDate) {
-        setReportDateFilter('');
+    // Submit strictly validates that every field is completely filled in.
+    const missing = getManagerTableVisitMissingFields({
+      outlet: targetOutlet,
+      tanggal: cleanTanggal,
+      waktu,
+      nomorTable,
+      jenis,
+      detailKeluhan,
+      handleBy,
+      picLeader,
+      actionPlan,
+    });
+
+    if (missing.length > 0) {
+      // Save progress as Draft in Laporan so data is never lost while completing fields.
+      if (targetOutlet && (nomorTable.trim() || detailKeluhan.trim() || actionPlan.trim())) {
+        const draft = activeDraftRef.current;
+        if (editingItem) {
+          updateManagerTableVisitItem(editingItem.outlet, editingItem.id, {
+            tanggal: cleanTanggal,
+            waktu,
+            nomorTable,
+            jenis,
+            detailKeluhan,
+            handleBy,
+            picLeader,
+            actionPlan,
+            validated: false,
+          });
+        } else if (draft && draft.outlet === targetOutlet) {
+          updateManagerTableVisitItem(draft.outlet, draft.id, {
+            tanggal: cleanTanggal,
+            waktu,
+            nomorTable,
+            jenis,
+            detailKeluhan,
+            handleBy,
+            picLeader,
+            actionPlan,
+            validated: false,
+          });
+        } else {
+          const created = addManagerTableVisitItem(targetOutlet, {
+            tanggal: cleanTanggal,
+            waktu,
+            nomorTable,
+            jenis,
+            detailKeluhan,
+            handleBy,
+            picLeader,
+            actionPlan,
+            validated: false,
+          });
+          if (created) {
+            activeDraftRef.current = { id: created.id, outlet: created.outlet };
+          }
+        }
+        setAutoSavedAt(Date.now());
+        reload();
+        onDataChange?.();
       }
-      if (hasDateRange && !matchesReportDateRange(savedDate, dateRange)) {
-        setBypassDateRange(true);
-      }
-    };
+      setFormNotice({
+        tone: 'error',
+        text: `Validasi belum selesai — lengkapi data berikut: ${missing.join(', ')}. (Progres sudah tersimpan sebagai Draft di Laporan.)`,
+      });
+      return;
+    }
 
     if (editingItem) {
       const ok = updateManagerTableVisitItem(editingItem.outlet, editingItem.id, {
@@ -329,13 +488,13 @@ export function ManagerTableVisitSection({
         handleBy,
         picLeader,
         actionPlan,
+        validated: true,
       });
       if (ok) {
-        const editedId = editingItem.id;
-        setLastSavedId(editedId);
+        setLastSavedId(editingItem.id);
         setFormNotice(null);
         setReportNotice(
-          `Perubahan Table ${nomorTable.trim()} (${formatTableVisitDateID(cleanTanggal)}) berhasil disimpan di Laporan.`,
+          `Validasi selesai — Table ${nomorTable.trim()} (${formatTableVisitDateID(cleanTanggal)}) sudah lengkap dan tervalidasi di Laporan.`,
         );
         ensureDateVisibleInReport(cleanTanggal);
         setSearchQuery('');
@@ -348,10 +507,41 @@ export function ManagerTableVisitSection({
       } else {
         setFormNotice({
           tone: 'error',
-          text: 'Gagal memperbarui data Table Visit.',
+          text: 'Gagal memvalidasi data Table Visit.',
         });
       }
       return;
+    }
+
+    const draft = activeDraftRef.current;
+    if (draft && draft.outlet === targetOutlet) {
+      const ok = updateManagerTableVisitItem(draft.outlet, draft.id, {
+        tanggal: cleanTanggal,
+        waktu,
+        nomorTable,
+        jenis,
+        detailKeluhan,
+        handleBy,
+        picLeader,
+        actionPlan,
+        validated: true,
+      });
+      if (ok) {
+        setLastSavedId(draft.id);
+        setFormNotice(null);
+        setReportNotice(
+          `Validasi selesai — Table ${nomorTable.trim()} (${jenis} · ${targetOutlet}) sudah lengkap dan tervalidasi di Laporan.`,
+        );
+        ensureDateVisibleInReport(cleanTanggal);
+        setSearchQuery('');
+        setJenisFilter('ALL');
+        resetForm(cleanTanggal);
+        reload();
+        setInnerTab('report');
+        onDataChange?.();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
     }
 
     const saved = addManagerTableVisitItem(targetOutlet, {
@@ -363,18 +553,19 @@ export function ManagerTableVisitSection({
       handleBy,
       picLeader,
       actionPlan,
+      validated: true,
     });
     if (!saved) {
       setFormNotice({
         tone: 'error',
-        text: 'Gagal menyimpan data Table Visit. Pastikan Nama Outlet sudah dipilih.',
+        text: 'Gagal memvalidasi data Table Visit. Pastikan Nama Outlet sudah dipilih.',
       });
       return;
     }
     setLastSavedId(saved.id);
     setFormNotice(null);
     setReportNotice(
-      `Manager Table Visit (Table ${saved.nomorTable} · ${saved.jenis} · ${saved.outlet}) berhasil masuk ke Laporan tanggal ${formatTableVisitDateID(saved.tanggal)}.`,
+      `Validasi selesai — Table ${saved.nomorTable} (${saved.jenis} · ${saved.outlet}) sudah lengkap dan tervalidasi di Laporan.`,
     );
     ensureDateVisibleInReport(saved.tanggal);
     setSearchQuery('');
@@ -389,7 +580,7 @@ export function ManagerTableVisitSection({
   const handleDelete = (item: ManagerTableVisitItem) => {
     deleteManagerTableVisitItem(item.outlet, item.id);
     setConfirmDeleteId(null);
-    if (editingItem?.id === item.id) {
+    if (editingItem?.id === item.id || activeDraftRef.current?.id === item.id) {
       resetForm();
     }
     if (lastSavedId === item.id) {
@@ -746,14 +937,26 @@ export function ManagerTableVisitSection({
         />
       </div>
 
-      {/* Submit */}
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-100 pt-4">
+      {/* Submit = Validasi kelengkapan data */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+        <div className="text-[11px] font-semibold text-slate-500">
+          {autoSavedAt && !editingItem ? (
+            <span className="inline-flex items-center gap-1.5 text-emerald-700">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Otomatis masuk Laporan (Draft) · klik Submit untuk validasi selesai
+            </span>
+          ) : (
+            <span>
+              Data tersimpan otomatis saat diisi. Tombol Submit memvalidasi seluruh kolom sudah lengkap.
+            </span>
+          )}
+        </div>
         <button
           type="submit"
           className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E2A8A] px-6 py-2.5 text-sm font-black tracking-wide text-white uppercase shadow-sm transition-colors hover:bg-[#17206B] sm:w-auto"
         >
-          {editingItem ? <Save className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-          {editingItem ? 'Simpan Perubahan' : 'Submit'}
+          {editingItem ? <Save className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
+          {editingItem ? 'Validasi & Simpan' : 'Submit (Validasi Selesai)'}
         </button>
       </div>
     </form>
@@ -827,7 +1030,7 @@ export function ManagerTableVisitSection({
             {summary.total}
           </p>
           <p className="mt-0.5 text-[11px] font-medium text-slate-500">
-            {summary.days} tanggal tercatat
+            {summary.validated} Tervalidasi · {summary.draft} Draft
           </p>
         </div>
         <div className="rounded-2xl border border-rose-200 bg-rose-50/70 p-3.5">
@@ -1073,8 +1276,9 @@ export function ManagerTableVisitSection({
                       <th className="px-3 py-2.5 text-left">Handle By</th>
                       <th className="px-3 py-2.5 text-left">PIC / Leader</th>
                       <th className="px-3 py-2.5 text-left">Action Plan</th>
+                      <th className="w-28 px-3 py-2.5 text-center">Status</th>
                       {editable && (
-                        <th className="w-28 px-3 py-2.5 text-right">Aksi</th>
+                        <th className="w-36 px-3 py-2.5 text-right">Aksi</th>
                       )}
                     </tr>
                   </thead>
@@ -1120,6 +1324,19 @@ export function ManagerTableVisitSection({
                         <td className="max-w-[240px] px-3 py-2.5 whitespace-pre-wrap text-slate-700">
                           {item.actionPlan || '-'}
                         </td>
+                        <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                          {item.validated ? (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">
+                              <CheckCircle2 className="h-3 w-3" />
+                              Tervalidasi
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-800">
+                              <AlertCircle className="h-3 w-3" />
+                              Draft
+                            </span>
+                          )}
+                        </td>
                         {editable && (
                           <td className="px-3 py-2.5 text-right whitespace-nowrap">
                             {confirmDeleteId === item.id ? (
@@ -1141,6 +1358,17 @@ export function ManagerTableVisitSection({
                               </div>
                             ) : (
                               <div className="inline-flex items-center gap-1">
+                                {!item.validated && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleQuickValidateRow(item)}
+                                    title="Validasi kelengkapan data"
+                                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[10px] font-extrabold text-emerald-800 hover:bg-emerald-100"
+                                  >
+                                    <Check className="h-3 w-3" />
+                                    Validasi
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => handleStartEdit(item)}
