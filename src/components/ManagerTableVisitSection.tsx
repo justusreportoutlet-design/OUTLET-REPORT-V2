@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Calendar,
+  CalendarDays,
   Check,
   CheckCircle2,
   Clock,
@@ -59,6 +60,15 @@ function getCurrentTimeHHMM(): string {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
 
+function getOffsetDateISO(offsetDays: number): string {
+  const dt = new Date();
+  dt.setDate(dt.getDate() + offsetDays);
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export function ManagerTableVisitSection({
   outlet,
   date,
@@ -71,12 +81,18 @@ export function ManagerTableVisitSection({
   const isAllOutlets = !normalizedOutlet || normalizedOutlet === 'ALL';
   const defaultDate = (date || '').trim() || getTodayDateISO();
 
+  const inputDateRef = useRef<HTMLInputElement>(null);
+  const reportDateRef = useRef<HTMLInputElement>(null);
+
   const [revision, setRevision] = useState(0);
   const [innerTab, setInnerTab] = useState<'input' | 'report'>(
     mode === 'input' && editable ? 'input' : 'report',
   );
 
   // Input form state
+  const [selectedFormOutlet, setSelectedFormOutlet] = useState<string>(
+    isAllOutlets ? '' : normalizedOutlet,
+  );
   const [tanggal, setTanggal] = useState(defaultDate);
   const [waktu, setWaktu] = useState<string>(() => getCurrentTimeHHMM());
   const [nomorTable, setNomorTable] = useState('');
@@ -93,10 +109,14 @@ export function ManagerTableVisitSection({
     tone: 'success' | 'error';
     text: string;
   } | null>(null);
+  const [reportNotice, setReportNotice] = useState<string | null>(null);
+  const [lastSavedId, setLastSavedId] = useState<string | null>(null);
 
   // Report filter & UI state
   const [searchQuery, setSearchQuery] = useState('');
   const [jenisFilter, setJenisFilter] = useState<'ALL' | TableVisitJenis>('ALL');
+  const [reportDateFilter, setReportDateFilter] = useState('');
+  const [bypassDateRange, setBypassDateRange] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [copiedDateKey, setCopiedDateKey] = useState<string | null>(null);
 
@@ -105,6 +125,16 @@ export function ManagerTableVisitSection({
   useEffect(() => {
     setInnerTab(mode === 'input' && editable ? 'input' : 'report');
   }, [mode, editable]);
+
+  useEffect(() => {
+    setBypassDateRange(false);
+  }, [dateRange?.start, dateRange?.end]);
+
+  useEffect(() => {
+    if (!isAllOutlets) {
+      setSelectedFormOutlet(normalizedOutlet);
+    }
+  }, [isAllOutlets, normalizedOutlet]);
 
   useEffect(() => {
     if (date && date.trim() && !editingItem) {
@@ -124,7 +154,8 @@ export function ManagerTableVisitSection({
     };
   }, [reload]);
 
-  const activeFormOutlet = editingItem?.outlet || (isAllOutlets ? '' : normalizedOutlet);
+  const activeFormOutlet =
+    editingItem?.outlet || (isAllOutlets ? selectedFormOutlet.trim() : normalizedOutlet);
 
   const manpowerStaff = useMemo(() => {
     void revision;
@@ -150,12 +181,33 @@ export function ManagerTableVisitSection({
       : loadManagerTableVisitItems(normalizedOutlet);
   }, [isAllOutlets, targetOutlets, normalizedOutlet, revision]);
 
+  const otherOutletsWithData = useMemo(() => {
+    void revision;
+    if (isAllOutlets || allItems.length > 0) return [] as Array<{ outlet: string; count: number }>;
+    const summary: Array<{ outlet: string; count: number }> = [];
+    for (const outName of OUTLETS) {
+      if (outName === normalizedOutlet) continue;
+      const cnt = loadManagerTableVisitItems(outName).length;
+      if (cnt > 0) summary.push({ outlet: outName, count: cnt });
+    }
+    return summary;
+  }, [isAllOutlets, allItems.length, normalizedOutlet, revision]);
+
   const hasDateRange = Boolean(dateRange?.start && dateRange?.end);
+  const isDateRangeApplied = hasDateRange && !bypassDateRange && !reportDateFilter;
+
+  const hiddenByDateRangeCount = useMemo(() => {
+    if (!isDateRangeApplied) return 0;
+    return allItems.filter((it) => !matchesReportDateRange(it.tanggal, dateRange)).length;
+  }, [isDateRangeApplied, allItems, dateRange]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allItems.filter((it) => {
-      if (hasDateRange && !matchesReportDateRange(it.tanggal, dateRange)) {
+      if (reportDateFilter && it.tanggal !== reportDateFilter) {
+        return false;
+      }
+      if (isDateRangeApplied && !matchesReportDateRange(it.tanggal, dateRange)) {
         return false;
       }
       if (jenisFilter !== 'ALL' && it.jenis !== jenisFilter) return false;
@@ -163,7 +215,7 @@ export function ManagerTableVisitSection({
       const hay = `${it.outlet} ${it.tanggal} ${it.waktu} ${it.nomorTable} ${it.jenis} ${it.detailKeluhan} ${it.handleBy} ${it.picLeader} ${it.actionPlan}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [allItems, hasDateRange, dateRange, jenisFilter, searchQuery]);
+  }, [allItems, reportDateFilter, isDateRangeApplied, dateRange, jenisFilter, searchQuery]);
 
   const dayGroups = useMemo(
     () => groupManagerTableVisitsByDate(filteredItems),
@@ -188,8 +240,23 @@ export function ManagerTableVisitSection({
     };
   }, [filteredItems, dayGroups.length]);
 
-  const resetForm = () => {
-    setTanggal((date || '').trim() || getTodayDateISO());
+  const openDatePicker = (ref: React.RefObject<HTMLInputElement | null>) => {
+    const el = ref.current;
+    if (!el) return;
+    try {
+      if (typeof el.showPicker === 'function') {
+        el.showPicker();
+        return;
+      }
+    } catch {
+      // Fallback below for browsers restricting showPicker
+    }
+    el.focus();
+    el.click();
+  };
+
+  const resetForm = (keepDate?: string) => {
+    setTanggal(keepDate || (date || '').trim() || getTodayDateISO());
     setWaktu(getCurrentTimeHHMM());
     setNomorTable('');
     setJenis('Complaint');
@@ -211,13 +278,15 @@ export function ManagerTableVisitSection({
     setPicLeader(item.picLeader);
     setActionPlan(item.actionPlan);
     setFormNotice(null);
+    setReportNotice(null);
     setInnerTab('input');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const targetOutlet = editingItem?.outlet || (isAllOutlets ? '' : normalizedOutlet);
+    const targetOutlet =
+      editingItem?.outlet || (isAllOutlets ? selectedFormOutlet.trim() : normalizedOutlet);
     if (!targetOutlet) {
       setFormNotice({
         tone: 'error',
@@ -225,6 +294,7 @@ export function ManagerTableVisitSection({
       });
       return;
     }
+    const cleanTanggal = tanggal.trim() || getTodayDateISO();
     if (!nomorTable.trim()) {
       setFormNotice({
         tone: 'error',
@@ -240,9 +310,18 @@ export function ManagerTableVisitSection({
       return;
     }
 
+    const ensureDateVisibleInReport = (savedDate: string) => {
+      if (reportDateFilter && reportDateFilter !== savedDate) {
+        setReportDateFilter('');
+      }
+      if (hasDateRange && !matchesReportDateRange(savedDate, dateRange)) {
+        setBypassDateRange(true);
+      }
+    };
+
     if (editingItem) {
       const ok = updateManagerTableVisitItem(editingItem.outlet, editingItem.id, {
-        tanggal,
+        tanggal: cleanTanggal,
         waktu,
         nomorTable,
         jenis,
@@ -252,12 +331,20 @@ export function ManagerTableVisitSection({
         actionPlan,
       });
       if (ok) {
-        setFormNotice({
-          tone: 'success',
-          text: `Data Table Visit tanggal ${formatTableVisitDateID(tanggal)} berhasil diperbarui.`,
-        });
-        resetForm();
+        const editedId = editingItem.id;
+        setLastSavedId(editedId);
+        setFormNotice(null);
+        setReportNotice(
+          `Perubahan Table ${nomorTable.trim()} (${formatTableVisitDateID(cleanTanggal)}) berhasil disimpan di Laporan.`,
+        );
+        ensureDateVisibleInReport(cleanTanggal);
+        setSearchQuery('');
+        setJenisFilter('ALL');
+        resetForm(cleanTanggal);
+        reload();
+        setInnerTab('report');
         onDataChange?.();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
       } else {
         setFormNotice({
           tone: 'error',
@@ -267,8 +354,8 @@ export function ManagerTableVisitSection({
       return;
     }
 
-    addManagerTableVisitItem(targetOutlet, {
-      tanggal,
+    const saved = addManagerTableVisitItem(targetOutlet, {
+      tanggal: cleanTanggal,
       waktu,
       nomorTable,
       jenis,
@@ -277,12 +364,26 @@ export function ManagerTableVisitSection({
       picLeader,
       actionPlan,
     });
-    setFormNotice({
-      tone: 'success',
-      text: `Manager Table Visit (Table ${nomorTable.trim()} · ${jenis}) berhasil disimpan.`,
-    });
-    resetForm();
+    if (!saved) {
+      setFormNotice({
+        tone: 'error',
+        text: 'Gagal menyimpan data Table Visit. Pastikan Nama Outlet sudah dipilih.',
+      });
+      return;
+    }
+    setLastSavedId(saved.id);
+    setFormNotice(null);
+    setReportNotice(
+      `Manager Table Visit (Table ${saved.nomorTable} · ${saved.jenis} · ${saved.outlet}) berhasil masuk ke Laporan tanggal ${formatTableVisitDateID(saved.tanggal)}.`,
+    );
+    ensureDateVisibleInReport(saved.tanggal);
+    setSearchQuery('');
+    setJenisFilter('ALL');
+    resetForm(saved.tanggal);
+    reload();
+    setInnerTab('report');
     onDataChange?.();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleDelete = (item: ManagerTableVisitItem) => {
@@ -291,6 +392,10 @@ export function ManagerTableVisitSection({
     if (editingItem?.id === item.id) {
       resetForm();
     }
+    if (lastSavedId === item.id) {
+      setLastSavedId(null);
+    }
+    reload();
     onDataChange?.();
   };
 
@@ -347,28 +452,98 @@ export function ManagerTableVisitSection({
         </div>
       )}
 
-      {/* Tanggal, Waktu, Nomor Table */}
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+      {/* Outlet selector when currently in Semua Outlet mode */}
+      {isAllOutlets && !editingItem && (
         <div>
+          <label
+            htmlFor="mtv-outlet-select"
+            className="mb-1.5 block text-xs font-bold text-slate-700"
+          >
+            Nama Outlet <span className="text-rose-500">*</span>
+          </label>
+          <select
+            id="mtv-outlet-select"
+            value={selectedFormOutlet}
+            onChange={(e) => {
+              setSelectedFormOutlet(e.target.value);
+              setHandleBy('');
+              setPicLeader('');
+            }}
+            className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2 text-xs font-bold text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
+          >
+            <option value="">-- Pilih Nama Outlet --</option>
+            {OUTLETS.map((outName) => (
+              <option key={outName} value={outName}>
+                {outName}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {/* Tanggal (dengan Button Input Tanggal + Quick Date), Waktu, Nomor Table */}
+      <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
+        <div className="lg:col-span-5">
           <label
             htmlFor="mtv-tanggal"
             className="mb-1.5 block text-xs font-bold text-slate-700"
           >
             Tanggal <span className="text-rose-500">*</span>
           </label>
-          <div className="relative">
-            <Calendar className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              id="mtv-tanggal"
-              type="date"
-              value={tanggal}
-              onChange={(e) => setTanggal(e.target.value)}
-              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] py-2 pr-3 pl-9 font-mono text-xs font-bold text-slate-900 tabular-nums focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
-            />
+          <div className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <button
+                type="button"
+                onClick={() => openDatePicker(inputDateRef)}
+                className="flex min-h-[44px] w-full items-center gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3.5 py-2 text-left text-xs font-extrabold text-[#1E2A8A] transition-colors hover:bg-indigo-100"
+              >
+                <CalendarDays className="h-4 w-4 shrink-0 text-[#6C3BFF]" />
+                <span className="min-w-0 flex-1 truncate">
+                  {tanggal ? formatTableVisitDateID(tanggal) : 'Pilih Tanggal'}
+                </span>
+                <span className="rounded-md bg-white px-2 py-0.5 text-[10px] font-black text-[#6C3BFF] border border-indigo-200 whitespace-nowrap">
+                  Pilih Tanggal
+                </span>
+              </button>
+              <input
+                ref={inputDateRef}
+                id="mtv-tanggal"
+                type="date"
+                value={tanggal}
+                onChange={(e) => setTanggal(e.target.value)}
+                tabIndex={-1}
+                aria-label="Input tanggal table visit"
+                className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
+              />
+            </div>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {[
+              { label: 'Kemarin', offset: -1 },
+              { label: 'Hari Ini', offset: 0 },
+              { label: 'Besok', offset: 1 },
+            ].map((q) => {
+              const iso = getOffsetDateISO(q.offset);
+              const active = tanggal === iso;
+              return (
+                <button
+                  key={q.label}
+                  type="button"
+                  onClick={() => setTanggal(iso)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                    active
+                      ? 'border-[#6C3BFF] bg-[#6C3BFF] text-white shadow-xs'
+                      : 'border-slate-200 bg-[#F4F5F9] text-slate-600 hover:border-indigo-200 hover:bg-[#EEF2FF] hover:text-[#1E2A8A]'
+                  }`}
+                >
+                  {q.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        <div>
+        <div className="lg:col-span-4">
           <label
             htmlFor="mtv-waktu"
             className="mb-1.5 block text-xs font-bold text-slate-700"
@@ -396,7 +571,7 @@ export function ManagerTableVisitSection({
           </div>
         </div>
 
-        <div>
+        <div className="lg:col-span-3">
           <label
             htmlFor="mtv-table"
             className="mb-1.5 block text-xs font-bold text-slate-700"
@@ -586,6 +761,62 @@ export function ManagerTableVisitSection({
 
   const renderReportView = () => (
     <div className="space-y-4">
+      {/* Success banner after submit/edit */}
+      {reportNotice && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-800"
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <span>{reportNotice}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            {editable && (
+              <button
+                type="button"
+                onClick={() => {
+                  setReportNotice(null);
+                  setInnerTab('input');
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-extrabold text-emerald-800 hover:bg-emerald-100"
+              >
+                <Plus className="h-3 w-3" />
+                Input Lagi
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setReportNotice(null)}
+              aria-label="Tutup notifikasi"
+              className="rounded-lg p-1 text-emerald-700 hover:bg-emerald-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Hidden by dateRange banner */}
+      {hiddenByDateRangeCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-900">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+            <span>
+              Ada {hiddenByDateRangeCount} data Manager Table Visit di luar filter tanggal aktif (
+              {formatDateRangeLabelID(dateRange!).replace(' to ', ' - ')}).
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBypassDateRange(true)}
+            className="rounded-lg border border-amber-300 bg-white px-3 py-1 text-[11px] font-extrabold text-amber-900 hover:bg-amber-100 whitespace-nowrap"
+          >
+            Tampilkan Semua Tanggal
+          </button>
+        </div>
+      )}
+
       {/* KPI Strip */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <div className="rounded-2xl border border-[#C7D2FE] bg-[#EEF2FF]/70 p-3.5">
@@ -646,6 +877,44 @@ export function ManagerTableVisitSection({
             className="min-h-[38px] w-full rounded-xl border border-slate-200 bg-white py-1.5 pr-8 pl-9 text-xs text-slate-900 placeholder-slate-400 focus:border-[#3B5BDB] focus:outline-none"
           />
         </div>
+
+        {/* Button Filter Tanggal */}
+        <div className="relative inline-flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => openDatePicker(reportDateRef)}
+            className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 text-xs font-extrabold transition-colors whitespace-nowrap ${
+              reportDateFilter
+                ? 'border-[#6C3BFF] bg-[#EEF2FF] text-[#1E2A8A]'
+                : 'border-slate-200 bg-[#F4F5F9] text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <CalendarDays className="h-3.5 w-3.5 text-[#6C3BFF]" />
+            <span>
+              {reportDateFilter ? formatTableVisitDateID(reportDateFilter) : 'Pilih Tanggal'}
+            </span>
+          </button>
+          <input
+            ref={reportDateRef}
+            type="date"
+            value={reportDateFilter}
+            onChange={(e) => setReportDateFilter(e.target.value)}
+            tabIndex={-1}
+            aria-label="Filter tanggal laporan table visit"
+            className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
+          />
+          {reportDateFilter && (
+            <button
+              type="button"
+              onClick={() => setReportDateFilter('')}
+              title="Hapus filter tanggal"
+              className="inline-flex min-h-[38px] items-center justify-center rounded-xl border border-slate-200 bg-white px-2.5 text-[11px] font-bold text-slate-600 hover:bg-slate-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
         <div className="inline-flex flex-wrap gap-1 rounded-xl bg-[#F4F5F9] p-1">
           {(['ALL', ...TABLE_VISIT_JENIS_OPTIONS] as const).map((opt) => (
             <button
@@ -662,10 +931,21 @@ export function ManagerTableVisitSection({
             </button>
           ))}
         </div>
-        {hasDateRange && (
-          <span className="rounded-lg border border-indigo-200 bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-bold text-[#1E2A8A]">
-            Filter: {formatDateRangeLabelID(dateRange!).replace(' to ', ' - ')}
-          </span>
+
+        {hasDateRange && !reportDateFilter && (
+          <button
+            type="button"
+            onClick={() => setBypassDateRange((v) => !v)}
+            className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold whitespace-nowrap ${
+              bypassDateRange
+                ? 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                : 'border-indigo-200 bg-[#EEF2FF] text-[#1E2A8A] hover:bg-indigo-100'
+            }`}
+          >
+            {bypassDateRange
+              ? 'Semua Tanggal (Klik utk Filter)'
+              : `Filter: ${formatDateRangeLabelID(dateRange!).replace(' to ', ' - ')}`}
+          </button>
         )}
       </div>
 
@@ -674,11 +954,48 @@ export function ManagerTableVisitSection({
         <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-4 py-10 text-center">
           <FileText className="mx-auto mb-2 h-8 w-8 text-slate-300" />
           <p className="text-sm font-bold text-slate-600">
-            Belum ada data Manager Table Visit
+            {allItems.length > 0
+              ? 'Tidak ada data yang cocok dengan filter saat ini'
+              : 'Belum ada data Manager Table Visit'}
           </p>
           <p className="mt-1 text-xs text-slate-400">
-            Gunakan tab Input untuk mencatat hasil table visit, keluhan, masukan, atau komentar tamu.
+            {allItems.length > 0
+              ? `Total tersimpan ${allItems.length} data di ${isAllOutlets ? 'semua outlet' : normalizedOutlet}. Ubah atau reset filter untuk menampilkannya.`
+              : 'Gunakan tab Input untuk mencatat hasil table visit, keluhan, masukan, atau komentar tamu.'}
           </p>
+          {otherOutletsWithData.length > 0 && (
+            <p className="mt-2 text-xs font-bold text-[#1E2A8A]">
+              Info: Data sudah tersimpan di outlet lain —{' '}
+              {otherOutletsWithData.map((o) => `${o.outlet} (${o.count})`).join(', ')}.
+            </p>
+          )}
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            {(searchQuery || jenisFilter !== 'ALL' || reportDateFilter || isDateRangeApplied) &&
+              allItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setJenisFilter('ALL');
+                    setReportDateFilter('');
+                    setBypassDateRange(true);
+                  }}
+                  className="rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-4 py-2 text-xs font-extrabold text-[#1E2A8A] hover:bg-indigo-100"
+                >
+                  Tampilkan Semua Data
+                </button>
+              )}
+            {editable && (
+              <button
+                type="button"
+                onClick={() => setInnerTab('input')}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#6C3BFF] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#5B2FE0]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Input Table Visit
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <div className="space-y-4">
@@ -763,7 +1080,14 @@ export function ManagerTableVisitSection({
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {group.items.map((item) => (
-                      <tr key={item.id} className="align-top hover:bg-slate-50/70">
+                      <tr
+                        key={item.id}
+                        className={`align-top transition-colors ${
+                          lastSavedId === item.id
+                            ? 'bg-emerald-50/70 hover:bg-emerald-50'
+                            : 'hover:bg-slate-50/70'
+                        }`}
+                      >
                         <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-700 tabular-nums whitespace-nowrap">
                           {item.waktu || '-'}
                         </td>

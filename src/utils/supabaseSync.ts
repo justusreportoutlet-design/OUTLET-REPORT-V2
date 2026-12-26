@@ -779,6 +779,23 @@ function applyLaporanRowsToLocalCache(
           ? rawObj.storageKey
           : `${row.jenis_laporan}_${row.outlet}`;
       try {
+        if (row.jenis_laporan === 'managerTableVisit') {
+          try {
+            const existingRaw = localStorage.getItem(key);
+            if (existingRaw) {
+              const existingParsed = JSON.parse(existingRaw) as { updatedAt?: number };
+              const incomingUpdatedAt = Number(
+                (rawObj.data as { updatedAt?: number } | null)?.updatedAt ?? 0,
+              );
+              const localUpdatedAt = Number(existingParsed?.updatedAt ?? 0);
+              if (localUpdatedAt > incomingUpdatedAt) {
+                continue;
+              }
+            }
+          } catch {
+            // Fall through to apply incoming cloud payload
+          }
+        }
         localStorage.setItem(key, JSON.stringify(rawObj.data));
         if (row.jenis_laporan === 'manpower' || row.jenis_laporan === 'regionalServiceManager') {
           manpowerUpdated = true;
