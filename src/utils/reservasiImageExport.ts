@@ -1,7 +1,8 @@
 import type { SubmissionRecord } from '../types/report';
-import { getTodayDateISO, parseNumericInput } from './analytics';
+import { getActiveSessionUser, getTodayDateISO, parseNumericInput } from './analytics';
 import {
   RESERVASI_CHECKIN_LOCK_MS,
+  buildWaReservasiTomorrowText,
   classifyWaktuReservasi,
   format24hFromEpoch,
   formatWaktuReservasiDisplay,
@@ -964,4 +965,571 @@ export function exportReservasiRecapImageAndShare(params: {
   document.body.removeChild(waLink);
 
   return { dataUrl, fileName, waUrl, waText };
+}
+
+function escapeHtml(value: string): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatDateHeadlineEN(isoDate: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((isoDate || '').trim());
+  if (!m) return isoDate || '-';
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (Number.isNaN(dt.getTime())) return isoDate;
+  return dt.toLocaleDateString('en-US', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
+export interface ReservasiTomorrowHtmlExportResult {
+  fileName: string;
+  waUrl: string;
+  waText: string;
+  htmlContent: string;
+}
+
+export function buildReservasiTomorrowHtmlContent(params: {
+  tomorrowISO: string;
+  tomorrowList: SubmissionRecord[];
+  selectedOutlet: string;
+  includePhone?: boolean;
+  waText?: string;
+  senderName?: string;
+  senderRole?: string;
+}): { htmlContent: string; waText: string; fileName: string } {
+  const {
+    tomorrowISO,
+    tomorrowList,
+    selectedOutlet,
+    includePhone = true,
+  } = params;
+  const nowMs = Date.now();
+  const cleanOutlet = (selectedOutlet ?? '').trim();
+  const isAllOutlets = !cleanOutlet || cleanOutlet === 'ALL';
+  const outletLabel = isAllOutlets ? 'Semua Outlet' : cleanOutlet;
+
+  const sessionUser = getActiveSessionUser();
+  const senderName = (params.senderName ?? sessionUser.name).trim();
+  const senderRole = (params.senderRole ?? sessionUser.role).trim();
+
+  const waText =
+    params.waText ??
+    buildWaReservasiTomorrowText({
+      tomorrowISO,
+      tomorrowList,
+      selectedOutlet,
+      senderName,
+      senderRole,
+    });
+
+  const sortedAll = sortRecords(tomorrowList);
+  const overall = summarizeGroup(sortedAll);
+  const colSpan = includePhone ? 11 : 10;
+
+  const outletGroups: Array<{ outletName: string; records: SubmissionRecord[] }> = [];
+  if (isAllOutlets) {
+    const map = new Map<string, SubmissionRecord[]>();
+    for (const rec of sortedAll) {
+      const outName = (rec.outlet ?? '').trim() || 'Outlet';
+      const existing = map.get(outName) ?? [];
+      existing.push(rec);
+      map.set(outName, existing);
+    }
+    for (const [outletName, list] of Array.from(map.entries()).sort(([a], [b]) =>
+      a.localeCompare(b),
+    )) {
+      outletGroups.push({ outletName, records: sortRecords(list) });
+    }
+  } else {
+    outletGroups.push({ outletName: outletLabel, records: sortedAll });
+  }
+
+  const renderRows = (list: SubmissionRecord[]) =>
+    list
+      .map((rec, idx) => {
+        const vals = rec.vals ?? [];
+        const guestName = vals[0]?.trim() || '-';
+        const kategori = normalizeKategori(vals[13]);
+        const pax = parseNumericInput(vals[3]);
+        const waktu = formatWaktuReservasiDisplay(vals[2], vals[7]);
+        const tableNo = vals[1]?.trim() || '-';
+        const area = vals[4]?.trim() || '-';
+        const phone = vals[8]?.trim() || '-';
+        const menuChoice = vals[9]?.trim() || '-';
+        const req = vals[5]?.trim() || '-';
+        const remark = formatRemarkText(rec, nowMs);
+        const status = getReservasiStatus(rec);
+
+        const rowClass =
+          status === 'cancel' ? 'row-cancel' : idx % 2 === 1 ? 'row-alt' : '';
+        const katClass =
+          kategori === 'Sales Manager'
+            ? 'badge-sales'
+            : kategori === 'Regular'
+              ? 'badge-regular'
+              : 'badge-muted';
+        const remarkClass =
+          status === 'checkin'
+            ? 'remark-checkin'
+            : status === 'reschedule'
+              ? 'remark-reschedule'
+              : status === 'cancel'
+                ? 'remark-cancel'
+                : 'remark-default';
+
+        return `<tr class="${rowClass}">
+          <td class="col-center mono">${idx + 1}</td>
+          <td class="guest-name">${escapeHtml(guestName)}</td>
+          <td><span class="badge ${katClass}">${escapeHtml(kategori)}</span></td>
+          <td class="col-center mono bold">${pax} Pax</td>
+          <td class="nowrap">${escapeHtml(waktu)}</td>
+          <td class="mono bold">${escapeHtml(tableNo)}</td>
+          <td>${escapeHtml(area)}</td>
+          ${includePhone ? `<td class="mono nowrap">${escapeHtml(phone)}</td>` : ''}
+          <td>${escapeHtml(menuChoice)}</td>
+          <td class="cell-wrap">${escapeHtml(req)}</td>
+          <td class="${remarkClass} cell-wrap">${escapeHtml(remark)}</td>
+        </tr>`;
+      })
+      .join('\n');
+
+  const renderSessionGroup = (
+    title: string,
+    meta: string,
+    headerClass: string,
+    list: SubmissionRecord[],
+    emptyText: string,
+  ) => `
+    <tr class="${headerClass}">
+      <td colspan="${colSpan}">
+        <div class="group-bar">
+          <span>${escapeHtml(title)}</span>
+          <span class="group-meta">${escapeHtml(meta)}</span>
+        </div>
+      </td>
+    </tr>
+    ${
+      list.length > 0
+        ? renderRows(list)
+        : `<tr><td colspan="${colSpan}" class="empty-cell">${escapeHtml(emptyText)}</td></tr>`
+    }
+  `;
+
+  const tablesHtml =
+    outletGroups.length === 0
+      ? `<section class="card">
+          <div class="empty-state">Belum ada data reservasi untuk besok (${escapeHtml(formatDateHeadlineID(tomorrowISO))}).</div>
+        </section>`
+      : outletGroups
+          .map(({ outletName, records }) => {
+            const st = summarizeGroup(records);
+            const lunchList = records.filter(
+              (r) => classifyWaktuReservasi(r.vals?.[2], r.vals?.[7]) === 'lunch',
+            );
+            const dinnerList = records.filter(
+              (r) => classifyWaktuReservasi(r.vals?.[2], r.vals?.[7]) === 'dinner',
+            );
+            const otherList = records.filter(
+              (r) => classifyWaktuReservasi(r.vals?.[2], r.vals?.[7]) === 'other',
+            );
+
+            return `<section class="card">
+              <div class="section-head">
+                <div>
+                  <h2>${escapeHtml(outletName)}</h2>
+                  <p class="section-sub">
+                    LUNCH: <b>${st.lunchPax} Pax // ${st.lunchCount} Group</b>
+                    &nbsp;&middot;&nbsp;
+                    DINNER: <b>${st.dinnerPax} Pax // ${st.dinnerCount} Group</b>
+                    &nbsp;&middot;&nbsp;
+                    Sales Manager: <b>${st.salesPax} Pax (${st.salesCount})</b>
+                    &nbsp;&middot;&nbsp;
+                    Regular: <b>${st.regularPax} Pax (${st.regularCount})</b>
+                  </p>
+                </div>
+                <div class="section-total">${st.totalPax} Pax // ${st.activeCount} Group</div>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th class="col-center" style="width:44px">No</th>
+                      <th>Nama Tamu</th>
+                      <th>Kategori</th>
+                      <th class="col-center">Cover</th>
+                      <th>Waktu / Jam</th>
+                      <th>Table</th>
+                      <th>Area</th>
+                      ${includePhone ? '<th>No. Telp</th>' : ''}
+                      <th>Menu</th>
+                      <th>Request</th>
+                      <th>Remark</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${renderSessionGroup(
+                      'LUNCH',
+                      `${st.lunchPax} Pax // ${st.lunchCount} Group Aktif`,
+                      'group-lunch',
+                      lunchList,
+                      'Belum ada reservasi Lunch.',
+                    )}
+                    ${renderSessionGroup(
+                      'DINNER',
+                      `${st.dinnerPax} Pax // ${st.dinnerCount} Group Aktif`,
+                      'group-dinner',
+                      dinnerList,
+                      'Belum ada reservasi Dinner.',
+                    )}
+                    ${
+                      otherList.length > 0
+                        ? renderSessionGroup(
+                            'SESI LAINNYA',
+                            `${otherList.length} Group`,
+                            'group-other',
+                            otherList,
+                            '',
+                          )
+                        : ''
+                    }
+                  </tbody>
+                </table>
+              </div>
+            </section>`;
+          })
+          .join('\n');
+
+  const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(waText)}`;
+  const waTextJson = JSON.stringify(waText).replace(/</g, '\\u003c');
+  const outletSlug = (outletLabel || 'Semua-Outlet')
+    .trim()
+    .replace(/[^a-zA-Z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const fileName = `Reservasi-Tomorrow-${outletSlug}-${tomorrowISO}.html`;
+
+  const htmlContent = `<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reservasi Tomorrow - ${escapeHtml(outletLabel)} (${escapeHtml(tomorrowISO)})</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #F4F5F9;
+      color: #0F172A;
+      line-height: 1.45;
+      padding: 20px;
+    }
+    .container { max-width: 1320px; margin: 0 auto; }
+    .banner {
+      background: linear-gradient(135deg, #1E2A8A 0%, #4338CA 100%);
+      color: #FFFFFF;
+      border-radius: 18px;
+      padding: 22px 26px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      box-shadow: 0 10px 24px rgba(30, 42, 138, 0.16);
+      margin-bottom: 16px;
+    }
+    .banner h1 { margin: 0; font-size: 22px; font-weight: 900; letter-spacing: 0.03em; }
+    .banner p { margin: 4px 0 0; font-size: 13px; color: #E0E7FF; font-weight: 600; }
+    .banner-right { text-align: right; font-size: 12px; color: #E0E7FF; font-weight: 600; }
+    .banner-right strong { color: #FFFFFF; font-size: 15px; display: block; margin-top: 2px; }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .kpi {
+      background: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+    .kpi.total { background: #EEF2FF; border-color: #C7D2FE; }
+    .kpi.lunch { background: #FFFBEB; border-color: #FDE68A; }
+    .kpi.dinner { background: #EEF2FF; border-color: #C7D2FE; }
+    .kpi-label { font-size: 10px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: #475569; }
+    .kpi.total .kpi-label { color: #1E2A8A; }
+    .kpi.lunch .kpi-label { color: #92400E; }
+    .kpi.dinner .kpi-label { color: #3730A3; }
+    .kpi-val { font-size: 20px; font-weight: 900; color: #0F172A; margin-top: 4px; font-variant-numeric: tabular-nums; }
+    .kpi.total .kpi-val { color: #1E2A8A; }
+    .kpi.lunch .kpi-val { color: #78350F; }
+    .kpi.dinner .kpi-val { color: #312E81; }
+    .kpi-sub { font-size: 11px; color: #64748B; font-weight: 600; margin-top: 2px; }
+    .card {
+      background: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      border-radius: 16px;
+      overflow: hidden;
+      margin-bottom: 16px;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+    }
+    .wa-card-head {
+      background: #ECFDF5;
+      border-bottom: 1px solid #A7F3D0;
+      padding: 14px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .wa-card-head h2 { margin: 0; font-size: 14px; font-weight: 900; color: #065F46; letter-spacing: 0.02em; }
+    .wa-card-head p { margin: 2px 0 0; font-size: 11px; color: #047857; font-weight: 600; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btn {
+      appearance: none;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s ease;
+    }
+    .btn-wa { background: #059669; color: #FFFFFF; }
+    .btn-wa:hover { background: #047857; }
+    .btn-copy { background: #FFFFFF; color: #065F46; border-color: #6EE7B7; }
+    .btn-copy:hover { background: #D1FAE5; }
+    .btn-print { background: #EEF2FF; color: #1E2A8A; border-color: #C7D2FE; }
+    .btn-print:hover { background: #E0E7FF; }
+    .wa-pre {
+      margin: 0;
+      padding: 16px 18px;
+      background: #F8FAFC;
+      color: #0F172A;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12.5px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      line-height: 1.55;
+    }
+    .section-head {
+      background: #EEF2FF;
+      border-bottom: 1px solid #C7D2FE;
+      padding: 14px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .section-head h2 { margin: 0; font-size: 15px; font-weight: 900; color: #1E2A8A; }
+    .section-sub { margin: 3px 0 0; font-size: 11px; color: #475569; }
+    .section-total {
+      background: #FFFFFF;
+      border: 1px solid #C7D2FE;
+      color: #1E2A8A;
+      border-radius: 10px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+    }
+    .table-wrap { width: 100%; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; min-width: 960px; }
+    thead th {
+      background: #1E2A8A;
+      color: #FFFFFF;
+      text-align: left;
+      padding: 10px 10px;
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    tbody td {
+      padding: 9px 10px;
+      border-bottom: 1px solid #E2E8F0;
+      vertical-align: top;
+    }
+    .row-alt { background: #F8FAFC; }
+    .row-cancel { background: #FEF2F2; color: #991B1B; }
+    .row-cancel .guest-name { color: #B91C1C; text-decoration: line-through; }
+    .col-center { text-align: center !important; }
+    .mono { font-variant-numeric: tabular-nums; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .bold { font-weight: 800; }
+    .nowrap { white-space: nowrap; }
+    .cell-wrap { white-space: pre-wrap; max-width: 240px; }
+    .guest-name { font-weight: 800; color: #1E2A8A; }
+    .group-lunch td { background: #FEF3C7; color: #92400E; border-bottom: 1px solid #FDE68A; font-weight: 800; padding: 7px 14px; }
+    .group-dinner td { background: #E0E7FF; color: #3730A3; border-bottom: 1px solid #C7D2FE; font-weight: 800; padding: 7px 14px; }
+    .group-other td { background: #F1F5F9; color: #334155; border-bottom: 1px solid #CBD5E1; font-weight: 800; padding: 7px 14px; }
+    .group-bar { display: flex; justify-content: space-between; align-items: center; font-size: 11px; letter-spacing: 0.05em; }
+    .group-meta { font-weight: 700; }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 10px;
+      font-weight: 800;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+    .badge-sales { background: #F5F3FF; color: #6D28D9; border-color: #DDD6FE; }
+    .badge-regular { background: #F0F9FF; color: #0369A1; border-color: #BAE6FD; }
+    .badge-muted { background: #F8FAFC; color: #64748B; border-color: #E2E8F0; }
+    .remark-checkin { color: #047857; font-weight: 700; }
+    .remark-reschedule { color: #B45309; font-weight: 700; }
+    .remark-cancel { color: #DC2626; font-weight: 700; }
+    .remark-default { color: #64748B; }
+    .empty-cell { text-align: center; font-style: italic; color: #64748B; padding: 16px; }
+    .empty-state { text-align: center; color: #64748B; padding: 36px 20px; font-weight: 600; }
+    .footer { text-align: center; font-size: 11px; color: #64748B; font-weight: 600; margin-top: 8px; }
+    @media print {
+      body { background: #FFFFFF; padding: 0; }
+      .btn-row { display: none !important; }
+      .card { box-shadow: none; break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="banner">
+      <div>
+        <h1>RESERVASI TOMORROW</h1>
+        <p>${escapeHtml(outletLabel)} &nbsp;&middot;&nbsp; ${escapeHtml(formatDateHeadlineEN(tomorrowISO))} (${escapeHtml(formatDateHeadlineID(tomorrowISO))})</p>
+      </div>
+      <div class="banner-right">
+        Dicetak: ${escapeHtml(formatNow24h())}${senderName ? ` &middot; ${escapeHtml(senderName)}${senderRole ? ` (${escapeHtml(senderRole)})` : ''}` : ''}
+        <strong>Total: ${overall.totalPax} Pax // ${overall.activeCount} Group</strong>
+      </div>
+    </header>
+
+    <div class="kpi-grid">
+      <div class="kpi total">
+        <div class="kpi-label">Total Reservation</div>
+        <div class="kpi-val">${overall.totalPax} Pax</div>
+        <div class="kpi-sub">${overall.activeCount} Group Aktif</div>
+      </div>
+      <div class="kpi lunch">
+        <div class="kpi-label">Lunch</div>
+        <div class="kpi-val">${overall.lunchPax} Pax</div>
+        <div class="kpi-sub">${overall.lunchCount} Group Aktif</div>
+      </div>
+      <div class="kpi dinner">
+        <div class="kpi-label">Dinner</div>
+        <div class="kpi-val">${overall.dinnerPax} Pax</div>
+        <div class="kpi-sub">${overall.dinnerCount} Group Aktif</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Sales Manager</div>
+        <div class="kpi-val">${overall.salesPax} Pax</div>
+        <div class="kpi-sub">${overall.salesCount} Group Aktif</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Regular</div>
+        <div class="kpi-val">${overall.regularPax} Pax</div>
+        <div class="kpi-sub">${overall.regularCount} Group Aktif</div>
+      </div>
+    </div>
+
+    <section class="card">
+      <div class="wa-card-head">
+        <div>
+          <h2>TEMPLATE COPY WA TOMORROW</h2>
+          <p>Gabungan ringkasan Lunch, Dinner, Total Reservation &amp; penutup siap kirim ke WhatsApp</p>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-copy" id="copyWaBtn">Copy WA Tomorrow</button>
+          <a class="btn btn-wa" href="${escapeHtml(waUrl)}" target="_blank" rel="noopener noreferrer">Kirim ke WhatsApp</a>
+          <button type="button" class="btn btn-print" onclick="window.print()">Print / Save PDF</button>
+        </div>
+      </div>
+      <pre class="wa-pre" id="waTextBox">${escapeHtml(waText)}</pre>
+    </section>
+
+    ${tablesHtml}
+
+    <p class="footer">OUTLET REPORT V2 &middot; HTML Reservasi Tomorrow (${escapeHtml(outletLabel)}) &middot; Digabung dengan Template Copy WA Tomorrow</p>
+  </div>
+  <script>
+    (function() {
+      var waText = ${waTextJson};
+      var btn = document.getElementById('copyWaBtn');
+      if (!btn) return;
+      function markCopied() {
+        btn.textContent = 'WA Tomorrow Tersalin!';
+        setTimeout(function() { btn.textContent = 'Copy WA Tomorrow'; }, 2200);
+      }
+      function fallbackCopy(text) {
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.left = '-9999px';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          markCopied();
+        } catch (e) {}
+      }
+      btn.addEventListener('click', function() {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(waText).then(markCopied).catch(function() {
+            fallbackCopy(waText);
+          });
+        } else {
+          fallbackCopy(waText);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>`;
+
+  return { htmlContent, waText, fileName };
+}
+
+export function downloadHtmlFile(htmlContent: string, fileName: string): void {
+  const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+export function exportReservasiTomorrowHtmlAndShare(params: {
+  tomorrowISO: string;
+  tomorrowList: SubmissionRecord[];
+  selectedOutlet: string;
+  includePhone?: boolean;
+  senderName?: string;
+  senderRole?: string;
+}): ReservasiTomorrowHtmlExportResult {
+  const { htmlContent, waText, fileName } =
+    buildReservasiTomorrowHtmlContent(params);
+  downloadHtmlFile(htmlContent, fileName);
+  copyPlainTextSyncOrAsync(waText);
+  const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(waText)}`;
+  return { fileName, waUrl, waText, htmlContent };
 }

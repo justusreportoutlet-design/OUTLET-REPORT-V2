@@ -72,10 +72,13 @@ import {
 import {
   copyPlainTextSyncOrAsync,
   copyReservasiImageToClipboard,
+  downloadHtmlFile,
   exportReservasiRecapImageAndShare,
+  exportReservasiTomorrowHtmlAndShare,
   loadReservasiShowPhonePref,
   saveReservasiShowPhonePref,
   type ReservasiImageExportResult,
+  type ReservasiTomorrowHtmlExportResult,
 } from '../utils/reservasiImageExport';
 import { ReservasiAiUploadModal } from './ReservasiAiUploadModal';
 import { DashboardMenuAndLostFoundSection } from './DashboardMenuAndLostFoundSection';
@@ -159,6 +162,8 @@ export function AnalyticsDashboard({
   );
   const [htmlImageExport, setHtmlImageExport] =
     useState<ReservasiImageExportResult | null>(null);
+  const [tomorrowHtmlExport, setTomorrowHtmlExport] =
+    useState<ReservasiTomorrowHtmlExportResult | null>(null);
   const [showAiReservasiModal, setShowAiReservasiModal] = useState(false);
   const [resNowMs, setResNowMs] = useState<number>(() => Date.now());
   const [reservasiDayOffset, setReservasiDayOffset] = useState<number>(0);
@@ -1466,6 +1471,25 @@ export function AnalyticsDashboard({
             <button
               type="button"
               onClick={() => {
+                const res = exportReservasiTomorrowHtmlAndShare({
+                  tomorrowISO: reservasiDashboardData.tomorrowISO,
+                  tomorrowList: reservasiDashboardData.tomorrowList,
+                  selectedOutlet,
+                  includePhone: showReservasiPhone,
+                });
+                setTomorrowHtmlExport(res);
+                setCopiedWaTomorrow(true);
+                window.setTimeout(() => setCopiedWaTomorrow(false), 2500);
+              }}
+              title="Download HTML Reservasi Tomorrow yang digabung dengan Template Copy WA Tomorrow & otomatis menyalin teks WA"
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-extrabold text-amber-900 transition-colors hover:bg-amber-100 whitespace-nowrap shrink-0"
+            >
+              <FileCode2 className="h-3.5 w-3.5" />
+              HTML Tomorrow &amp; WA
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 const txt = buildWaReservasiTomorrowText({
                   tomorrowISO: reservasiDashboardData.tomorrowISO,
                   tomorrowList: reservasiDashboardData.tomorrowList,
@@ -1491,6 +1515,65 @@ export function AnalyticsDashboard({
             </button>
           </div>
         </div>
+
+        {tomorrowHtmlExport && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-950">
+            <div className="flex items-center gap-2 font-semibold">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-amber-600" />
+              <span>
+                HTML Reservasi Tomorrow (<b>{tomorrowHtmlExport.fileName}</b>) berhasil di-download &amp; digabung dengan Template Copy WA Tomorrow (teks WA sudah otomatis tersalin).
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={tomorrowHtmlExport.waUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white transition-colors hover:bg-emerald-700"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+                Buka WhatsApp
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  copyPlainTextSyncOrAsync(tomorrowHtmlExport.waText);
+                  setCopiedWaTomorrow(true);
+                  window.setTimeout(() => setCopiedWaTomorrow(false), 2500);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+              >
+                {copiedWaTomorrow ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                {copiedWaTomorrow ? 'WA Tomorrow Tersalin' : 'Copy WA Tomorrow'}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  downloadHtmlFile(
+                    tomorrowHtmlExport.htmlContent,
+                    tomorrowHtmlExport.fileName,
+                  )
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-bold text-[#1E2A8A] hover:bg-indigo-50"
+              >
+                <FileCode2 className="h-3.5 w-3.5" />
+                Download Ulang HTML
+              </button>
+              <button
+                type="button"
+                onClick={() => setTomorrowHtmlExport(null)}
+                aria-label="Tutup info HTML Tomorrow"
+                className="rounded-lg p-1 text-amber-800 hover:bg-amber-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {htmlImageExport && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/90 px-3.5 py-2.5 text-xs text-emerald-900">
