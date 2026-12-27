@@ -279,6 +279,7 @@ export function DashboardManagerTableVisitSection({
                 {isAllOutlets && <th className="px-3 py-2 text-left">Outlet</th>}
                 <th className="px-3 py-2 text-left">Nomor Table</th>
                 <th className="px-3 py-2 text-left">Nama Staff</th>
+                <th className="px-3 py-2 text-left">Staff Order</th>
                 <th className="px-3 py-2 text-center">Kategori</th>
                 <th className="px-3 py-2 text-left">Feedback Tamu</th>
                 <th className="px-3 py-2 text-left">Action Plan</th>
@@ -306,6 +307,9 @@ export function DashboardManagerTableVisitSection({
                   </td>
                   <td className="px-3 py-2 font-semibold text-slate-700 whitespace-nowrap">
                     {item.handleBy || '-'}
+                  </td>
+                  <td className="px-3 py-2 font-semibold text-slate-700 whitespace-nowrap">
+                    {item.staffOrder || '-'}
                   </td>
                   <td className="px-3 py-2 text-center whitespace-nowrap">
                     <span

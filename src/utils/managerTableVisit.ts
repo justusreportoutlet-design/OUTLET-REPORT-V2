@@ -20,6 +20,7 @@ export interface ManagerTableVisitItem {
   jenis: TableVisitJenis;
   detailKeluhan: string;
   handleBy: string; // Nama Staff (yang melakukan visit)
+  staffOrder?: string; // Staff Order
   picLeader: string; // PIC
   actionPlan: string; // Action Plan (apabila ada Bad Comment)
   statusTamu?: string; // Status Tamu
@@ -149,6 +150,7 @@ function sanitizeItem(raw: Partial<ManagerTableVisitItem>, fallbackOutlet: strin
     jenis: normalizeTableVisitJenis(raw.jenis),
     detailKeluhan: String(raw.detailKeluhan ?? '').trim(),
     handleBy: String(raw.handleBy ?? '').trim(),
+    staffOrder: String(raw.staffOrder ?? '').trim(),
     picLeader: String(raw.picLeader ?? '').trim(),
     actionPlan: String(raw.actionPlan ?? '').trim(),
     statusTamu: String(raw.statusTamu ?? '').trim(),
@@ -260,6 +262,7 @@ export function addManagerTableVisitItem(
     jenis: TableVisitJenis;
     detailKeluhan: string;
     handleBy: string;
+    staffOrder?: string;
     picLeader: string;
     actionPlan: string;
     statusTamu?: string;
@@ -280,6 +283,7 @@ export function addManagerTableVisitItem(
     jenis: normalizeTableVisitJenis(input.jenis),
     detailKeluhan: input.detailKeluhan.trim(),
     handleBy: input.handleBy.trim(),
+    staffOrder: (input.staffOrder ?? '').trim(),
     picLeader: input.picLeader.trim(),
     actionPlan: input.actionPlan.trim(),
     statusTamu: (input.statusTamu ?? '').trim(),
@@ -305,6 +309,7 @@ export function updateManagerTableVisitItem(
     jenis: TableVisitJenis;
     detailKeluhan: string;
     handleBy: string;
+    staffOrder?: string;
     picLeader: string;
     actionPlan: string;
     statusTamu?: string;
@@ -329,6 +334,10 @@ export function updateManagerTableVisitItem(
       jenis: normalizeTableVisitJenis(updates.jenis),
       detailKeluhan: updates.detailKeluhan.trim(),
       handleBy: updates.handleBy.trim(),
+      staffOrder:
+        updates.staffOrder !== undefined
+          ? updates.staffOrder.trim()
+          : (it.staffOrder ?? ''),
       picLeader: updates.picLeader.trim(),
       actionPlan: updates.actionPlan.trim(),
       statusTamu: updates.statusTamu !== undefined ? updates.statusTamu.trim() : (it.statusTamu ?? ''),
@@ -359,6 +368,7 @@ export function validateManagerTableVisitItem(outlet: string, id: string): boole
     jenis: target.jenis,
     detailKeluhan: target.detailKeluhan,
     handleBy: target.handleBy,
+    staffOrder: target.staffOrder,
     picLeader: target.picLeader,
     actionPlan: target.actionPlan,
     statusTamu: target.statusTamu,
@@ -443,6 +453,7 @@ export function buildManagerTableVisitWaText(
     lines.push(
       `${idx + 1}. *[${getTableVisitJenisDisplayLabel(it.jenis)}]* Table *${it.nomorTable || '-'}*${it.waktu ? ` (${it.waktu})` : ''} — ${it.validated ? 'Tervalidasi' : 'Draft'}`,
       `   • Nama Staff: ${it.handleBy || '-'}`,
+      `   • Staff Order: ${it.staffOrder || '-'}`,
       `   • Feedback Tamu: ${it.detailKeluhan || '-'}`,
       `   • Action Plan: ${it.actionPlan || '-'}`,
       `   • Status Tamu: ${it.statusTamu || '-'}`,

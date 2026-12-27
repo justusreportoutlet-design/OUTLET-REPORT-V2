@@ -105,6 +105,7 @@ export function ManagerTableVisitSection({
   const [jenis, setJenis] = useState<TableVisitJenis>('Complaint');
   const [detailKeluhan, setDetailKeluhan] = useState('');
   const [handleBy, setHandleBy] = useState('');
+  const [staffOrder, setStaffOrder] = useState('');
   const [picLeader, setPicLeader] = useState('');
   const [actionPlan, setActionPlan] = useState('');
   const [statusTamu, setStatusTamu] = useState('');
@@ -220,7 +221,7 @@ export function ManagerTableVisitSection({
       }
       if (jenisFilter !== 'ALL' && it.jenis !== jenisFilter) return false;
       if (!q) return true;
-      const hay = `${it.outlet} ${it.tanggal} ${it.waktu} ${it.nomorTable} ${it.jenis} ${it.detailKeluhan} ${it.handleBy} ${it.picLeader} ${it.actionPlan}`.toLowerCase();
+      const hay = `${it.outlet} ${it.tanggal} ${it.waktu} ${it.nomorTable} ${it.jenis} ${it.detailKeluhan} ${it.handleBy} ${it.staffOrder ?? ''} ${it.picLeader} ${it.actionPlan}`.toLowerCase();
       return hay.includes(q);
     });
   }, [allItems, reportDateFilter, isDateRangeApplied, dateRange, jenisFilter, searchQuery]);
@@ -274,6 +275,7 @@ export function ManagerTableVisitSection({
           jenis,
           detailKeluhan,
           handleBy,
+          staffOrder,
           picLeader,
           actionPlan,
           statusTamu,
@@ -293,6 +295,7 @@ export function ManagerTableVisitSection({
         jenis,
         detailKeluhan,
         handleBy,
+        staffOrder,
         picLeader,
         actionPlan,
         statusTamu,
@@ -319,6 +322,7 @@ export function ManagerTableVisitSection({
     jenis,
     detailKeluhan,
     handleBy,
+    staffOrder,
     picLeader,
     actionPlan,
     statusTamu,
@@ -350,6 +354,7 @@ export function ManagerTableVisitSection({
     setJenis('Complaint');
     setDetailKeluhan('');
     setHandleBy('');
+    setStaffOrder('');
     setPicLeader('');
     setActionPlan('');
     setStatusTamu('');
@@ -366,6 +371,7 @@ export function ManagerTableVisitSection({
     setJenis(item.jenis);
     setDetailKeluhan(item.detailKeluhan);
     setHandleBy(item.handleBy);
+    setStaffOrder(item.staffOrder ?? '');
     setPicLeader(item.picLeader);
     setActionPlan(item.actionPlan);
     setStatusTamu(item.statusTamu ?? '');
@@ -445,6 +451,7 @@ export function ManagerTableVisitSection({
             jenis,
             detailKeluhan,
             handleBy,
+            staffOrder,
             picLeader,
             actionPlan,
             statusTamu,
@@ -458,6 +465,7 @@ export function ManagerTableVisitSection({
             jenis,
             detailKeluhan,
             handleBy,
+            staffOrder,
             picLeader,
             actionPlan,
             statusTamu,
@@ -471,6 +479,7 @@ export function ManagerTableVisitSection({
             jenis,
             detailKeluhan,
             handleBy,
+            staffOrder,
             picLeader,
             actionPlan,
             statusTamu,
@@ -499,6 +508,7 @@ export function ManagerTableVisitSection({
         jenis,
         detailKeluhan,
         handleBy,
+        staffOrder,
         picLeader,
         actionPlan,
         statusTamu,
@@ -536,6 +546,7 @@ export function ManagerTableVisitSection({
         jenis,
         detailKeluhan,
         handleBy,
+        staffOrder,
         picLeader,
         actionPlan,
         statusTamu,
@@ -566,6 +577,7 @@ export function ManagerTableVisitSection({
       jenis,
       detailKeluhan,
       handleBy,
+      staffOrder,
       picLeader,
       actionPlan,
       statusTamu,
@@ -796,47 +808,90 @@ export function ManagerTableVisitSection({
         </div>
       </div>
 
-      {/* Nama Staff (yang melakukan visit) */}
-      <div>
-        <label
-          htmlFor="mtv-handle"
-          className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-700"
-        >
-          <Users className="h-3.5 w-3.5 text-[#3B5BDB]" />
-          <span>
-            Nama Staff <span className="font-medium text-slate-500">(yang melakukan visit)</span>{' '}
-            <span className="text-rose-500">*</span>
-          </span>
-        </label>
-        {manpowerStaff.length > 0 ? (
-          <select
-            id="mtv-handle"
-            value={handleBy}
-            onChange={(e) => setHandleBy(e.target.value)}
-            className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3 py-2 text-xs font-bold text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
+      {/* Nama Staff (yang melakukan visit) & Staff Order */}
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+        <div>
+          <label
+            htmlFor="mtv-handle"
+            className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-700"
           >
-            <option value="">-- Pilih Nama Staff Man Power --</option>
-            {manpowerStaff.map((s) => (
-              <option key={`h-${s.department}-${s.name}`} value={s.name}>
-                {s.name}
-                {s.role ? ` — ${s.role}` : ''} ({s.department})
-              </option>
-            ))}
-            {handleBy &&
-              !manpowerStaff.some(
-                (s) => s.name.toLowerCase() === handleBy.toLowerCase(),
-              ) && <option value={handleBy}>{handleBy}</option>}
-          </select>
-        ) : (
-          <input
-            id="mtv-handle"
-            type="text"
-            value={handleBy}
-            onChange={(e) => setHandleBy(e.target.value)}
-            placeholder="Ketik nama staff yang melakukan visit"
-            className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2 text-xs font-medium text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
-          />
-        )}
+            <Users className="h-3.5 w-3.5 text-[#3B5BDB]" />
+            <span>
+              Nama Staff <span className="font-medium text-slate-500">(yang melakukan visit)</span>{' '}
+              <span className="text-rose-500">*</span>
+            </span>
+          </label>
+          {manpowerStaff.length > 0 ? (
+            <select
+              id="mtv-handle"
+              value={handleBy}
+              onChange={(e) => setHandleBy(e.target.value)}
+              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3 py-2 text-xs font-bold text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
+            >
+              <option value="">-- Pilih Nama Staff Man Power --</option>
+              {manpowerStaff.map((s) => (
+                <option key={`h-${s.department}-${s.name}`} value={s.name}>
+                  {s.name}
+                  {s.role ? ` — ${s.role}` : ''} ({s.department})
+                </option>
+              ))}
+              {handleBy &&
+                !manpowerStaff.some(
+                  (s) => s.name.toLowerCase() === handleBy.toLowerCase(),
+                ) && <option value={handleBy}>{handleBy}</option>}
+            </select>
+          ) : (
+            <input
+              id="mtv-handle"
+              type="text"
+              value={handleBy}
+              onChange={(e) => setHandleBy(e.target.value)}
+              placeholder="Ketik nama staff yang melakukan visit"
+              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2 text-xs font-medium text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
+            />
+          )}
+        </div>
+
+        <div>
+          <label
+            htmlFor="mtv-staff-order"
+            className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-700"
+          >
+            <Users className="h-3.5 w-3.5 text-[#6C3BFF]" />
+            <span>
+              Staff Order <span className="font-medium text-slate-400">(opsional)</span>
+            </span>
+          </label>
+          {manpowerStaff.length > 0 ? (
+            <select
+              id="mtv-staff-order"
+              value={staffOrder}
+              onChange={(e) => setStaffOrder(e.target.value)}
+              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3 py-2 text-xs font-bold text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
+            >
+              <option value="">-- Pilih Nama Staff Order --</option>
+              {manpowerStaff.map((s) => (
+                <option key={`so-${s.department}-${s.name}`} value={s.name}>
+                  {s.name}
+                  {s.role ? ` — ${s.role}` : ''} ({s.department})
+                </option>
+              ))}
+              {staffOrder &&
+                !manpowerStaff.some(
+                  (s) => s.name.toLowerCase() === staffOrder.toLowerCase(),
+                ) && <option value={staffOrder}>{staffOrder}</option>}
+            </select>
+          ) : (
+            <input
+              id="mtv-staff-order"
+              type="text"
+              value={staffOrder}
+              onChange={(e) => setStaffOrder(e.target.value)}
+              placeholder="Ketik nama staff order"
+              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2 text-xs font-medium text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
+            />
+          )}
+        </div>
       </div>
 
       {/* Feedback Tamu: kategori + detail */}
@@ -1345,6 +1400,7 @@ export function ManagerTableVisitSection({
                         <th className="px-3 py-2.5 text-left">Outlet</th>
                       )}
                       <th className="px-3 py-2.5 text-left">Nama Staff</th>
+                      <th className="px-3 py-2.5 text-left">Staff Order</th>
                       <th className="w-28 px-3 py-2.5 text-center">Kategori</th>
                       <th className="px-3 py-2.5 text-left">Feedback Tamu</th>
                       <th className="px-3 py-2.5 text-left">Action Plan</th>
@@ -1379,6 +1435,9 @@ export function ManagerTableVisitSection({
                         )}
                         <td className="px-3 py-2.5 font-semibold text-slate-700 whitespace-nowrap">
                           {item.handleBy || '-'}
+                        </td>
+                        <td className="px-3 py-2.5 font-semibold text-slate-700 whitespace-nowrap">
+                          {item.staffOrder || '-'}
                         </td>
                         <td className="px-3 py-2.5 text-center whitespace-nowrap">
                           <span
