@@ -175,8 +175,12 @@ export function LoginView({ onLogin }: LoginViewProps) {
     if (errorMsg) setErrorMsg('');
     if (nextRole === REGIONAL_SERVICE_MANAGER_ROLE) {
       setName(DEFAULT_REGIONAL_SERVICE_MANAGER_NAME);
+      setOutlet('ALL');
     } else {
       setName('');
+      if (outlet === 'ALL') {
+        setOutlet('');
+      }
     }
   };
 
@@ -299,7 +303,7 @@ export function LoginView({ onLogin }: LoginViewProps) {
             </select>
             {isRsmSelected && (
               <p className="mt-1 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-[10px] font-semibold text-indigo-800">
-                Posisi ini tampil di seluruh outlet dan tidak menambah jumlah Man Power outlet.
+                Posisi ini tampil di seluruh outlet, dapat memilih <b>Semua Outlet</b> untuk input data di setiap outlet tanpa logout, dan tidak menambah jumlah Man Power outlet.
               </p>
             )}
           </div>
@@ -323,6 +327,9 @@ export function LoginView({ onLogin }: LoginViewProps) {
               <option value="">
                 {role ? '-- Pilih Outlet --' : '-- Pilih Jabatan Terlebih Dahulu --'}
               </option>
+              {isRsmSelected && (
+                <option value="ALL">Semua Outlet (Input Semua Outlet)</option>
+              )}
               {OUTLETS.map((item) => (
                 <option key={item} value={item}>
                   {item}

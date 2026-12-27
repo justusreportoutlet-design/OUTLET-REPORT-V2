@@ -36,6 +36,11 @@ type DetailMode = 'input' | 'laporan' | 'materi';
 
 const SESSION_STORAGE_KEY = 'v2_session';
 
+function isAllOutletsValue(outlet?: string): boolean {
+  const clean = (outlet ?? '').trim().toLowerCase();
+  return clean === 'all' || clean === 'semua outlet';
+}
+
 function loadSession(): UserSession | null {
   try {
     const raw = localStorage.getItem(SESSION_STORAGE_KEY);
@@ -109,7 +114,11 @@ export default function App() {
 
   useEffect(() => {
     document.title = session ? 'REPORT OUTLET' : 'REPORT OUTLET - Log In';
-    if (session?.outlet) {
+    if (!session?.outlet) return;
+    if (isAllOutletsValue(session.outlet)) {
+      localStorage.removeItem('inputOutlet');
+      localStorage.removeItem('selectedOutlet');
+    } else {
       localStorage.setItem('inputOutlet', session.outlet);
       localStorage.setItem('selectedOutlet', session.outlet);
     }
@@ -121,7 +130,7 @@ export default function App() {
     const stopHybridSync = initHybridRealtimeSync();
     const unsub = onAuthStateChanged(auth, (user) => {
       if (user && session?.outlet) {
-        void loadOutletData(session.outlet);
+        void loadOutletData(isAllOutletsValue(session.outlet) ? undefined : session.outlet);
         void loadAllOutletsDashboardData(OUTLETS, session.outlet);
       }
     });
@@ -134,8 +143,13 @@ export default function App() {
 
   const handleLogin = (newSession: UserSession) => {
     localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(newSession));
-    localStorage.setItem('inputOutlet', newSession.outlet);
-    localStorage.setItem('selectedOutlet', newSession.outlet);
+    if (isAllOutletsValue(newSession.outlet)) {
+      localStorage.removeItem('inputOutlet');
+      localStorage.removeItem('selectedOutlet');
+    } else {
+      localStorage.setItem('inputOutlet', newSession.outlet);
+      localStorage.setItem('selectedOutlet', newSession.outlet);
+    }
     if (
       newSession.role.trim().toLowerCase() === 'regional service manager' &&
       newSession.name.trim()
@@ -253,6 +267,10 @@ export default function App() {
     );
   }
 
+  const isAllOutletsAccess = isAllOutletsValue(session.outlet);
+  const effectiveOutlet = isAllOutletsAccess ? '' : session.outlet;
+  const sessionOutletLabel = isAllOutletsAccess ? 'Semua Outlet' : session.outlet;
+
   return (
     <div
       className="min-h-screen bg-[#F4F5F9] text-slate-900"
@@ -356,7 +374,7 @@ export default function App() {
                   {session.name}
                 </p>
                 <p className="truncate text-[11px] font-medium text-slate-500">
-                  {session.role} · {session.outlet}
+                  {session.role} · {sessionOutletLabel}
                 </p>
               </div>
             </div>
@@ -505,7 +523,7 @@ export default function App() {
         {!activeMenu ? (
           <AnalyticsDashboard
             records={records}
-            inputOutlet={session.outlet}
+            inputOutlet={effectiveOutlet}
             onOpenDrawer={() => setDrawerOpen(true)}
             onOpenMenuReport={(menuId) => openMenu(menuId, 'laporan')}
             onDataChange={refreshRecords}
@@ -513,7 +531,7 @@ export default function App() {
         ) : detailMode === 'input' ? (
           <FormDetailView
             menu={activeMenu}
-            defaultOutlet={session.outlet}
+            defaultOutlet={effectiveOutlet}
             editingRecord={editingRecord?.menu === activeMenu.id ? editingRecord : null}
             onCancelEdit={() => {
               setEditingRecord(null);
@@ -541,7 +559,7 @@ export default function App() {
         ) : (
           <ReportView
             menu={activeMenu}
-            defaultOutlet={session.outlet}
+            defaultOutlet={effectiveOutlet}
             onBack={goHome}
             onOpenInput={() => {
               setEditingRecord(null);

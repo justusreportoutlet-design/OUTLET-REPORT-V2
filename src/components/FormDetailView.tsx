@@ -104,7 +104,12 @@ export function FormDetailView({
 }: FormDetailViewProps) {
   const isEditing = Boolean(editingRecord && editingRecord.menu === menu.id);
   const outletSelectRef = useRef<HTMLSelectElement>(null);
-  const lockedOutlet = defaultOutlet.trim();
+  const cleanDefaultOutlet =
+    defaultOutlet.trim().toLowerCase() === 'all' ||
+    defaultOutlet.trim().toLowerCase() === 'semua outlet'
+      ? ''
+      : defaultOutlet.trim();
+  const lockedOutlet = cleanDefaultOutlet;
   const isOutletLocked = lockedOutlet.length > 0;
   const viewOutletLabel = (() => {
     try {
@@ -203,9 +208,15 @@ export function FormDetailView({
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<DraftPayload>;
         const resolvedDate = parsed.date || getTodayDateString();
+        const rawDraftOutlet = (parsed.outlet ?? defaultOutlet).trim();
+        const normalizedDraftOutlet =
+          rawDraftOutlet.toLowerCase() === 'all' ||
+          rawDraftOutlet.toLowerCase() === 'semua outlet'
+            ? ''
+            : rawDraftOutlet;
         const resolvedOutlet = isOutletLocked
           ? lockedOutlet
-          : (parsed.outlet ?? defaultOutlet);
+          : normalizedDraftOutlet;
         setOutlet(resolvedOutlet);
         setDate(resolvedDate);
         const investorDefaults =

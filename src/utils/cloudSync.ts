@@ -370,7 +370,11 @@ export async function loginOutletWithGoogle(params: {
       };
     }
 
-    localStorage.setItem('inputOutlet', outlet);
+    if (outlet === 'ALL') {
+      localStorage.removeItem('inputOutlet');
+    } else {
+      localStorage.setItem('inputOutlet', outlet);
+    }
     await refreshAllFromSupabase();
 
     return {
