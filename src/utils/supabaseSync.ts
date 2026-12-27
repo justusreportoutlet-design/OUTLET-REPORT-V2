@@ -1,5 +1,10 @@
 import { supabase } from '../supabase';
-import { OUTLETS } from '../data/menus';
+import {
+  OUTLETS,
+  OUTLETS_STORAGE_KEY,
+  applyOutletsList,
+  normalizeOutletsList,
+} from '../data/menus';
 import type { SubmissionRecord } from '../types/report';
 
 export const SHARED_MENU_CATALOG_STORAGE_KEY = 'menu_strategi_shared_catalog_v1';
@@ -75,6 +80,7 @@ const OBJECT_STORE_PREFIXES = new Set([
   'menuProjection',
   'managerTableVisit',
   'guestComplaintReport',
+  'appOutlets',
 ]);
 
 const warnedErrors = new Set<string>();
@@ -592,6 +598,78 @@ export async function fetchRegionalServiceManagerFromSupabase(): Promise<boolean
   }
 }
 
+export async function saveOutletsToSupabase(outlets: string[]): Promise<void> {
+  const cleaned = normalizeOutletsList(outlets);
+  if (cleaned.length === 0) return;
+  const updatedAt = Date.now();
+  const payload = { items: cleaned, updatedAt };
+  try {
+    const { error } = await supabase.from('laporan').upsert(
+      [
+        {
+          id: 'obj:appOutlets:ALL',
+          jenis_laporan: 'appOutlets',
+          outlet: 'ALL',
+          tanggal: '',
+          data: {
+            storageKey: OUTLETS_STORAGE_KEY,
+            data: payload,
+          },
+          ts: updatedAt,
+          updated_at: new Date().toISOString(),
+        },
+      ],
+      { onConflict: 'id' },
+    );
+    if (error) {
+      handleSupabaseError('save outlets list', error);
+      return;
+    }
+    markSupabaseHealthy();
+  } catch (err) {
+    handleSupabaseError('save outlets list', err);
+  }
+}
+
+export async function fetchOutletsFromSupabase(): Promise<boolean> {
+  try {
+    const { data, error } = await supabase
+      .from('laporan')
+      .select('data')
+      .eq('id', 'obj:appOutlets:ALL')
+      .limit(1);
+    if (error) {
+      handleSupabaseError('fetch outlets list', error);
+      return false;
+    }
+    markSupabaseHealthy();
+    const row = Array.isArray(data) && data.length > 0 ? data[0] : null;
+    if (!row) return false;
+    const rawObj = row.data as { data?: unknown };
+    const incoming = rawObj?.data as { items?: unknown; updatedAt?: number } | undefined;
+    const items = normalizeOutletsList(incoming);
+    if (items.length === 0) return false;
+    const incomingUpdatedAt = Number(incoming?.updatedAt ?? 0);
+    try {
+      const existingRaw = localStorage.getItem(OUTLETS_STORAGE_KEY);
+      if (existingRaw) {
+        const existingParsed = JSON.parse(existingRaw) as { updatedAt?: number };
+        const localUpdatedAt = Number(existingParsed?.updatedAt ?? 0);
+        if (localUpdatedAt > incomingUpdatedAt) {
+          return false;
+        }
+      }
+    } catch {
+      // Fall through to apply cloud list
+    }
+    applyOutletsList(items, { persist: true, updatedAt: incomingUpdatedAt || Date.now() });
+    return true;
+  } catch (err) {
+    handleSupabaseError('fetch outlets list', err);
+    return false;
+  }
+}
+
 export async function deleteSubmissionFromSupabase(
   record: Pick<SubmissionRecord, 'id' | 'menu' | 'outlet' | 'ts'>,
 ): Promise<boolean> {
@@ -782,7 +860,8 @@ function applyLaporanRowsToLocalCache(
       try {
         if (
           row.jenis_laporan === 'managerTableVisit' ||
-          row.jenis_laporan === 'guestComplaintReport'
+          row.jenis_laporan === 'guestComplaintReport' ||
+          row.jenis_laporan === 'appOutlets'
         ) {
           try {
             const existingRaw = localStorage.getItem(key);
@@ -799,6 +878,17 @@ function applyLaporanRowsToLocalCache(
           } catch {
             // Fall through to apply incoming cloud payload
           }
+        }
+        if (row.jenis_laporan === 'appOutlets') {
+          const incoming = rawObj.data as { items?: unknown; updatedAt?: number } | undefined;
+          const items = normalizeOutletsList(incoming);
+          if (items.length > 0) {
+            applyOutletsList(items, {
+              persist: true,
+              updatedAt: Number(incoming?.updatedAt ?? Date.now()),
+            });
+          }
+          continue;
         }
         localStorage.setItem(key, JSON.stringify(rawObj.data));
         if (row.jenis_laporan === 'manpower' || row.jenis_laporan === 'regionalServiceManager') {

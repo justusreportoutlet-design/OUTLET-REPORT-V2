@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from './firebase';
-import { MENUS, OUTLETS } from './data/menus';
+import { MENUS, OUTLETS, OUTLETS_UPDATED_EVENT } from './data/menus';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard';
 import { CompetencyMateriView } from './components/CompetencyMateriView';
 import { FormDetailView } from './components/FormDetailView';
@@ -127,6 +127,7 @@ export default function App() {
   useEffect(() => {
     const onCloudUpdated = () => refreshRecords();
     window.addEventListener(CLOUD_DATA_UPDATED_EVENT, onCloudUpdated);
+    window.addEventListener(OUTLETS_UPDATED_EVENT, onCloudUpdated);
     const stopHybridSync = initHybridRealtimeSync();
     const unsub = onAuthStateChanged(auth, (user) => {
       if (user && session?.outlet) {
@@ -136,6 +137,7 @@ export default function App() {
     });
     return () => {
       window.removeEventListener(CLOUD_DATA_UPDATED_EVENT, onCloudUpdated);
+      window.removeEventListener(OUTLETS_UPDATED_EVENT, onCloudUpdated);
       stopHybridSync();
       unsub();
     };

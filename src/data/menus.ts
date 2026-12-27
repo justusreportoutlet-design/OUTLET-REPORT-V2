@@ -48,7 +48,7 @@ export interface MenuDefinition {
   matrix?: MatrixConfig;
 }
 
-export const OUTLETS = [
+export const DEFAULT_OUTLETS: readonly string[] = [
   'SH Kemang',
   'SH The Barn',
   'SH Lebak Bulus',
@@ -57,7 +57,134 @@ export const OUTLETS = [
   'SH Alam Sutera',
   'SH SMB',
   'SH Cibubur',
-] as const;
+];
+
+export const OUTLETS_STORAGE_KEY = 'app_outlets_list';
+export const OUTLETS_UPDATED_EVENT = 'outlets-updated';
+const REGIONAL_SERVICE_MANAGER_ROLE_KEY = 'regional service manager';
+
+export function normalizeOutletsList(raw: unknown): string[] {
+  const source = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === 'object' && Array.isArray((raw as { items?: unknown }).items)
+      ? (raw as { items: unknown[] }).items
+      : [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const entry of source) {
+    const clean = typeof entry === 'string' ? entry.trim().replace(/\s+/g, ' ') : '';
+    if (!clean) continue;
+    const lower = clean.toLowerCase();
+    if (lower === 'all' || lower === 'semua outlet' || lower === 'default') continue;
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    result.push(clean);
+  }
+  return result;
+}
+
+function readStoredOutletsPayload(): { items: string[]; updatedAt: number } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(OUTLETS_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    const items = normalizeOutletsList(parsed);
+    if (items.length === 0) return null;
+    const updatedAt =
+      parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? Number((parsed as { updatedAt?: number }).updatedAt ?? 0)
+        : 0;
+    return { items, updatedAt };
+  } catch {
+    return null;
+  }
+}
+
+export const OUTLETS: string[] = (() => {
+  const stored = readStoredOutletsPayload();
+  return stored ? [...stored.items] : [...DEFAULT_OUTLETS];
+})();
+
+export function getOutlets(): string[] {
+  return [...OUTLETS];
+}
+
+export function applyOutletsList(
+  nextList: unknown,
+  options?: { persist?: boolean; updatedAt?: number },
+): string[] {
+  const cleaned = normalizeOutletsList(nextList);
+  const finalList = cleaned.length > 0 ? cleaned : [...DEFAULT_OUTLETS];
+  OUTLETS.splice(0, OUTLETS.length, ...finalList);
+  if (options?.persist !== false && typeof window !== 'undefined') {
+    try {
+      localStorage.setItem(
+        OUTLETS_STORAGE_KEY,
+        JSON.stringify({
+          items: finalList,
+          updatedAt: options?.updatedAt ?? Date.now(),
+        }),
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(OUTLETS_UPDATED_EVENT));
+  }
+  return [...finalList];
+}
+
+export function addOutletItem(
+  rawName: string,
+  role?: string,
+): { ok: boolean; error?: string; outlet?: string; outlets?: string[] } {
+  if ((role ?? '').trim().toLowerCase() !== REGIONAL_SERVICE_MANAGER_ROLE_KEY) {
+    return {
+      ok: false,
+      error: 'Hanya Regional Service Manager yang dapat menambah outlet.',
+    };
+  }
+  const clean = rawName.trim().replace(/\s+/g, ' ');
+  if (!clean) {
+    return { ok: false, error: 'Nama outlet wajib diisi.' };
+  }
+  const lower = clean.toLowerCase();
+  if (lower === 'all' || lower === 'semua outlet' || lower === 'default') {
+    return { ok: false, error: 'Nama outlet tersebut tidak diperbolehkan.' };
+  }
+  if (OUTLETS.some((item) => item.trim().toLowerCase() === lower)) {
+    return { ok: false, error: `Outlet "${clean}" sudah ada di daftar.` };
+  }
+  const next = applyOutletsList([...OUTLETS, clean]);
+  return { ok: true, outlet: clean, outlets: next };
+}
+
+export function removeOutletItem(
+  rawName: string,
+  role?: string,
+): { ok: boolean; error?: string; outlets?: string[] } {
+  if ((role ?? '').trim().toLowerCase() !== REGIONAL_SERVICE_MANAGER_ROLE_KEY) {
+    return {
+      ok: false,
+      error: 'Hanya Regional Service Manager yang dapat menghapus outlet.',
+    };
+  }
+  const clean = rawName.trim().toLowerCase();
+  if (!clean || clean === 'all' || clean === 'semua outlet') {
+    return { ok: false, error: 'Pilih nama outlet spesifik yang ingin dihapus.' };
+  }
+  if (OUTLETS.length <= 1) {
+    return { ok: false, error: 'Minimal harus tersisa 1 outlet aktif.' };
+  }
+  const filtered = OUTLETS.filter((item) => item.trim().toLowerCase() !== clean);
+  if (filtered.length === OUTLETS.length) {
+    return { ok: false, error: 'Outlet tidak ditemukan.' };
+  }
+  const next = applyOutletsList(filtered);
+  return { ok: true, outlets: next };
+}
 
 export const GSI_ROWS = [
   'QUALITY OF SERVICE',

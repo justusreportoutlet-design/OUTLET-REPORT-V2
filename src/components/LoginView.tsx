@@ -1,9 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2, Sprout } from 'lucide-react';
-import { OUTLETS } from '../data/menus';
+import { Check, Loader2, Plus, Sprout, Trash2, X } from 'lucide-react';
+import {
+  OUTLETS,
+  OUTLETS_UPDATED_EVENT,
+  addOutletItem,
+  removeOutletItem,
+} from '../data/menus';
 import type { UserSession } from '../types/report';
 import { loginOutletWithGoogle } from '../utils/cloudSync';
-import { fetchManpowerForOutletFromSupabase } from '../utils/supabaseSync';
+import {
+  fetchManpowerForOutletFromSupabase,
+  fetchOutletsFromSupabase,
+  saveOutletsToSupabase,
+} from '../utils/supabaseSync';
 import {
   DEFAULT_REGIONAL_SERVICE_MANAGER_NAME,
   REGIONAL_SERVICE_MANAGER_ROLE,
@@ -109,17 +118,38 @@ export function LoginView({ onLogin }: LoginViewProps) {
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
+  // RSM-only outlet management state
+  const [outletsVersion, setOutletsVersion] = useState(0);
+  const [outletManageMode, setOutletManageMode] = useState<'none' | 'add' | 'delete'>('none');
+  const [newOutletName, setNewOutletName] = useState('');
+  const [confirmDeleteOutlet, setConfirmDeleteOutlet] = useState<string | null>(null);
+  const [outletFeedback, setOutletFeedback] = useState<{
+    tone: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
   const isRsmSelected =
     role.trim().toLowerCase() === REGIONAL_SERVICE_MANAGER_ROLE.toLowerCase();
 
-  // Sync live updates when manpower cache updates
+  const availableOutlets = useMemo(() => {
+    void outletsVersion;
+    return [...OUTLETS];
+  }, [outletsVersion]);
+
+  // Sync live updates when manpower or outlets cache updates
   useEffect(() => {
-    const bump = () => setMpVersion((v) => v + 1);
-    window.addEventListener('manpower-updated', bump);
-    window.addEventListener('storage', bump);
+    const bumpMp = () => setMpVersion((v) => v + 1);
+    const bumpOutlets = () => setOutletsVersion((v) => v + 1);
+    window.addEventListener('manpower-updated', bumpMp);
+    window.addEventListener(OUTLETS_UPDATED_EVENT, bumpOutlets);
+    window.addEventListener('storage', bumpMp);
+    window.addEventListener('storage', bumpOutlets);
+    void fetchOutletsFromSupabase();
     return () => {
-      window.removeEventListener('manpower-updated', bump);
-      window.removeEventListener('storage', bump);
+      window.removeEventListener('manpower-updated', bumpMp);
+      window.removeEventListener(OUTLETS_UPDATED_EVENT, bumpOutlets);
+      window.removeEventListener('storage', bumpMp);
+      window.removeEventListener('storage', bumpOutlets);
     };
   }, []);
 
@@ -172,6 +202,10 @@ export function LoginView({ onLogin }: LoginViewProps) {
   const handleRoleChange = (nextRole: string) => {
     setRole(nextRole);
     setManualNameMode(false);
+    setOutletManageMode('none');
+    setNewOutletName('');
+    setConfirmDeleteOutlet(null);
+    setOutletFeedback(null);
     if (errorMsg) setErrorMsg('');
     if (nextRole === REGIONAL_SERVICE_MANAGER_ROLE) {
       setName(DEFAULT_REGIONAL_SERVICE_MANAGER_NAME);
@@ -187,12 +221,70 @@ export function LoginView({ onLogin }: LoginViewProps) {
   const handleOutletChange = (nextOutlet: string) => {
     setOutlet(nextOutlet);
     setManualNameMode(false);
+    setConfirmDeleteOutlet(null);
+    setOutletFeedback(null);
     if (errorMsg) setErrorMsg('');
     if (isRsmSelected) {
       setName(DEFAULT_REGIONAL_SERVICE_MANAGER_NAME);
     } else {
       setName('');
     }
+  };
+
+  const handleAddOutlet = () => {
+    if (!isRsmSelected) {
+      setOutletFeedback({
+        tone: 'error',
+        text: 'Hanya Regional Service Manager yang dapat menambah outlet.',
+      });
+      return;
+    }
+    const res = addOutletItem(newOutletName, role);
+    if (!res.ok || !res.outlet || !res.outlets) {
+      setOutletFeedback({
+        tone: 'error',
+        text: res.error || 'Gagal menambah outlet.',
+      });
+      return;
+    }
+    void saveOutletsToSupabase(res.outlets);
+    setOutletsVersion((v) => v + 1);
+    setOutlet(res.outlet);
+    setNewOutletName('');
+    setOutletManageMode('none');
+    setOutletFeedback({
+      tone: 'success',
+      text: `Outlet "${res.outlet}" berhasil ditambahkan.`,
+    });
+  };
+
+  const handleDeleteOutlet = (targetOutlet: string) => {
+    if (!isRsmSelected) {
+      setOutletFeedback({
+        tone: 'error',
+        text: 'Hanya Regional Service Manager yang dapat menghapus outlet.',
+      });
+      return;
+    }
+    const res = removeOutletItem(targetOutlet, role);
+    if (!res.ok || !res.outlets) {
+      setOutletFeedback({
+        tone: 'error',
+        text: res.error || 'Gagal menghapus outlet.',
+      });
+      return;
+    }
+    void saveOutletsToSupabase(res.outlets);
+    setOutletsVersion((v) => v + 1);
+    if (outlet.trim().toLowerCase() === targetOutlet.trim().toLowerCase()) {
+      setOutlet('ALL');
+    }
+    setConfirmDeleteOutlet(null);
+    setOutletManageMode('none');
+    setOutletFeedback({
+      tone: 'success',
+      text: `Outlet "${targetOutlet}" berhasil dihapus.`,
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -330,12 +422,200 @@ export function LoginView({ onLogin }: LoginViewProps) {
               {isRsmSelected && (
                 <option value="ALL">Semua Outlet (Input Semua Outlet)</option>
               )}
-              {OUTLETS.map((item) => (
+              {availableOutlets.map((item) => (
                 <option key={item} value={item}>
                   {item}
                 </option>
               ))}
             </select>
+
+            {isRsmSelected && (
+              <div className="mt-2 space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOutletFeedback(null);
+                      setConfirmDeleteOutlet(null);
+                      setOutletManageMode((m) => (m === 'add' ? 'none' : 'add'));
+                    }}
+                    className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition-colors ${
+                      outletManageMode === 'add'
+                        ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
+                        : 'border-indigo-200 bg-indigo-50 text-[#1E2A8A] hover:bg-indigo-100'
+                    }`}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Tambah Outlet
+                  </button>
+                  <button
+                    type="button"
+                    disabled={availableOutlets.length <= 1}
+                    onClick={() => {
+                      setOutletFeedback(null);
+                      setNewOutletName('');
+                      if (outletManageMode === 'delete') {
+                        setOutletManageMode('none');
+                        setConfirmDeleteOutlet(null);
+                      } else {
+                        setOutletManageMode('delete');
+                        setConfirmDeleteOutlet(
+                          outlet && outlet !== 'ALL' ? outlet : null,
+                        );
+                      }
+                    }}
+                    className={`inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-extrabold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                      outletManageMode === 'delete'
+                        ? 'border-rose-600 bg-rose-600 text-white'
+                        : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                    }`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Hapus Outlet
+                  </button>
+                </div>
+
+                {outletFeedback && (
+                  <p
+                    role={outletFeedback.tone === 'error' ? 'alert' : 'status'}
+                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold ${
+                      outletFeedback.tone === 'success'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-rose-200 bg-rose-50 text-rose-700'
+                    }`}
+                  >
+                    {outletFeedback.text}
+                  </p>
+                )}
+
+                {outletManageMode === 'add' && (
+                  <div className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/60 p-3">
+                    <label
+                      htmlFor="login-new-outlet"
+                      className="block text-[10px] font-extrabold tracking-wide text-[#1E2A8A] uppercase"
+                    >
+                      Nama Outlet Baru
+                    </label>
+                    <input
+                      id="login-new-outlet"
+                      type="text"
+                      value={newOutletName}
+                      onChange={(e) => {
+                        setNewOutletName(e.target.value);
+                        if (outletFeedback?.tone === 'error') setOutletFeedback(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddOutlet();
+                        }
+                      }}
+                      placeholder="Contoh: SH Senopati"
+                      className="min-h-[40px] w-full rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-bold text-slate-900 placeholder-slate-400 focus:border-[#3B5BDB] focus:outline-none"
+                    />
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOutletManageMode('none');
+                          setNewOutletName('');
+                          setOutletFeedback(null);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-600 hover:bg-slate-100"
+                      >
+                        <X className="h-3 w-3" />
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleAddOutlet}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#1E2A8A] px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-[#17206B]"
+                      >
+                        <Check className="h-3 w-3" />
+                        Simpan Outlet
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {outletManageMode === 'delete' && (
+                  <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50/70 p-3">
+                    {confirmDeleteOutlet ? (
+                      <>
+                        <p className="text-[11px] font-bold text-rose-900">
+                          Hapus outlet <b>{confirmDeleteOutlet}</b> dari daftar login?
+                        </p>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteOutlet(null)}
+                            className="text-[10px] font-bold text-rose-700 underline"
+                          >
+                            Pilih outlet lain
+                          </button>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmDeleteOutlet(null);
+                                setOutletManageMode('none');
+                              }}
+                              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-600 hover:bg-slate-100"
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteOutlet(confirmDeleteOutlet)}
+                              className="rounded-lg bg-rose-600 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-rose-700"
+                            >
+                              Ya, Hapus
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between">
+                          <p className="text-[10px] font-extrabold tracking-wide text-rose-800 uppercase">
+                            Pilih Outlet yang Akan Dihapus
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setOutletManageMode('none')}
+                            aria-label="Tutup panel hapus outlet"
+                            className="rounded p-0.5 text-rose-700 hover:bg-rose-100"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        <div className="max-h-40 space-y-1 overflow-y-auto pr-0.5">
+                          {availableOutlets.map((item) => (
+                            <div
+                              key={`del-${item}`}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-rose-100 bg-white px-2.5 py-1.5"
+                            >
+                              <span className="truncate text-xs font-bold text-slate-800">
+                                {item}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={availableOutlets.length <= 1}
+                                onClick={() => setConfirmDeleteOutlet(item)}
+                                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-extrabold text-rose-700 hover:bg-rose-100 disabled:opacity-40"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                Hapus
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* 3. NAMA LENGKAP */}
