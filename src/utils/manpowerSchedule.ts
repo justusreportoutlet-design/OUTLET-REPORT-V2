@@ -146,6 +146,16 @@ export function isOffShiftCode(code?: string): boolean {
   return !isWorkShiftCode(clean) && Boolean(getScheduleCodeDef(clean));
 }
 
+export function isSickShiftCode(code?: string): boolean {
+  const clean = (code ?? '').trim().toUpperCase();
+  return clean === 'S';
+}
+
+export function isIzinShiftCode(code?: string): boolean {
+  const clean = (code ?? '').trim().toUpperCase();
+  return clean === 'I';
+}
+
 export interface ManpowerScheduleStore {
   months: Record<string, Record<string, Record<string, string>>>;
   updatedAt: number;
@@ -322,6 +332,8 @@ export interface WorkingScheduleWaOutletBlock {
   outlet: string;
   inchargeStaff: WorkingScheduleWaStaffItem[];
   offCount: number;
+  sickCount?: number;
+  izinCount?: number;
 }
 
 const MONTH_NAME_ID = [
@@ -415,9 +427,13 @@ export function buildWorkingScheduleWaText(params: {
   let regularInCharge = 0;
   let casualCount = 0;
   let offCount = 0;
+  let sickCount = 0;
+  let izinCount = 0;
 
   for (const block of outletBlocks) {
     offCount += block.offCount;
+    sickCount += block.sickCount ?? 0;
+    izinCount += block.izinCount ?? 0;
     for (const s of block.inchargeStaff) {
       if (isCasualPosition(s.role, s.jabatan)) {
         casualCount += 1;
@@ -434,9 +450,19 @@ export function buildWorkingScheduleWaText(params: {
     dateLine,
     `*STAFF IN CHARGE* : ${regularInCharge > 0 ? regularInCharge : '-'}`,
     `*STAFF DAY OFF* : ${offCount > 0 ? offCount : '-'}`,
+  ];
+
+  if (sickCount > 0) {
+    lines.push(`*STAFF SICK* : ${sickCount}`);
+  }
+  if (izinCount > 0) {
+    lines.push(`*STAFF IZIN* : ${izinCount}`);
+  }
+
+  lines.push(
     `*CASUAL* : ${casualCount > 0 ? casualCount : '-'}`,
     `*TOTAL MP* : ${totalMp > 0 ? totalMp : '-'}`,
-  ];
+  );
 
   const blocksToRender =
     outletBlocks.length === 1

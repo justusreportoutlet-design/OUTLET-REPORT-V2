@@ -41,7 +41,9 @@ import {
   SCHEDULE_SHIFT_CODES,
   buildWorkingScheduleWaText,
   getScheduleCodeDef,
+  isIzinShiftCode,
   isOffShiftCode,
+  isSickShiftCode,
   isWorkShiftCode,
   loadManpowerScheduleStore,
   makeStaffScheduleKey,
@@ -786,15 +788,22 @@ export function DashboardManpowerAndCompetencySection({
   ) => {
     const waText = buildWorkingScheduleWaText({
       dateISO,
-      outletBlocks: summaries.map((s) => ({
-        outlet: s.outlet,
-        inchargeStaff: s.inchargeRows.map((r) => ({
-          role: r.role,
-          jabatan: r.jabatan,
-          code: r.code,
-        })),
-        offCount: s.offRows.length,
-      })),
+      outletBlocks: summaries.map((s) => {
+        const sickCount = s.offRows.filter((r) => isSickShiftCode(r.code)).length;
+        const izinCount = s.offRows.filter((r) => isIzinShiftCode(r.code)).length;
+        const offCount = s.offRows.length - sickCount - izinCount;
+        return {
+          outlet: s.outlet,
+          inchargeStaff: s.inchargeRows.map((r) => ({
+            role: r.role,
+            jabatan: r.jabatan,
+            code: r.code,
+          })),
+          offCount,
+          sickCount,
+          izinCount,
+        };
+      }),
     });
     copyPlainTextSyncOrAsync(waText);
     setCopiedWaKey(key);
