@@ -291,7 +291,8 @@ export async function syncLocalObjectStoreToCloud(
     | 'guestComplaintReport'
     | 'qualityAssurance'
     | 'listAsset'
-    | 'competencyTest',
+    | 'competencyTest'
+    | 'tableCapacity',
   storageKey: string,
   outletId?: string,
 ): Promise<void> {

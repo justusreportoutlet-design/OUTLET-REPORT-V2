@@ -20,6 +20,14 @@ import {
 } from '../utils/analytics';
 import type { ExtractedReservasiPayload } from '../utils/reservasiJson';
 import {
+  TABLE_AREA_OPTIONS,
+  TABLE_CAPACITY_UPDATED_EVENT,
+  getTableConfig,
+  loadTableCapacity,
+  type TableArea,
+} from '../utils/tableCapacity';
+import { TableShapeIcon } from './TableShapeIcon';
+import {
   getManpowerStaffOptions,
   type ManpowerStaffOption,
 } from './ManpowerTableSection';
@@ -794,6 +802,51 @@ export function ReservasiFormFields({
     [tableVal],
   );
 
+  const [tableCapTick, setTableCapTick] = useState(0);
+  const [tableAreaFilter, setTableAreaFilter] = useState<'ALL' | TableArea>('ALL');
+  useEffect(() => {
+    const syncCap = () => setTableCapTick((t) => t + 1);
+    window.addEventListener(TABLE_CAPACITY_UPDATED_EVENT, syncCap);
+    window.addEventListener('storage', syncCap);
+    return () => {
+      window.removeEventListener(TABLE_CAPACITY_UPDATED_EVENT, syncCap);
+      window.removeEventListener('storage', syncCap);
+    };
+  }, []);
+
+  const tableCapacityPayload = useMemo(
+    () => loadTableCapacity(outlet),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [outlet, tableCapTick],
+  );
+  const tableCapacityMap = tableCapacityPayload.capacities;
+
+  const visibleTableOptions = useMemo(() => {
+    if (tableAreaFilter === 'ALL') return RESERVASI_TABLE_OPTIONS;
+    return RESERVASI_TABLE_OPTIONS.filter(
+      (tbl) => getTableConfig(tableCapacityPayload, tbl).area === tableAreaFilter,
+    );
+  }, [tableAreaFilter, tableCapacityPayload]);
+
+  const selectedCapacityInfo = useMemo(() => {
+    let total = 0;
+    let hasAny = false;
+    for (const tbl of selectedTables) {
+      const cap = tableCapacityMap[tbl] ?? 0;
+      if (cap > 0) {
+        total += cap;
+        hasAny = true;
+      }
+    }
+    const guestPax = parseNumericInput(coverVal);
+    return {
+      total,
+      hasAny,
+      guestPax,
+      exceeds: hasAny && guestPax > total,
+    };
+  }, [selectedTables, tableCapacityMap, coverVal]);
+
   const lockedTableMap = useMemo(
     () =>
       getActiveCheckinTableLocks({
@@ -1347,11 +1400,27 @@ export function ReservasiFormFields({
               </div>
             )}
             {selectedTables.length > 0 && (
-              <span className="font-mono text-[11px] font-extrabold text-[#1E2A8A] whitespace-nowrap">
-                {selectedTables.length > 1
-                  ? `Merge ${selectedTables.length} Table`
-                  : selectedTables[0]}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedCapacityInfo.hasAny && (
+                  <span
+                    className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-extrabold whitespace-nowrap ${
+                      selectedCapacityInfo.exceeds
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-emerald-50 text-emerald-700'
+                    }`}
+                  >
+                    Kapasitas: {selectedCapacityInfo.total} pax
+                    {selectedCapacityInfo.exceeds
+                      ? ` (Tamu ${selectedCapacityInfo.guestPax} pax!)`
+                      : ''}
+                  </span>
+                )}
+                <span className="font-mono text-[11px] font-extrabold text-[#1E2A8A] whitespace-nowrap">
+                  {selectedTables.length > 1
+                    ? `Merge ${selectedTables.length} Table`
+                    : selectedTables[0]}
+                </span>
+              </div>
             )}
           </div>
 
@@ -1375,15 +1444,68 @@ export function ReservasiFormFields({
             </span>
           </div>
 
+          {/* Area Filter Bar */}
+          <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setTableAreaFilter('ALL')}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                tableAreaFilter === 'ALL'
+                  ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
+                  : 'border-slate-200 bg-white text-slate-600 hover:border-[#6C3BFF]/50'
+              }`}
+            >
+              Semua Area
+            </button>
+            {TABLE_AREA_OPTIONS.map((areaName) => {
+              const active = tableAreaFilter === areaName;
+              const count = RESERVASI_TABLE_OPTIONS.filter(
+                (t) => getTableConfig(tableCapacityPayload, t).area === areaName,
+              ).length;
+              return (
+                <button
+                  key={`res-area-${areaName}`}
+                  type="button"
+                  onClick={() => setTableAreaFilter(areaName)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                    active
+                      ? 'border-[#6C3BFF] bg-[#6C3BFF] text-white'
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-[#6C3BFF]/50'
+                  }`}
+                >
+                  {areaName} ({count})
+                </button>
+              );
+            })}
+          </div>
+
           {/* Table Selection Grid */}
-          <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-8 md:grid-cols-10">
-            {RESERVASI_TABLE_OPTIONS.map((tbl) => {
+          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-8">
+            {visibleTableOptions.map((tbl) => {
               const tok = extractTableTokens(tbl)[0] ?? tbl.toLowerCase();
               const isSelected = selectedTableTokenSet.has(tok);
               const blockInfo = reservedBlockMap.get(tok);
               const activeLock = lockedTableMap.get(tok);
               const isBlocked = Boolean(blockInfo) && !isSelected;
               const isVip = tbl.toLowerCase().includes('vip');
+              const tblConfig = getTableConfig(tableCapacityPayload, tbl);
+              const areaShort =
+                tblConfig.area === 'Area Smoking'
+                  ? 'Smoking'
+                  : tblConfig.area === 'Lantai 2'
+                    ? 'Lt. 2'
+                    : 'Lt. 1';
+              const iconTone = isSelected
+                ? blockInfo
+                  ? 'blocked'
+                  : 'selected'
+                : blockInfo?.isCheckinLock || activeLock
+                  ? 'locked'
+                  : blockInfo
+                    ? 'blocked'
+                    : isVip
+                      ? 'vip'
+                      : 'default';
 
               let btnClass =
                 'border-slate-200 bg-white text-slate-800 hover:border-[#6C3BFF] hover:bg-indigo-50/60';
@@ -1402,14 +1524,14 @@ export function ReservasiFormFields({
               }
 
               const titleText = blockInfo?.isCheckinLock
-                ? `${tbl} — Terkunci Check-in s/d ${blockInfo.unlockTimeLabel} (${blockInfo.remainingText} · ${blockInfo.guestName})`
+                ? `${tbl} (${tblConfig.area}) — Terkunci Check-in s/d ${blockInfo.unlockTimeLabel} (${blockInfo.remainingText} · ${blockInfo.guestName})`
                 : blockInfo?.isMerged
-                  ? `${tbl} — Sudah di-merge (${blockInfo.table}) oleh ${blockInfo.guestName} · ${blockInfo.waktuDisplay}`
+                  ? `${tbl} (${tblConfig.area}) — Sudah di-merge (${blockInfo.table}) oleh ${blockInfo.guestName} · ${blockInfo.waktuDisplay}`
                   : blockInfo
-                    ? `${tbl} — Sudah dipakai oleh ${blockInfo.guestName} · ${blockInfo.waktuDisplay}`
+                    ? `${tbl} (${tblConfig.area}) — Sudah dipakai oleh ${blockInfo.guestName} · ${blockInfo.waktuDisplay}`
                     : isSelected
-                      ? `${tbl} — Dipilih (klik untuk lepas)`
-                      : `Klik untuk memilih / merge ${tbl}`;
+                      ? `${tbl} (${tblConfig.area}) — Dipilih (klik untuk lepas)`
+                      : `Klik untuk memilih / merge ${tbl} · ${tblConfig.area}${tblConfig.capacity > 0 ? ` · ${tblConfig.capacity} pax` : ''}`;
 
               return (
                 <button
@@ -1419,24 +1541,50 @@ export function ReservasiFormFields({
                   aria-pressed={isSelected}
                   title={titleText}
                   onClick={() => handleToggleTableOption(tbl)}
-                  className={`flex min-h-[38px] flex-col items-center justify-center rounded-lg border px-1.5 py-1 text-[11px] font-extrabold transition-colors ${
+                  className={`flex min-h-[72px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1.5 py-1.5 text-[11px] font-extrabold transition-colors ${
                     isVip ? 'col-span-2 sm:col-span-2' : ''
                   } ${btnClass}`}
                 >
+                  {tblConfig.capacity > 0 && (
+                    <TableShapeIcon
+                      shape={tblConfig.shape}
+                      capacity={tblConfig.capacity}
+                      size="sm"
+                      tone={iconTone}
+                    />
+                  )}
                   <span className="leading-tight whitespace-nowrap">{tbl}</span>
-                  {blockInfo && !isSelected && (
-                    <span className="mt-0.5 max-w-full truncate text-[8px] font-bold opacity-90">
+                  {blockInfo && !isSelected ? (
+                    <span className="max-w-full truncate text-[8px] font-bold opacity-90">
                       {blockInfo.isCheckinLock
                         ? `Lock ${blockInfo.unlockTimeLabel}`
                         : blockInfo.isMerged
                           ? 'Merged'
                           : 'Terisi'}
                     </span>
+                  ) : (
+                    <span
+                      className={`text-[9px] font-bold tabular-nums leading-tight ${
+                        isSelected ? 'text-indigo-100' : 'text-slate-500'
+                      }`}
+                    >
+                      {tblConfig.capacity > 0 ? `${tblConfig.capacity} pax` : ''}
+                      {tableAreaFilter === 'ALL'
+                        ? tblConfig.capacity > 0
+                          ? ` · ${areaShort}`
+                          : areaShort
+                        : ''}
+                    </span>
                   )}
                 </button>
               );
             })}
           </div>
+          {visibleTableOptions.length === 0 && (
+            <p className="mt-2 rounded-xl border border-dashed border-slate-300 bg-white px-3 py-3 text-center text-xs font-semibold text-slate-500">
+              Belum ada meja pada area <strong>{tableAreaFilter}</strong>. Atur pembagian area meja di Menu Regional.
+            </p>
+          )}
 
           {lockedTableMap.size > 0 && (
             <p className="mt-2 text-[11px] text-amber-800">
@@ -1583,31 +1731,40 @@ export function ReservasiFormFields({
           </div>
         </div>
 
-        {/* Area (Smoking / Non Smoking) */}
+        {/* Area (Lantai 1 / Lantai 2 / Area Smoking / Non Smoking) */}
         <div className="rounded-xl border border-slate-200/80 bg-[#F4F5F9]/60 p-3.5">
           <span className="mb-2 flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-600">
             <MapPin className="h-3.5 w-3.5 text-sky-600" />
             Area
           </span>
           <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => onChange(4, isSmoking ? '' : 'Smoking')}
-              aria-pressed={isSmoking}
-              className={`min-h-[48px] rounded-xl border px-3.5 py-2 text-xs font-extrabold transition-colors ${
-                isSmoking
-                  ? 'border-orange-500 bg-orange-50 text-orange-950 ring-2 ring-orange-400/50'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              Smoking
-            </button>
-
+            {TABLE_AREA_OPTIONS.map((areaName) => {
+              const isActive =
+                areaVal.trim().toLowerCase() === areaName.toLowerCase();
+              const isSmokeArea = areaName === 'Area Smoking';
+              return (
+                <button
+                  key={areaName}
+                  type="button"
+                  onClick={() => onChange(4, isActive ? '' : areaName)}
+                  aria-pressed={isActive}
+                  className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-extrabold transition-colors ${
+                    isActive
+                      ? isSmokeArea
+                        ? 'border-orange-500 bg-orange-50 text-orange-950 ring-2 ring-orange-400/50'
+                        : 'border-[#1E2A8A] bg-[#EEF2FF] text-[#1E2A8A] ring-2 ring-indigo-300/60'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {areaName}
+                </button>
+              );
+            })}
             <button
               type="button"
               onClick={() => onChange(4, isNonSmoking ? '' : 'Non Smoking')}
               aria-pressed={isNonSmoking}
-              className={`min-h-[48px] rounded-xl border px-3.5 py-2 text-xs font-extrabold transition-colors ${
+              className={`min-h-[44px] rounded-xl border px-3 py-2 text-xs font-extrabold transition-colors ${
                 isNonSmoking
                   ? 'border-emerald-600 bg-emerald-50 text-emerald-950 ring-2 ring-emerald-500/40'
                   : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'

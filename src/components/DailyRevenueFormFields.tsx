@@ -23,10 +23,12 @@ import {
   BACKUP_DISCOUNT_VAL_INDEX,
   BANK_DISCOUNT_VAL_INDEX,
   CEO_RECIPIENT_VAL_INDEX,
+  EXTRA_INVESTOR_DISCOUNT_VAL_INDEX,
   buildWaClosingText,
   buildWaLunchText,
   computeBackupDiscountTotals,
   computeBankDiscountTotals,
+  computeExtraInvestorDiscountTotals,
   formatRupiah,
   formatWaLunchDateStr,
   getCustomerSatisfactionBillTotals,
@@ -38,9 +40,11 @@ import {
   parseBackupDiscounts,
   parseBankDiscounts,
   parseCeoRecipientInfo,
+  parseExtraInvestorDiscounts,
   parseNumericInput,
   type BackupDiscountEntry,
   type BankDiscountEntry,
+  type ExtraInvestorDiscountEntry,
 } from '../utils/analytics';
 import {
   getDailyTargetForDate,
@@ -351,6 +355,9 @@ export function recomputeDailyRevenueValues(
   const backupTotals = computeBackupDiscountTotals(
     updated[BACKUP_DISCOUNT_VAL_INDEX],
   );
+  const extraInvTotals = computeExtraInvestorDiscountTotals(
+    updated[EXTRA_INVESTOR_DISCOUNT_VAL_INDEX],
+  );
   const satisfactionDisc =
     updated.length > 51 ? parseNumericInput(updated[51]) : 0;
   const hasAnyLunchDisc =
@@ -358,13 +365,15 @@ export function recomputeDailyRevenueValues(
       (idx) => (updated[idx] ?? '').trim() !== '',
     ) ||
     bankTotals.hasLunchInput ||
-    backupTotals.hasLunchInput;
+    backupTotals.hasLunchInput ||
+    extraInvTotals.hasLunchInput;
   const hasAnyClosingDisc =
     [29, 34, 39, 44, 57, 64, 65, 72, 73].some(
       (idx) => (updated[idx] ?? '').trim() !== '',
     ) ||
     bankTotals.hasClosingInput ||
     backupTotals.hasClosingInput ||
+    extraInvTotals.hasClosingInput ||
     satisfactionDisc > 0;
 
   const lunchDisc =
@@ -372,6 +381,7 @@ export function recomputeDailyRevenueValues(
     inv1Lunch +
     inv2Lunch +
     inv3Lunch +
+    extraInvTotals.lunchTotal +
     justusRevLunch +
     dbsRevLunch +
     megaRevLunch +
@@ -384,6 +394,7 @@ export function recomputeDailyRevenueValues(
     resolveClosingDisc(inv1Lunch, updated[34]) +
     resolveClosingDisc(inv2Lunch, updated[39]) +
     resolveClosingDisc(inv3Lunch, updated[44]) +
+    extraInvTotals.closingTotal +
     resolveClosingDisc(justusRevLunch, updated[57]) +
     resolveClosingDisc(dbsRevLunch, updated[64]) +
     resolveClosingDisc(megaRevLunch, updated[72]) +
@@ -617,6 +628,21 @@ export function DailyRevenueFormFields({
     () => computeBackupDiscountTotals(backupRaw),
     [backupRaw],
   );
+
+  const extraInvestorRaw = values[EXTRA_INVESTOR_DISCOUNT_VAL_INDEX];
+  const extraInvestorEntries = useMemo(
+    () => parseExtraInvestorDiscounts(extraInvestorRaw),
+    [extraInvestorRaw],
+  );
+  const extraInvestorTotals = useMemo(
+    () => computeExtraInvestorDiscountTotals(extraInvestorRaw),
+    [extraInvestorRaw],
+  );
+
+  const baseInvestorSlotsFull =
+    (inv1Lunch > 0 || inv1Closing > 0 || parseNumericInput(values[31]) > 0) &&
+    (inv2Lunch > 0 || inv2Closing > 0 || parseNumericInput(values[36]) > 0) &&
+    (inv3Lunch > 0 || inv3Closing > 0 || parseNumericInput(values[41]) > 0);
 
   const activePromoCount =
     (promoControl.dbsActive ? 1 : 0) +
@@ -863,6 +889,41 @@ export function DailyRevenueFormFields({
     saveBackupEntries(backupEntries.filter((item) => item.id !== id));
   };
 
+  const saveExtraInvestorEntries = (entries: ExtraInvestorDiscountEntry[]) => {
+    onChange(
+      EXTRA_INVESTOR_DISCOUNT_VAL_INDEX,
+      entries.length > 0 ? JSON.stringify(entries) : '',
+    );
+  };
+
+  const handleAddExtraInvestor = () => {
+    const nextEntry: ExtraInvestorDiscountEntry = {
+      id: `inv-extra-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: '',
+      revenue: '',
+      lunch: '',
+      closing: '',
+    };
+    saveExtraInvestorEntries([...extraInvestorEntries, nextEntry]);
+  };
+
+  const handleUpdateExtraInvestor = (
+    id: string,
+    patch: Partial<Omit<ExtraInvestorDiscountEntry, 'id'>>,
+  ) => {
+    saveExtraInvestorEntries(
+      extraInvestorEntries.map((item) =>
+        item.id === id ? { ...item, ...patch } : item,
+      ),
+    );
+  };
+
+  const handleRemoveExtraInvestor = (id: string) => {
+    saveExtraInvestorEntries(
+      extraInvestorEntries.filter((item) => item.id !== id),
+    );
+  };
+
   const handlePromoControlUpdate = (patch: Partial<PromoControlConfig>) => {
     const next = { ...promoControl, ...patch };
     setPromoControl(next);
@@ -898,6 +959,10 @@ export function DailyRevenueFormFields({
               { name: inv1Name.trim(), disc: inv1Lunch },
               { name: inv2Name.trim(), disc: inv2Lunch },
               { name: inv3Name.trim(), disc: inv3Lunch },
+              ...extraInvestorTotals.items.map((item) => ({
+                name: item.name.trim(),
+                disc: item.lunch,
+              })),
             ].filter((item) => item.disc > 0)
           : [];
       const fallbackInv =
@@ -999,6 +1064,10 @@ export function DailyRevenueFormFields({
                 name: inv3Name.trim(),
                 disc: inv3Closing > 0 ? inv3Closing : inv3Lunch,
               },
+              ...extraInvestorTotals.items.map((item) => ({
+                name: item.name.trim(),
+                disc: item.closing > 0 ? item.closing : item.lunch,
+              })),
             ].filter((item) => item.disc > 0)
           : [];
       const fallbackInv =
@@ -2989,6 +3058,173 @@ export function DailyRevenueFormFields({
               </div>
             );
           })}
+
+          {extraInvestorEntries.map((entry, idx) => {
+            const slotNum = 4 + idx;
+            const computed = extraInvestorTotals.items[idx];
+            const displayName = entry.name.trim() || `INVESTOR ${slotNum}`;
+            const invTotal =
+              computed.closing > 0 ? computed.closing : computed.lunch;
+
+            return (
+              <div
+                key={entry.id}
+                className="mt-3 rounded-[14px] border border-indigo-200/80 bg-[#F4F5F9] p-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <b className="flex min-w-0 items-center gap-1.5 text-xs font-extrabold text-[#1E2A8A]">
+                    <User className="h-3.5 w-3.5 shrink-0 text-[#6C3BFF]" />
+                    <span className="truncate uppercase">{displayName}</span>
+                    <span className="shrink-0 rounded-full bg-[#EDE9FE] px-2 py-0.5 text-[9px] font-bold text-[#5B21B6]">
+                      TAMBAHAN
+                    </span>
+                  </b>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="rounded-full bg-[#EEF2FF] px-2.5 py-1 text-[11px] font-extrabold text-[#1E2A8A] tabular-nums whitespace-nowrap">
+                      Total: Rp {invTotal.toLocaleString('id-ID')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveExtraInvestor(entry.id)}
+                      title={`Hapus ${displayName}`}
+                      aria-label={`Hapus ${displayName}`}
+                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600 transition-colors hover:bg-rose-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                <input
+                  id={`dr_inv${slotNum}Name`}
+                  type="text"
+                  aria-label={`Nama Investor ${slotNum}`}
+                  value={entry.name}
+                  onChange={(e) =>
+                    handleUpdateExtraInvestor(entry.id, { name: e.target.value })
+                  }
+                  placeholder={`Nama Investor ${slotNum}`}
+                  className="my-2.5 w-full rounded-[10px] border border-slate-200/80 bg-white px-3 py-2 text-sm font-extrabold text-slate-900 outline-none transition-colors focus:border-[#6C3BFF]"
+                />
+
+                <div className="mb-2 flex items-center gap-2">
+                  <span className="shrink-0 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                    REVENUE
+                  </span>
+                  <input
+                    id={`dr_inv${slotNum}Rev`}
+                    type="number"
+                    min="0"
+                    inputMode="numeric"
+                    aria-label={`Revenue ${displayName}`}
+                    value={entry.revenue}
+                    onChange={(e) =>
+                      handleUpdateExtraInvestor(entry.id, {
+                        revenue: e.target.value,
+                      })
+                    }
+                    placeholder="Rp 0"
+                    className="min-h-[38px] flex-1 rounded-lg border border-slate-200/80 bg-white px-2.5 py-1.5 font-mono text-sm font-bold text-slate-900 tabular-nums outline-none transition-colors focus:border-[#6C3BFF]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <div className="rounded-xl border border-slate-200/80 bg-white p-2.5">
+                    <label
+                      htmlFor={`dr_inv${slotNum}Lunch`}
+                      className="flex flex-wrap items-center gap-1 text-[9px] font-bold text-slate-500 uppercase"
+                    >
+                      <span>LUNCH</span>
+                      <span className="rounded-full bg-[#DCFCE7] px-1.5 py-0.5 text-[8px] font-extrabold text-[#166534]">
+                        MANUAL
+                      </span>
+                    </label>
+                    <input
+                      id={`dr_inv${slotNum}Lunch`}
+                      type="number"
+                      min="0"
+                      inputMode="numeric"
+                      aria-label={`${displayName} Lunch`}
+                      value={entry.lunch}
+                      onChange={(e) =>
+                        handleUpdateExtraInvestor(entry.id, {
+                          lunch: e.target.value,
+                        })
+                      }
+                      placeholder="RP 0"
+                      className="w-full bg-transparent pt-1 font-mono text-base font-extrabold text-slate-900 outline-none tabular-nums placeholder-slate-300"
+                    />
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200/80 bg-white p-2.5">
+                    <label
+                      htmlFor={`dr_inv${slotNum}Closing`}
+                      className="flex flex-wrap items-center gap-1 text-[9px] font-bold text-slate-500 uppercase"
+                    >
+                      <span>CLOSING</span>
+                      <span className="rounded-full bg-[#DBEAFE] px-1.5 py-0.5 text-[8px] font-extrabold text-[#1E40AF]">
+                        MANUAL
+                      </span>
+                    </label>
+                    <input
+                      id={`dr_inv${slotNum}Closing`}
+                      type="number"
+                      min="0"
+                      inputMode="numeric"
+                      aria-label={`${displayName} Closing`}
+                      value={entry.closing}
+                      onChange={(e) =>
+                        handleUpdateExtraInvestor(entry.id, {
+                          closing: e.target.value,
+                        })
+                      }
+                      placeholder="RP 0"
+                      className="w-full bg-transparent pt-1 font-mono text-base font-extrabold text-slate-900 outline-none tabular-nums placeholder-slate-300"
+                    />
+                  </div>
+
+                  <div className="rounded-xl border border-indigo-200/70 bg-[#EEF2FF] p-2.5">
+                    <label
+                      htmlFor={`dr_inv${slotNum}Dinner`}
+                      className="flex flex-wrap items-center gap-1 text-[9px] font-bold text-[#1E2A8A] uppercase"
+                    >
+                      <span>DINNER</span>
+                      <span className="rounded-full bg-[#FEF3C7] px-1.5 py-0.5 text-[8px] font-extrabold text-[#92400E]">
+                        AUTO / BLOCK
+                      </span>
+                    </label>
+                    <input
+                      id={`dr_inv${slotNum}Dinner`}
+                      type="text"
+                      readOnly
+                      tabIndex={-1}
+                      onFocus={(e) => e.currentTarget.blur()}
+                      aria-label={`${displayName} Dinner Auto`}
+                      value={formatRupiah(computed.dinner)}
+                      className="w-full cursor-not-allowed select-none bg-transparent pt-1 font-mono text-base font-extrabold text-[#1E2A8A] outline-none tabular-nums"
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-[14px] border border-dashed border-[#6C3BFF]/40 bg-[#F4F5F9]/70 px-3 py-2.5">
+            <p className="text-[11px] font-medium text-slate-600">
+              {baseInvestorSlotsFull
+                ? 'Slot Investor 1–3 sudah terisi semua. Tambahkan slot baru jika masih ada investor lain.'
+                : 'Slot kolom investor habis? Tambahkan slot discount investor tambahan tanpa batas.'}
+            </p>
+            <button
+              type="button"
+              id="btnAddExtraInvestor"
+              onClick={handleAddExtraInvestor}
+              className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-[#6C3BFF] px-3.5 py-1.5 text-xs font-extrabold whitespace-nowrap text-white shadow-xs transition-colors hover:bg-[#5B2BE8] active:scale-[0.99]"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Tambah Slot Investor</span>
+            </button>
+          </div>
 
           {/* DISCOUNT CADANGAN (PILIHAN STANDAR & OTHER - MASUK REPORT, TIDAK MASUK COPY WA) */}
           <div className="mt-4 border-t border-slate-200/80 pt-4">

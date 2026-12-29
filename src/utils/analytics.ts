@@ -202,6 +202,126 @@ export function computeBackupDiscountTotals(
 
 export const CEO_RECIPIENT_VAL_INDEX = 79;
 export const BANK_DISCOUNT_VAL_INDEX = 80;
+export const EXTRA_INVESTOR_DISCOUNT_VAL_INDEX = 81;
+
+export interface ExtraInvestorDiscountEntry {
+  id: string;
+  name: string;
+  revenue: string;
+  lunch: string;
+  closing: string;
+}
+
+export interface ComputedExtraInvestorDiscountItem {
+  id: string;
+  name: string;
+  revenue: number;
+  lunch: number;
+  dinner: number;
+  closing: number;
+  hasLunch: boolean;
+  hasClosing: boolean;
+}
+
+export interface ExtraInvestorDiscountTotals {
+  items: ComputedExtraInvestorDiscountItem[];
+  lunchTotal: number;
+  dinnerTotal: number;
+  closingTotal: number;
+  hasLunchInput: boolean;
+  hasClosingInput: boolean;
+}
+
+export function parseExtraInvestorDiscounts(
+  raw: string | undefined,
+): ExtraInvestorDiscountEntry[] {
+  if (!raw || !raw.trim()) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is Record<string, unknown> =>
+        Boolean(item && typeof item === 'object'),
+      )
+      .map((item, idx) => ({
+        id:
+          typeof item.id === 'string' && item.id.trim()
+            ? item.id
+            : `inv-extra-${idx}`,
+        name: typeof item.name === 'string' ? item.name : '',
+        revenue:
+          typeof item.revenue === 'string'
+            ? item.revenue
+            : item.revenue !== undefined && item.revenue !== null
+              ? String(item.revenue)
+              : '',
+        lunch:
+          typeof item.lunch === 'string'
+            ? item.lunch
+            : item.lunch !== undefined && item.lunch !== null
+              ? String(item.lunch)
+              : '',
+        closing:
+          typeof item.closing === 'string'
+            ? item.closing
+            : item.closing !== undefined && item.closing !== null
+              ? String(item.closing)
+              : '',
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function computeExtraInvestorDiscountTotals(
+  raw: string | undefined,
+): ExtraInvestorDiscountTotals {
+  const entries = parseExtraInvestorDiscounts(raw);
+  let lunchTotal = 0;
+  let dinnerTotal = 0;
+  let closingTotal = 0;
+  let hasLunchInput = false;
+  let hasClosingInput = false;
+
+  const items: ComputedExtraInvestorDiscountItem[] = entries.map(
+    (entry, idx) => {
+      const hasLunch = entry.lunch.trim() !== '';
+      const hasClosing = entry.closing.trim() !== '';
+      const revenue = parseNumericInput(entry.revenue);
+      const lunch = parseNumericInput(entry.lunch);
+      const closingRaw = parseNumericInput(entry.closing);
+      const closing = hasClosing ? closingRaw : lunch;
+      const dinner = hasClosing ? Math.max(0, closingRaw - lunch) : 0;
+
+      if (hasLunch) hasLunchInput = true;
+      if (hasClosing) hasClosingInput = true;
+
+      lunchTotal += lunch;
+      dinnerTotal += dinner;
+      closingTotal += closing;
+
+      return {
+        id: entry.id,
+        name: entry.name.trim() || `Investor ${4 + idx}`,
+        revenue,
+        lunch,
+        dinner,
+        closing,
+        hasLunch,
+        hasClosing,
+      };
+    },
+  );
+
+  return {
+    items,
+    lunchTotal,
+    dinnerTotal,
+    closingTotal,
+    hasLunchInput,
+    hasClosingInput,
+  };
+}
 
 export interface CeoRecipientInfo {
   isOther: boolean;
@@ -474,6 +594,21 @@ export function extractDailyRevenueDiscountBreakdown(
     }
     investorLunch += l;
     investor += c;
+  }
+  const extraInvestorTotals = computeExtraInvestorDiscountTotals(
+    vals[EXTRA_INVESTOR_DISCOUNT_VAL_INDEX],
+  );
+  for (const extraInv of extraInvestorTotals.items) {
+    if (extraInv.lunch > 0 || extraInv.closing > 0) {
+      investorItems.push({
+        name: extraInv.name,
+        amount: extraInv.closing,
+        lunch: extraInv.lunch,
+        closing: extraInv.closing,
+      });
+    }
+    investorLunch += extraInv.lunch;
+    investor += extraInv.closing;
   }
   const investorDinner = Math.max(0, investor - investorLunch);
 

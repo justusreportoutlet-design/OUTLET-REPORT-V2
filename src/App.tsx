@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Building2,
   ChevronRight,
   FilePlus2,
   FileText,
@@ -19,6 +20,8 @@ import { CompetencyMateriView } from './components/CompetencyMateriView';
 import { FormDetailView } from './components/FormDetailView';
 import { LoginView } from './components/LoginView';
 import { ReportView } from './components/ReportView';
+import { RegionalControlView } from './components/RegionalControlView';
+import { isRegionalServiceManagerRole } from './components/ManpowerTableSection';
 import { MenuIcon } from './components/MenuIcon';
 import { SupabaseErrorToast } from './components/SupabaseErrorToast';
 import { loadAllSubmissions } from './utils/analytics';
@@ -116,6 +119,7 @@ function getDraftIds(): Set<string> {
 export default function App() {
   const [session, setSession] = useState<UserSession | null>(() => loadSession());
   const [selectedMenuId, setSelectedMenuId] = useState<string | null>(null);
+  const [showRegional, setShowRegional] = useState(false);
   const [detailMode, setDetailMode] = useState<DetailMode>('input');
   const [editingRecord, setEditingRecord] = useState<SubmissionRecord | null>(null);
   const [expandedMenuId, setExpandedMenuId] = useState<string | null>(null);
@@ -194,6 +198,7 @@ export default function App() {
     }
     void loadAllOutletsDashboardData(OUTLETS, newSession.outlet);
     setSelectedMenuId(null);
+    setShowRegional(false);
     setEditingRecord(null);
     setDrawerOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -216,6 +221,7 @@ export default function App() {
       }
       setSession(null);
       setSelectedMenuId(null);
+      setShowRegional(false);
       setEditingRecord(null);
       setDrawerOpen(false);
       setExpandedMenuId(null);
@@ -361,14 +367,25 @@ export default function App() {
 
   const openMenu = (id: string, mode: DetailMode = 'input') => {
     setEditingRecord(null);
+    setShowRegional(false);
     setSelectedMenuId(id);
     setDetailMode(mode);
     setDrawerOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const openRegional = () => {
+    if (!isRegionalServiceManagerRole(session?.role)) return;
+    setEditingRecord(null);
+    setSelectedMenuId(null);
+    setShowRegional(true);
+    setDrawerOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const handleEditRecord = (record: SubmissionRecord) => {
     setEditingRecord(record);
+    setShowRegional(false);
     setSelectedMenuId(record.menu);
     setDetailMode('input');
     setDrawerOpen(false);
@@ -377,6 +394,7 @@ export default function App() {
 
   const goHome = () => {
     setEditingRecord(null);
+    setShowRegional(false);
     setSelectedMenuId(null);
     setDrawerOpen(false);
     refreshRecords();
@@ -397,6 +415,7 @@ export default function App() {
   }
 
   const isAllOutletsAccess = isAllOutletsValue(session.outlet);
+  const isRSM = isRegionalServiceManagerRole(session.role);
   const effectiveOutlet = isAllOutletsAccess ? '' : session.outlet;
   const sessionOutletLabel = isAllOutletsAccess ? 'Semua Outlet' : session.outlet;
 
@@ -433,7 +452,7 @@ export default function App() {
               type="button"
               onClick={goHome}
               className={`transition-colors whitespace-nowrap shrink-0 ${
-                selectedMenuId === null
+                selectedMenuId === null && !showRegional
                   ? 'font-semibold text-[#1E2A8A] underline underline-offset-8'
                   : 'hover:text-slate-900'
               }`}
@@ -451,6 +470,20 @@ export default function App() {
             >
               Daily Revenue
             </button>
+            {isRSM && (
+              <button
+                type="button"
+                onClick={openRegional}
+                className={`inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                  showRegional
+                    ? 'font-semibold text-[#6C3BFF] underline underline-offset-8'
+                    : 'hover:text-[#1E2A8A]'
+                }`}
+              >
+                <Building2 className="h-4 w-4" />
+                <span>Menu Regional</span>
+              </button>
+            )}
           </nav>
         </div>
       </header>
@@ -543,6 +576,40 @@ export default function App() {
 
         {/* Accordion Menu List (18 menus with Input & Laporan sub-buttons) */}
         <div className="flex-1 overflow-y-auto px-3 py-3">
+          {isRSM && (
+            <button
+              type="button"
+              onClick={openRegional}
+              className={`mb-3 flex min-h-[60px] w-full items-center gap-3 rounded-2xl border px-3 py-2.5 text-left shadow-xs transition-colors ${
+                showRegional
+                  ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
+                  : 'border-indigo-200 bg-[#EEF2FF] text-[#1E2A8A] hover:bg-indigo-100'
+              }`}
+            >
+              <span
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                  showRegional
+                    ? 'bg-white/20 text-white'
+                    : 'bg-[#1E2A8A] text-white'
+                }`}
+              >
+                <Building2 className="h-5 w-5" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-black">
+                  Menu Regional
+                </span>
+                <span
+                  className={`block truncate text-[11px] font-semibold ${
+                    showRegional ? 'text-[#C7D2FE]' : 'text-[#3B5BDB]'
+                  }`}
+                >
+                  Budget · Overtime · Kapasitas Meja
+                </span>
+              </span>
+              <ChevronRight className="h-4 w-4 shrink-0 opacity-80" />
+            </button>
+          )}
           {filteredMenus.length > 0 ? (
             <div className="space-y-2">
               {filteredMenus.map((menu) => {
@@ -641,6 +708,7 @@ export default function App() {
       <main
         className={`mx-auto px-4 py-6 sm:px-6 sm:py-8 lg:px-8 ${
           !activeMenu ||
+          showRegional ||
           detailMode === 'laporan' ||
           detailMode === 'materi' ||
           activeMenu?.id === 'dailyRevenue' ||
@@ -649,7 +717,12 @@ export default function App() {
             : 'max-w-5xl'
         }`}
       >
-        {!activeMenu ? (
+        {showRegional && isRSM ? (
+          <RegionalControlView
+            onBack={goHome}
+            onDataChange={refreshRecords}
+          />
+        ) : !activeMenu ? (
           <AnalyticsDashboard
             records={records}
             inputOutlet={effectiveOutlet}

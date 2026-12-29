@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Check, Coins, Pencil } from 'lucide-react';
 import { getManpowerTotalStaff } from './ManpowerTableSection';
-import { getActiveSessionUser } from '../utils/analytics';
+import {
+  computeAnalytics,
+  getActiveSessionUser,
+  loadAllSubmissions,
+} from '../utils/analytics';
 import { syncLocalObjectStoreToCloud } from '../utils/cloudSync';
 
 export interface OvertimeWeekEntry {
@@ -204,6 +208,82 @@ export function loadOvertimeSummary(
   return loadOvertimeData(outlet, now);
 }
 
+/**
+ * Strict per-outlet reader without falling back to `window._overtime`
+ * so multi-outlet dashboard aggregation never double-counts an outlet.
+ */
+export function loadOvertimeSummaryStrict(
+  outlet: string,
+  now: Date = new Date(),
+): OvertimePayload {
+  const defaultRanges = buildCutOffRanges(now);
+  const normalized = outlet.trim();
+  if (!normalized) return createDefaultOvertime(now);
+  try {
+    const raw = localStorage.getItem(`overtime_${normalized}`);
+    if (!raw) return createDefaultOvertime(now);
+    const parsed = JSON.parse(raw) as Partial<OvertimePayload>;
+    if (!parsed || !Array.isArray(parsed.weeks)) {
+      return createDefaultOvertime(now);
+    }
+    return {
+      rate: Number(parsed.rate) || 0,
+      updatedByName: parsed.updatedByName,
+      updatedByRole: parsed.updatedByRole,
+      weeks: defaultRanges.map((def, idx) => {
+        const w = parsed.weeks?.[idx];
+        return {
+          label: w?.label || def.label,
+          range: def.range,
+          service: Number(w?.service) || 0,
+          bar: Number(w?.bar) || 0,
+          kitchen: Number(w?.kitchen) || 0,
+          budget: Number(w?.budget) || 0,
+          note: w?.note ?? '',
+          updatedByName: w?.updatedByName,
+          updatedByRole: w?.updatedByRole,
+        };
+      }),
+    };
+  } catch {
+    return createDefaultOvertime(now);
+  }
+}
+
+export function saveOvertimeRateAndBudgetForOutlet(
+  outlet: string,
+  rate: number,
+  weeklyBudgets?: number[],
+  now: Date = new Date(),
+): OvertimePayload {
+  const cleanOutlet = outlet.trim();
+  const current = loadOvertimeSummaryStrict(cleanOutlet, now);
+  const safeRate =
+    Number.isFinite(rate) && rate >= 0 ? Math.round(rate) : current.rate;
+  const activeUser = getActiveSessionUser();
+
+  const nextWeeks = current.weeks.map((w, idx) => ({
+    ...w,
+    budget:
+      weeklyBudgets && weeklyBudgets[idx] !== undefined
+        ? Math.max(0, Math.round(Number(weeklyBudgets[idx]) || 0))
+        : w.budget,
+  }));
+
+  const payload: OvertimePayload = {
+    ...current,
+    rate: safeRate,
+    weeks: nextWeeks,
+    ...(activeUser.name ? { updatedByName: activeUser.name } : {}),
+    ...(activeUser.role ? { updatedByRole: activeUser.role } : {}),
+  };
+
+  if (cleanOutlet) {
+    persistOvertimeData(payload, cleanOutlet);
+  }
+  return payload;
+}
+
 function persistOvertimeData(data: OvertimePayload, outlet?: string): void {
   if (typeof window !== 'undefined') {
     window._overtime = data;
@@ -279,14 +359,41 @@ export function WeeklyOvertimeSection({
     }, 2200);
   };
 
+  const [mtdRevTick, setMtdRevTick] = useState(0);
+
+  useEffect(() => {
+    const bumpMtdRev = () => setMtdRevTick((t) => t + 1);
+    window.addEventListener('storage', bumpMtdRev);
+    window.addEventListener('focus', bumpMtdRev);
+    return () => {
+      window.removeEventListener('storage', bumpMtdRev);
+      window.removeEventListener('focus', bumpMtdRev);
+    };
+  }, []);
+
+  const mtdRevenue = useMemo(() => {
+    try {
+      const targetOutlet =
+        outlet && outlet.trim() && outlet.trim() !== 'ALL'
+          ? outlet.trim()
+          : 'ALL';
+      return computeAnalytics(loadAllSubmissions(), targetOutlet, now).mtdRevenue;
+    } catch {
+      return 0;
+    }
+  }, [outlet, now, mtdRevTick]);
+
   const weeks = data.weeks ?? [];
   const rate = data.rate || 0;
   const totService = weeks.reduce((s, w) => s + w.service, 0);
   const totBar = weeks.reduce((s, w) => s + w.bar, 0);
   const totKitchen = weeks.reduce((s, w) => s + w.kitchen, 0);
   const totOT = totService + totBar + totKitchen;
+  const totBudget = weeks.reduce((s, w) => s + (w.budget || 0), 0);
   const avg = totalStaff > 0 ? totOT / totalStaff : 0;
   const est = totOT * rate;
+  const totSisa = totBudget - est;
+  const otPctVsMtdRev = mtdRevenue > 0 ? (est / mtdRevenue) * 100 : 0;
 
   const openRateModal = () => {
     setRateInput(String(rate || 0));
@@ -357,8 +464,8 @@ export function WeeklyOvertimeSection({
 
   return (
     <div id="weeklyOvertime" className="space-y-3">
-      {/* Top 4 KPI Cards */}
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+      {/* Top 5 KPI Cards */}
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <div className="rounded-2xl bg-[#1E2A8A] p-3.5 text-white shadow-xs">
           <div className="text-[11px] font-bold tracking-wide text-[#C7D2FE] uppercase">
             1. TOTAL STAFF (MAN POWER)
@@ -401,6 +508,32 @@ export function WeeklyOvertimeSection({
           </div>
           <div className="mt-1.5 text-[11px] text-[#C7D2FE]">
             Rasio: Total Jam ÷ Total Staff
+          </div>
+        </div>
+
+        <div className="rounded-2xl bg-[#1E2A8A] p-3.5 text-white shadow-xs">
+          <div className="text-[11px] font-bold tracking-wide text-[#C7D2FE] uppercase">
+            4. % OT VS MTD REVENUE
+          </div>
+          <div className="mt-1 flex items-baseline gap-1.5">
+            <b
+              className={`font-mono text-[28px] leading-none font-black tabular-nums ${
+                mtdRevenue <= 0
+                  ? 'text-[#C7D2FE]'
+                  : otPctVsMtdRev <= 2
+                    ? 'text-[#4ADE80]'
+                    : otPctVsMtdRev <= 5
+                      ? 'text-[#FBBF24]'
+                      : 'text-[#F87171]'
+              }`}
+            >
+              {otPctVsMtdRev.toFixed(2)}%
+            </b>
+          </div>
+          <div className="mt-1.5 font-mono text-[10px] text-[#C7D2FE] tabular-nums">
+            {mtdRevenue > 0
+              ? `${formatRp(est)} ÷ ${formatRp(mtdRevenue)}`
+              : 'Belum ada MTD Revenue'}
           </div>
         </div>
 
@@ -572,6 +705,56 @@ export function WeeklyOvertimeSection({
                 );
               })}
             </tbody>
+            <tfoot>
+              <tr className="border-t-2 border-white/25 bg-white/10 font-extrabold text-white">
+                <td className="px-2.5 py-2.5" colSpan={2}>
+                  <span className="block text-left text-[11px] tracking-wider uppercase">
+                    TOTAL OVERTIME
+                  </span>
+                </td>
+                <td className="px-2.5 py-2.5 font-mono tabular-nums">
+                  {totalStaff} Org
+                </td>
+                <td className="px-2.5 py-2.5 font-mono text-[#FBBF24] tabular-nums whitespace-nowrap">
+                  {totOT} Jam
+                </td>
+                <td className="px-2.5 py-2.5 font-mono tabular-nums whitespace-nowrap">
+                  {avg.toFixed(1)} Jam
+                </td>
+                <td className="px-2.5 py-2.5 font-mono text-[#4ADE80] tabular-nums whitespace-nowrap">
+                  {totService}h
+                </td>
+                <td className="px-2.5 py-2.5 font-mono text-[#FBBF24] tabular-nums whitespace-nowrap">
+                  {totBar}h
+                </td>
+                <td className="px-2.5 py-2.5 font-mono text-[#F87171] tabular-nums whitespace-nowrap">
+                  {totKitchen}h
+                </td>
+                <td className="px-2.5 py-2.5 font-mono tabular-nums whitespace-nowrap">
+                  {formatRp(totBudget)}
+                </td>
+                <td className="px-2.5 py-2.5 font-mono tabular-nums whitespace-nowrap">
+                  <div className="text-[#FBBF24]">{formatRp(est)}</div>
+                  <div className="text-[10px] font-bold text-[#C7D2FE]">
+                    {otPctVsMtdRev.toFixed(2)}% vs MTD Rev
+                  </div>
+                </td>
+                <td
+                  className={`px-2.5 py-2.5 font-mono tabular-nums whitespace-nowrap ${
+                    totSisa < 0 ? 'text-[#F87171]' : 'text-[#4ADE80]'
+                  }`}
+                >
+                  {totSisa < 0
+                    ? `-${formatRp(Math.abs(totSisa))}`
+                    : formatRp(totSisa)}
+                </td>
+                <td className="px-2.5 py-2.5" colSpan={editable ? 3 : 2}>
+                  <span className="text-[10px] font-semibold text-[#C7D2FE]">
+                    MTD Revenue: {formatRp(mtdRevenue)}
+                  </span>
+                </td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       </div>

@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Copy,
   CreditCard,
   Eye,
@@ -58,6 +59,10 @@ import {
   getReservasiStatus,
 } from './ReservasiFormFields';
 import { SpecialMenuRecapSection } from './SpecialMenuRecapSection';
+import {
+  getOvertimeCutOffPeriod,
+  loadOvertimeSummaryStrict,
+} from './WeeklyOvertimeSection';
 import {
   downloadAllMenusReportHtml,
   downloadAllMenusReportPdf,
@@ -200,10 +205,12 @@ export function AnalyticsDashboard({
     const syncDateRange = () => setDateRange(getReportDateFilter());
     window.addEventListener('storage', refreshBudget);
     window.addEventListener('focus', refreshBudget);
+    window.addEventListener('overtime-updated', refreshBudget);
     window.addEventListener(REPORT_FILTER_EVENT, syncDateRange);
     return () => {
       window.removeEventListener('storage', refreshBudget);
       window.removeEventListener('focus', refreshBudget);
+      window.removeEventListener('overtime-updated', refreshBudget);
       window.removeEventListener(REPORT_FILTER_EVENT, syncDateRange);
     };
   }, []);
@@ -332,6 +339,69 @@ export function AnalyticsDashboard({
       totalVariance: totalMtdRev - totalMtdBudget,
     };
   }, [outletBudgetCards]);
+
+  const overtimeSummary = useMemo(() => {
+    const effectiveDate = resolveEffectiveTodayDate(now, dateRange, '');
+    const cutOff = getOvertimeCutOffPeriod(effectiveDate);
+    let totalHours = 0;
+    let serviceHours = 0;
+    let barHours = 0;
+    let kitchenHours = 0;
+    let totalBudget = 0;
+    let totalCost = 0;
+
+    const mtdRevByOutlet = new Map<string, number>();
+    for (const card of outletBudgetCards) {
+      mtdRevByOutlet.set(card.name, card.mtdRev);
+    }
+
+    const rows = targetOutlets.map((outletName) => {
+      const ot = loadOvertimeSummaryStrict(outletName, effectiveDate);
+      const weeks = ot.weeks ?? [];
+      const svc = weeks.reduce((s, w) => s + w.service, 0);
+      const bar = weeks.reduce((s, w) => s + w.bar, 0);
+      const kit = weeks.reduce((s, w) => s + w.kitchen, 0);
+      const hours = svc + bar + kit;
+      const budget = weeks.reduce((s, w) => s + (w.budget || 0), 0);
+      const cost = hours * (ot.rate || 0);
+      const mtdRev = mtdRevByOutlet.get(outletName) ?? 0;
+      const pctVsMtdRev = mtdRev > 0 ? (cost / mtdRev) * 100 : 0;
+
+      totalHours += hours;
+      serviceHours += svc;
+      barHours += bar;
+      kitchenHours += kit;
+      totalBudget += budget;
+      totalCost += cost;
+
+      return {
+        outletName,
+        hours,
+        cost,
+        budget,
+        mtdRev,
+        pctVsMtdRev,
+      };
+    });
+
+    const mtdRevenue = summary.mtdRevenue;
+    const percentVsMtdRev = mtdRevenue > 0 ? (totalCost / mtdRevenue) * 100 : 0;
+    const budgetVariance = totalBudget - totalCost;
+
+    return {
+      cutOff,
+      totalHours,
+      serviceHours,
+      barHours,
+      kitchenHours,
+      totalBudget,
+      totalCost,
+      budgetVariance,
+      mtdRevenue,
+      percentVsMtdRev,
+      rows,
+    };
+  }, [targetOutlets, outletBudgetCards, summary.mtdRevenue, now, dateRange, budgetVersion]);
 
   const activeOutletLabel =
     selectedOutlet === 'ALL' ? 'Semua Outlet' : selectedOutlet;
@@ -1259,6 +1329,131 @@ export function AnalyticsDashboard({
           value={formatRupiah(summary.remainingPattyBudget)}
           tone={summary.remainingPattyBudget < 0 ? 'negative' : 'positive'}
         />
+      </section>
+
+      {/* OVERTIME VS MTD REVENUE */}
+      <section className="relative rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-5">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Clock className="h-4 w-4 text-[#1E2A8A]" />
+            <h2 className="text-sm font-extrabold text-slate-900 sm:text-base">
+              Overtime vs MTD Revenue
+            </h2>
+            <span className="rounded-md bg-[#EEF2FF] px-2 py-0.5 text-[10px] font-bold text-[#1E2A8A]">
+              Cut-off {overtimeSummary.cutOff.shortLabel}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <ReportExportButtons
+              menuId="overtime"
+              records={records}
+              outletFilter={selectedOutlet}
+              effectiveToday={resolveEffectiveTodayDate(now, dateRange, '')}
+              period="bulanan"
+              dateRange={dateRange}
+              compact
+            />
+            <button
+              type="button"
+              onClick={() => onOpenMenuReport('overtime')}
+              aria-label="Lihat Overtime"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-[#1E2A8A] shadow-xs transition-colors hover:bg-[#EEF2FF]"
+            >
+              <Eye className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <MetricRow
+          label="Total Overtime (Estimasi Biaya)"
+          value={formatRupiah(overtimeSummary.totalCost)}
+        />
+        <MetricRow
+          label={`Total Jam Overtime (Svc ${overtimeSummary.serviceHours}h · Bar ${overtimeSummary.barHours}h · Kit ${overtimeSummary.kitchenHours}h)`}
+          value={`${overtimeSummary.totalHours} Jam`}
+        />
+        <MetricRow
+          label="Budget Overtime"
+          value={formatRupiah(overtimeSummary.totalBudget)}
+        />
+        <MetricRow
+          label="Sisa / Varian Budget OT"
+          value={formatVarianceRupiah(overtimeSummary.budgetVariance)}
+          tone={
+            overtimeSummary.budgetVariance < 0
+              ? 'negative'
+              : overtimeSummary.budgetVariance > 0
+                ? 'positive'
+                : 'default'
+          }
+        />
+        <MetricRow
+          label={
+            overtimeSummary.mtdRevenue > 0
+              ? `% Total Overtime vs MTD Revenue (${formatRupiah(overtimeSummary.mtdRevenue)})`
+              : '% Total Overtime vs MTD Revenue'
+          }
+          value={`${overtimeSummary.percentVsMtdRev.toFixed(2)}%`}
+          tone={
+            overtimeSummary.mtdRevenue <= 0
+              ? 'default'
+              : overtimeSummary.percentVsMtdRev <= 2
+                ? 'positive'
+                : overtimeSummary.percentVsMtdRev > 5
+                  ? 'negative'
+                  : 'default'
+          }
+        />
+
+        {selectedOutlet === 'ALL' && overtimeSummary.rows.length > 1 && (
+          <div className="mt-3 overflow-x-auto border-t border-slate-100 pt-3">
+            <div className="mb-1.5 text-[11px] font-bold tracking-wide text-slate-500 uppercase">
+              Rincian Overtime per Outlet
+            </div>
+            <table className="w-full min-w-[460px] border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200/80 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                  <th className="py-1.5 pr-2 text-left">Outlet</th>
+                  <th className="px-2 py-1.5 text-right">Jam OT</th>
+                  <th className="px-2 py-1.5 text-right">Biaya OT</th>
+                  <th className="px-2 py-1.5 text-right">MTD Revenue</th>
+                  <th className="py-1.5 pl-2 text-right">% vs MTD Rev</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {overtimeSummary.rows.map((row) => (
+                  <tr key={row.outletName} className="hover:bg-slate-50/70">
+                    <td className="py-1.5 pr-2 font-bold text-slate-800 whitespace-nowrap">
+                      {row.outletName}
+                    </td>
+                    <td className="px-2 py-1.5 text-right font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                      {row.hours} Jam
+                    </td>
+                    <td className="px-2 py-1.5 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                      {formatRupiah(row.cost)}
+                    </td>
+                    <td className="px-2 py-1.5 text-right font-mono text-slate-600 tabular-nums whitespace-nowrap">
+                      {formatRupiah(row.mtdRev)}
+                    </td>
+                    <td
+                      className={`py-1.5 pl-2 text-right font-mono font-extrabold tabular-nums whitespace-nowrap ${
+                        row.mtdRev <= 0
+                          ? 'text-slate-400'
+                          : row.pctVsMtdRev <= 2
+                            ? 'text-emerald-600'
+                            : row.pctVsMtdRev > 5
+                              ? 'text-rose-600'
+                              : 'text-amber-600'
+                      }`}
+                    >
+                      {row.pctVsMtdRev.toFixed(2)}%
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {/* GSI REVIEW & GOOGLE REVIEW */}

@@ -80,6 +80,7 @@ const OBJECT_STORE_PREFIXES = new Set([
   'menuProjection',
   'managerTableVisit',
   'guestComplaintReport',
+  'tableCapacity',
   'appOutlets',
 ]);
 
@@ -931,6 +932,13 @@ function applyLaporanRowsToLocalCache(
         if (row.jenis_laporan === 'guestComplaintReport') {
           try {
             window.dispatchEvent(new Event('guestcomplaint-updated'));
+          } catch {
+            // Ignore dispatch error
+          }
+        }
+        if (row.jenis_laporan === 'tableCapacity') {
+          try {
+            window.dispatchEvent(new Event('tablecapacity-updated'));
           } catch {
             // Ignore dispatch error
           }

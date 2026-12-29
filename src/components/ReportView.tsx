@@ -34,6 +34,7 @@ import type { SubmissionRecord } from '../types/report';
 import {
   BACKUP_DISCOUNT_VAL_INDEX,
   BANK_DISCOUNT_VAL_INDEX,
+  EXTRA_INVESTOR_DISCOUNT_VAL_INDEX,
   EYE_REPORT_PERIODS,
   MONTH_NAMES_ID,
   REPORT_FILTER_EVENT,
@@ -42,6 +43,7 @@ import {
   computeAnalytics,
   computeBackupDiscountTotals,
   computeBankDiscountTotals,
+  computeExtraInvestorDiscountTotals,
   computeOutletPeriodData,
   computeRevenueExtraProjection,
   extractDailyRevenueDiscountBreakdown,
@@ -2732,6 +2734,17 @@ export function ReportView({
             }
           }
         }
+        const extraInvTotals = computeExtraInvestorDiscountTotals(
+          vals[EXTRA_INVESTOR_DISCOUNT_VAL_INDEX],
+        );
+        for (const extraInv of extraInvTotals.items) {
+          if (extraInv.lunch > 0) {
+            investorDisc += extraInv.lunch;
+            if (extraInv.name.trim()) {
+              investorNames.add(extraInv.name.trim());
+            }
+          }
+        }
       }
 
       memberCover += parseNumericInput(vals[52]);
@@ -2927,6 +2940,19 @@ export function ReportView({
             investorDisc += dVal;
             if (nameRaw?.trim()) {
               investorNames.add(nameRaw.trim());
+            }
+          }
+        }
+        const extraInvTotals = computeExtraInvestorDiscountTotals(
+          vals[EXTRA_INVESTOR_DISCOUNT_VAL_INDEX],
+        );
+        for (const extraInv of extraInvTotals.items) {
+          const dVal =
+            extraInv.closing > 0 ? extraInv.closing : extraInv.lunch;
+          if (dVal > 0) {
+            investorDisc += dVal;
+            if (extraInv.name.trim()) {
+              investorNames.add(extraInv.name.trim());
             }
           }
         }
