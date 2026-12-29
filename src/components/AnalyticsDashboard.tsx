@@ -85,6 +85,7 @@ import { DashboardMenuAndLostFoundSection } from './DashboardMenuAndLostFoundSec
 import { DashboardMenuProjectionSection } from './DashboardMenuProjectionSection';
 import { DashboardManagerTableVisitSection } from './DashboardManagerTableVisitSection';
 import { DashboardManpowerAndCompetencySection } from './DashboardManpowerAndCompetencySection';
+import { DashboardRevenueVsLastMonthChart } from './DashboardRevenueVsLastMonthChart';
 import { MigrationButtonCard } from './MigrationButtonCard';
 
 interface AnalyticsDashboardProps {
@@ -1058,6 +1059,13 @@ export function AnalyticsDashboard({
           </div>
         </div>
       </section>
+
+      {/* Grafik Pendapatan Revenue vs Bulan Lalu (Hari Berjalan) */}
+      <DashboardRevenueVsLastMonthChart
+        records={records}
+        selectedOutlet={selectedOutlet}
+        refDateISO={summary.effectiveTodayISO}
+      />
 
       {/* 1 MATA, 1 AREA: Laporan Analitik Revenue (TODAY FB REVENUE, TARGET TODAY, MTD FB REVENUE, MTD BUDGET) */}
       <section className="relative rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-6">
