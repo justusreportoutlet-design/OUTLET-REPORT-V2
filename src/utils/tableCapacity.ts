@@ -94,6 +94,10 @@ export interface TableConfig {
   capacity: number;
   shape: TableShape;
   area: TableArea;
+  /** Whether the user has explicitly configured/chosen the table shape */
+  shapeConfigured?: boolean;
+  /** Whether this table number is active (false = disabled & hidden from layout/reservasi) */
+  enabled?: boolean;
   /** Number of sofa seats when shape is 'sofa' */
   sofaSeats?: number;
   /** Number of combined chair seats when shape is 'sofa' */
@@ -312,6 +316,10 @@ function normalizeOptionalRotation(raw: unknown): number | undefined {
   return ((Math.round(n) % 360) + 360) % 360;
 }
 
+export function isTableVisibleOnLayout(cfg: TableConfig): boolean {
+  return cfg.enabled !== false && cfg.shapeConfigured === true;
+}
+
 export function getTableConfig(
   payload: TableCapacityPayload,
   tableName: string,
@@ -324,10 +332,14 @@ export function getTableConfig(
   const rotation = normalizeOptionalRotation(saved?.rotation);
   const sofaSeats = normalizeOptionalNonNegativeInt(saved?.sofaSeats);
   const chairSeats = normalizeOptionalNonNegativeInt(saved?.chairSeats);
+  const shapeConfigured = saved?.shapeConfigured === true;
+  const enabled = saved?.enabled !== false;
   return {
     capacity: Number.isFinite(cap) && cap > 0 ? Math.round(cap) : 0,
     shape,
     area: normalizeTableArea(saved?.area),
+    shapeConfigured,
+    enabled,
     ...(sofaSeats !== undefined ? { sofaSeats } : {}),
     ...(chairSeats !== undefined ? { chairSeats } : {}),
     ...(x !== undefined ? { x } : {}),
@@ -342,7 +354,8 @@ export function hasCustomFloorLayout(payload: TableCapacityPayload): boolean {
   return Object.values(payload.configs).some(
     (c) =>
       c &&
-      (typeof c.x === 'number' || typeof c.y === 'number' || c.capacity > 0),
+      c.enabled !== false &&
+      c.shapeConfigured === true,
   );
 }
 
@@ -371,6 +384,7 @@ export function getTableCapacitySummary(
 
   for (const tableName of VALID_RESERVASI_TABLES) {
     const cfg = getTableConfig(payload, tableName);
+    if (cfg.enabled === false) continue;
     if (cfg.capacity > 0) {
       totalSeats += cfg.capacity;
       configuredTables += 1;
@@ -430,10 +444,17 @@ export function loadTableCapacity(outlet?: string): TableCapacityPayload {
         const rotation = normalizeOptionalRotation(rawCfg.rotation);
         const sofaSeats = normalizeOptionalNonNegativeInt(rawCfg.sofaSeats);
         const chairSeats = normalizeOptionalNonNegativeInt(rawCfg.chairSeats);
+        const enabled = rawCfg.enabled !== false;
+        const shapeConfigured =
+          typeof rawCfg.shapeConfigured === 'boolean'
+            ? rawCfg.shapeConfigured
+            : cap > 0 || x !== undefined || y !== undefined;
         cleanConfigs[k] = {
           capacity: cap,
           shape: normalizeTableShape(rawCfg.shape, k),
           area: normalizeTableArea(rawCfg.area),
+          shapeConfigured,
+          enabled,
           ...(sofaSeats !== undefined ? { sofaSeats } : {}),
           ...(chairSeats !== undefined ? { chairSeats } : {}),
           ...(x !== undefined ? { x } : {}),
@@ -449,6 +470,8 @@ export function loadTableCapacity(outlet?: string): TableCapacityPayload {
           capacity: cap,
           shape: normalizeTableShape(undefined, k),
           area: 'Lantai 1',
+          shapeConfigured: true,
+          enabled: true,
         };
       }
     }
@@ -494,11 +517,13 @@ export function saveTableCapacity(
     const x = normalizeOptionalCoord(cfg?.x);
     const y = normalizeOptionalCoord(cfg?.y);
     const rotation = normalizeOptionalRotation(cfg?.rotation);
+    const enabled = cfg?.enabled !== false;
+    const shapeConfigured = cfg?.shapeConfigured === true;
     const sofaSeats =
       shape === 'sofa' ? normalizeOptionalNonNegativeInt(cfg?.sofaSeats) : undefined;
     const chairSeats =
       shape === 'sofa' ? normalizeOptionalNonNegativeInt(cfg?.chairSeats) : undefined;
-    if (num > 0) {
+    if (num > 0 && enabled) {
       cleanCaps[tableName] = num;
     }
     if (num > 0 || cfg) {
@@ -506,6 +531,8 @@ export function saveTableCapacity(
         capacity: num,
         shape,
         area,
+        shapeConfigured,
+        enabled,
         ...(sofaSeats !== undefined ? { sofaSeats } : {}),
         ...(chairSeats !== undefined ? { chairSeats } : {}),
         ...(x !== undefined ? { x } : {}),

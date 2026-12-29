@@ -76,18 +76,25 @@ function PlantGraphic({ size }: { size: number }) {
       viewBox="0 0 64 64"
       style={{ width: size, height: size }}
       aria-hidden="true"
-      className="pointer-events-none drop-shadow-xs"
+      className="pointer-events-none overflow-visible"
     >
-      <circle cx="32" cy="32" r="24" fill="#DCFCE7" stroke="#16A34A" strokeWidth="2.5" />
-      <ellipse cx="32" cy="14" rx="7" ry="11" fill="#22C55E" />
-      <ellipse cx="32" cy="50" rx="7" ry="11" fill="#16A34A" />
-      <ellipse cx="14" cy="32" rx="11" ry="7" fill="#16A34A" />
-      <ellipse cx="50" cy="32" rx="11" ry="7" fill="#22C55E" />
-      <ellipse cx="19" cy="19" rx="7" ry="10" transform="rotate(-45 19 19)" fill="#4ADE80" />
-      <ellipse cx="45" cy="19" rx="7" ry="10" transform="rotate(45 45 19)" fill="#4ADE80" />
-      <ellipse cx="19" cy="45" rx="7" ry="10" transform="rotate(45 19 45)" fill="#15803D" />
-      <ellipse cx="45" cy="45" rx="7" ry="10" transform="rotate(-45 45 45)" fill="#15803D" />
-      <circle cx="32" cy="32" r="8" fill="#B45309" stroke="#FEF3C7" strokeWidth="2" />
+      {/* 3D Floor Shadow */}
+      <ellipse cx="34" cy="39" rx="22" ry="18" fill="rgba(15,23,42,0.22)" />
+      {/* Terracotta pot rim depth */}
+      <circle cx="32" cy="35" r="19" fill="#92400E" />
+      <circle cx="32" cy="32" r="19" fill="#D97706" stroke="#78350F" strokeWidth="1.5" />
+      <circle cx="32" cy="32" r="15.5" fill="#451A03" />
+      {/* Layered 3D foliage */}
+      <ellipse cx="32" cy="14" rx="7" ry="12" fill="#16A34A" />
+      <ellipse cx="32" cy="50" rx="7" ry="11" fill="#15803D" />
+      <ellipse cx="14" cy="32" rx="11" ry="7" fill="#15803D" />
+      <ellipse cx="50" cy="32" rx="12" ry="7" fill="#22C55E" />
+      <ellipse cx="19" cy="19" rx="7" ry="10.5" transform="rotate(-45 19 19)" fill="#4ADE80" />
+      <ellipse cx="45" cy="19" rx="7" ry="10.5" transform="rotate(45 45 19)" fill="#4ADE80" />
+      <ellipse cx="19" cy="45" rx="7" ry="10" transform="rotate(45 19 45)" fill="#166534" />
+      <ellipse cx="45" cy="45" rx="7" ry="10" transform="rotate(-45 45 45)" fill="#166534" />
+      <circle cx="30" cy="30" r="6.5" fill="#86EFAC" opacity="0.65" />
+      <circle cx="32" cy="32" r="4.5" fill="#B45309" stroke="#FEF3C7" strokeWidth="1.2" />
     </svg>
   );
 }
@@ -380,15 +387,15 @@ export function TableFloorPlan({
         )}
       </div>
 
-      {/* Responsive Blueprint Floor Plan Canvas */}
+      {/* Responsive 3D Blueprint Floor Plan Canvas */}
       <div className="overflow-x-auto pb-1">
         <div
           ref={canvasRef}
-          className="relative mx-auto min-h-[380px] w-full min-w-[540px] rounded-2xl border-2 border-dashed border-slate-300 bg-[#F8FAFC] select-none sm:min-h-[440px] lg:min-h-[500px]"
+          className="relative mx-auto min-h-[380px] w-full min-w-[540px] rounded-2xl border-2 border-slate-300/90 bg-gradient-to-br from-[#F8FAFC] via-[#F1F5F9] to-[#E2E8F0]/70 shadow-[inset_0_4px_14px_rgba(15,23,42,0.08)] select-none sm:min-h-[440px] lg:min-h-[500px]"
           style={{
             backgroundImage:
-              'radial-gradient(circle, rgba(148,163,184,0.35) 1.2px, transparent 1.2px)',
-            backgroundSize: '22px 22px',
+              'linear-gradient(to right, rgba(148,163,184,0.16) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.16) 1px, transparent 1px)',
+            backgroundSize: '36px 36px',
           }}
         >
           {/* Layer 1: Lines (straight or curved SVG with stretch & bend handles) */}
@@ -626,10 +633,10 @@ export function TableFloorPlan({
 
               const stationStyle =
                 el.type === 'cashier'
-                  ? 'border-emerald-700 bg-emerald-700 text-white'
+                  ? 'border-emerald-800 border-b-4 bg-gradient-to-b from-emerald-500 to-emerald-700 text-white shadow-[0_6px_12px_-3px_rgba(6,78,59,0.45)]'
                   : el.type === 'pos'
-                    ? 'border-sky-600 bg-sky-600 text-white'
-                    : 'border-amber-600 bg-amber-500 text-amber-950';
+                    ? 'border-sky-800 border-b-4 bg-gradient-to-b from-sky-400 to-sky-600 text-white shadow-[0_6px_12px_-3px_rgba(7,89,133,0.45)]'
+                    : 'border-amber-800 border-b-4 bg-gradient-to-b from-amber-300 to-amber-500 text-amber-950 shadow-[0_6px_12px_-3px_rgba(146,64,14,0.4)]';
 
               const StationIcon =
                 el.type === 'cashier'
@@ -671,7 +678,7 @@ export function TableFloorPlan({
                     minHeight: `${h}px`,
                     transform: `translate(-50%, -50%) rotate(${rot}deg)`,
                   }}
-                  className={`absolute flex flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-2 py-1 shadow-sm ${stationStyle} ${
+                  className={`absolute flex flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-2 py-1 ${stationStyle} ${
                     editable
                       ? isDragging
                         ? 'z-30 cursor-grabbing scale-105 shadow-xl touch-none'
@@ -691,8 +698,11 @@ export function TableFloorPlan({
 
           {/* Layer 3: Tables */}
           {tables.length === 0 && elements.length === 0 ? (
-            <div className="flex h-[380px] items-center justify-center p-6 text-center text-xs font-semibold text-slate-500 sm:h-[440px]">
-              Belum ada meja atau elemen pada area <strong>{area}</strong>.
+            <div className="flex h-[380px] flex-col items-center justify-center gap-1 p-6 text-center text-xs font-semibold text-slate-500 sm:h-[440px]">
+              <span>Belum ada meja yang diatur bentuknya pada area <strong>{area}</strong>.</span>
+              <span className="text-[11px] font-normal text-slate-400">
+                Meja hanya muncul di denah setelah bentuknya dipilih &amp; berstatus Aktif.
+              </span>
             </div>
           ) : (
             tables.map((tbl, idx) => {
@@ -720,25 +730,25 @@ export function TableFloorPlan({
                       : 'default';
 
               let cardCls =
-                'border-slate-200/90 bg-white/95 text-slate-900 shadow-xs hover:border-[#6C3BFF]';
+                'border-slate-200/80 bg-white/85 text-slate-900 shadow-[0_6px_14px_-4px_rgba(15,23,42,0.22)] hover:border-[#6C3BFF] hover:bg-white';
               if (tbl.isSelected && tbl.isBlocked) {
                 cardCls =
-                  'border-red-500 bg-red-600 text-white shadow-md ring-2 ring-red-300';
+                  'border-red-500 bg-red-600 text-white shadow-[0_8px_18px_-4px_rgba(220,38,38,0.45)] ring-2 ring-red-300';
               } else if (tbl.isSelected) {
                 cardCls =
-                  'border-[#1E2A8A] bg-[#1E2A8A] text-white shadow-md ring-2 ring-indigo-300';
+                  'border-[#1E2A8A] bg-[#1E2A8A] text-white shadow-[0_8px_18px_-4px_rgba(30,42,138,0.5)] ring-2 ring-indigo-300';
               } else if (tbl.isLocked) {
                 cardCls =
-                  'border-amber-300 bg-amber-100/95 text-amber-950 opacity-90';
+                  'border-amber-300 bg-amber-100/95 text-amber-950 shadow-[0_5px_12px_-4px_rgba(180,83,9,0.25)] opacity-90';
               } else if (tbl.isBlocked) {
                 cardCls =
-                  'border-red-200 bg-red-100/95 text-red-900 opacity-90';
+                  'border-red-200 bg-red-100/95 text-red-900 shadow-[0_5px_12px_-4px_rgba(220,38,38,0.22)] opacity-90';
               } else if (isActive && editable) {
                 cardCls =
-                  'border-[#6C3BFF] bg-[#FAF9FF] text-[#1E2A8A] shadow-md ring-2 ring-[#6C3BFF]/40';
+                  'border-[#6C3BFF] bg-[#FAF9FF] text-[#1E2A8A] shadow-[0_10px_20px_-4px_rgba(108,59,255,0.35)] ring-2 ring-[#6C3BFF]/40';
               } else if (isVip) {
                 cardCls =
-                  'border-amber-300 bg-amber-50/95 text-amber-950 shadow-xs';
+                  'border-amber-300/90 bg-amber-50/90 text-amber-950 shadow-[0_6px_14px_-4px_rgba(180,83,9,0.25)]';
               }
 
               return (

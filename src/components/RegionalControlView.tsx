@@ -9,11 +9,13 @@ import {
   ClipboardCheck,
   Clock,
   Copy,
+  EyeOff,
   LayoutGrid,
   Leaf,
   Minus,
   Monitor,
   Move,
+  Power,
   RotateCw,
   Save,
   Target,
@@ -118,6 +120,8 @@ export function RegionalControlView({
         capacity: string;
         shape: TableShape;
         area: TableArea;
+        shapeConfigured?: boolean;
+        enabled?: boolean;
         sofaSeats?: number;
         chairSeats?: number;
         x?: number;
@@ -208,6 +212,8 @@ export function RegionalControlView({
         capacity: string;
         shape: TableShape;
         area: TableArea;
+        shapeConfigured?: boolean;
+        enabled?: boolean;
         sofaSeats?: number;
         chairSeats?: number;
         x?: number;
@@ -221,6 +227,8 @@ export function RegionalControlView({
         capacity: cfg.capacity > 0 ? String(cfg.capacity) : '',
         shape: cfg.shape,
         area: cfg.area,
+        shapeConfigured: cfg.shapeConfigured === true,
+        enabled: cfg.enabled !== false,
         ...(cfg.sofaSeats !== undefined ? { sofaSeats: cfg.sofaSeats } : {}),
         ...(cfg.chairSeats !== undefined ? { chairSeats: cfg.chairSeats } : {}),
         ...(cfg.x !== undefined ? { x: cfg.x } : {}),
@@ -408,11 +416,15 @@ export function RegionalControlView({
       const shape: TableShape =
         entry?.shape ?? (t.toLowerCase().includes('vip') ? 'long' : 'square');
       const area: TableArea = entry?.area ?? 'Lantai 1';
-      if (num > 0) numericMap[t] = num;
+      const enabled = entry?.enabled !== false;
+      const shapeConfigured = entry?.shapeConfigured === true;
+      if (num > 0 && enabled) numericMap[t] = num;
       configMap[t] = {
         capacity: num,
         shape,
         area,
+        shapeConfigured,
+        enabled,
         ...(shape === 'sofa' && entry?.sofaSeats !== undefined
           ? { sofaSeats: entry.sofaSeats }
           : {}),
@@ -514,9 +526,14 @@ export function RegionalControlView({
   };
 
   const handleAutoArrangeArea = (targetArea: TableArea) => {
-    const areaTables = VALID_RESERVASI_TABLES.filter(
-      (t) => (capacityDraft[t]?.area ?? 'Lantai 1') === targetArea,
-    );
+    const areaTables = VALID_RESERVASI_TABLES.filter((t) => {
+      const e = capacityDraft[t];
+      return (
+        (e?.area ?? 'Lantai 1') === targetArea &&
+        e?.enabled !== false &&
+        e?.shapeConfigured === true
+      );
+    });
     setCapacityDraft((prev) => {
       const next = { ...prev };
       areaTables.forEach((t, idx) => {
@@ -525,12 +542,63 @@ export function RegionalControlView({
           capacity: '',
           shape: t.toLowerCase().includes('vip') ? 'long' : 'square',
           area: targetArea,
+          shapeConfigured: true,
+          enabled: true,
         };
         next[t] = { ...cur, x: pos.x, y: pos.y };
       });
       return next;
     });
-    showNotice(`Posisi ${areaTables.length} meja di ${targetArea} dirapikan.`);
+    showNotice(`Posisi ${areaTables.length} meja aktif di ${targetArea} dirapikan.`);
+  };
+
+  const handleToggleTableEnabled = (tableName: string) => {
+    setCapacityDraft((prev) => {
+      const isVip = tableName.toLowerCase().includes('vip');
+      const cur = prev[tableName] ?? {
+        capacity: '',
+        shape: isVip ? ('long' as TableShape) : ('square' as TableShape),
+        area: 'Lantai 1' as TableArea,
+        shapeConfigured: false,
+        enabled: true,
+      };
+      const nextEnabled = cur.enabled === false;
+      if (!nextEnabled && activeLayoutTable === tableName) {
+        setActiveLayoutTable(null);
+      }
+      return {
+        ...prev,
+        [tableName]: { ...cur, enabled: nextEnabled },
+      };
+    });
+  };
+
+  const handleActivateTableToLayout = (tableName: string) => {
+    const targetArea: TableArea =
+      capacityAreaFilter === 'ALL' ? 'Lantai 1' : capacityAreaFilter;
+    const isVip = tableName.toLowerCase().includes('vip');
+    setCapacityDraft((prev) => {
+      const cur = prev[tableName] ?? {
+        capacity: isVip ? '8' : '4',
+        shape: isVip ? ('long' as TableShape) : ('square' as TableShape),
+        area: targetArea,
+        shapeConfigured: false,
+        enabled: true,
+      };
+      return {
+        ...prev,
+        [tableName]: {
+          ...cur,
+          area: cur.shapeConfigured ? cur.area : targetArea,
+          shapeConfigured: true,
+          enabled: true,
+          capacity: cur.capacity || (isVip ? '8' : '4'),
+        },
+      };
+    });
+    setActiveElementId(null);
+    setActiveLayoutTable(tableName);
+    setCapacityViewMode('layout');
   };
 
   const getBulkTargetTables = () =>
@@ -552,6 +620,8 @@ export function RegionalControlView({
           capacity: '',
           shape: t.toLowerCase().includes('vip') ? 'long' : 'square',
           area: 'Lantai 1' as TableArea,
+          shapeConfigured: false,
+          enabled: true,
         };
         next[t] = { ...cur, capacity: nextStr };
       }
@@ -568,8 +638,15 @@ export function RegionalControlView({
           capacity: '',
           shape: 'square' as TableShape,
           area: 'Lantai 1' as TableArea,
+          shapeConfigured: false,
+          enabled: true,
         };
-        next[t] = { ...cur, shape: bulkShape };
+        next[t] = {
+          ...cur,
+          shape: bulkShape,
+          shapeConfigured: true,
+          enabled: true,
+        };
       }
       return next;
     });
@@ -584,6 +661,8 @@ export function RegionalControlView({
           capacity: '',
           shape: 'square' as TableShape,
           area: 'Lantai 1' as TableArea,
+          shapeConfigured: false,
+          enabled: true,
         };
         next[t] = { ...cur, area: bulkArea };
       }
@@ -597,7 +676,7 @@ export function RegionalControlView({
     onDataChange?.();
     const summary = getTableCapacitySummary(loadTableCapacity(targetOutlet));
     showNotice(
-      `Layout, kapasitas, bentuk & area ${summary.configuredTables} meja (${summary.totalSeats} pax) + ${elementsDraft.length} elemen di ${targetOutlet} berhasil disalurkan ke menu Reservasi.`,
+      `Layout, kapasitas, bentuk & area ${summary.configuredTables} meja aktif (${summary.totalSeats} pax) + ${elementsDraft.length} elemen di ${targetOutlet} berhasil disalurkan ke menu Reservasi.`,
     );
   };
 
@@ -617,6 +696,7 @@ export function RegionalControlView({
     let totalSeats = 0;
     let configuredTables = 0;
     let vipSeats = 0;
+    let disabledTables = 0;
     const byArea: Record<TableArea, { tables: number; seats: number }> = {
       'Lantai 1': { tables: 0, seats: 0 },
       'Lantai 2': { tables: 0, seats: 0 },
@@ -624,9 +704,15 @@ export function RegionalControlView({
     };
     for (const t of VALID_RESERVASI_TABLES) {
       const entry = capacityDraft[t];
+      if (entry?.enabled === false) {
+        disabledTables += 1;
+        continue;
+      }
       const num = Math.max(0, Math.round(Number(entry?.capacity) || 0));
       const area: TableArea = entry?.area ?? 'Lantai 1';
-      byArea[area].tables += 1;
+      if (entry?.shapeConfigured === true) {
+        byArea[area].tables += 1;
+      }
       if (num > 0) {
         totalSeats += num;
         configuredTables += 1;
@@ -634,7 +720,7 @@ export function RegionalControlView({
         if (t.toLowerCase().includes('vip')) vipSeats += num;
       }
     }
-    return { totalSeats, configuredTables, vipSeats, byArea };
+    return { totalSeats, configuredTables, vipSeats, disabledTables, byArea };
   }, [capacityDraft]);
 
   const filteredCapacityTables = useMemo(
@@ -1724,6 +1810,8 @@ export function RegionalControlView({
                                     [activeLayoutTable]: {
                                       ...cur,
                                       shape: 'sofa',
+                                      shapeConfigured: true,
+                                      enabled: true,
                                       sofaSeats: comp.sofa,
                                       chairSeats: comp.chairs,
                                       capacity:
@@ -1736,6 +1824,8 @@ export function RegionalControlView({
                                   [activeLayoutTable]: {
                                     ...cur,
                                     shape: opt.value,
+                                    shapeConfigured: true,
+                                    enabled: true,
                                   },
                                 };
                               })
@@ -1875,7 +1965,56 @@ export function RegionalControlView({
                       </button>
                     </div>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleToggleTableEnabled(activeLayoutTable)}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-1 text-xs font-extrabold text-red-700 hover:bg-red-100"
+                  >
+                    <EyeOff className="h-3.5 w-3.5" />
+                    <span>Nonaktifkan</span>
+                  </button>
                 </div>
+                );
+              })()}
+
+              {/* Hidden / Unconfigured Tables Quick Activation Tray */}
+              {(() => {
+                const hiddenTables = VALID_RESERVASI_TABLES.filter((t) => {
+                  const e = capacityDraft[t];
+                  return e?.enabled === false || e?.shapeConfigured !== true;
+                });
+                if (hiddenTables.length === 0) return null;
+                return (
+                  <div className="rounded-2xl border border-amber-200/80 bg-amber-50/70 p-3">
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-extrabold text-amber-900 uppercase">
+                        Meja Belum Diatur Bentuknya / Nonaktif ({hiddenTables.length})
+                      </span>
+                      <span className="text-[11px] font-medium text-amber-800">
+                        Klik nomor meja untuk menampilkan &amp; mengatur bentuknya di denah
+                      </span>
+                    </div>
+                    <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+                      {hiddenTables.map((tbl) => {
+                        const isOff = capacityDraft[tbl]?.enabled === false;
+                        return (
+                          <button
+                            key={`hidden-${tbl}`}
+                            type="button"
+                            onClick={() => handleActivateTableToLayout(tbl)}
+                            className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                              isOff
+                                ? 'border-red-200 bg-white text-red-700 line-through hover:bg-red-50'
+                                : 'border-amber-300 bg-white text-amber-900 hover:border-[#6C3BFF] hover:bg-indigo-50'
+                            }`}
+                          >
+                            + {tbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 );
               })()}
 
@@ -1883,9 +2022,14 @@ export function RegionalControlView({
                 ? TABLE_AREA_OPTIONS
                 : [capacityAreaFilter]
               ).map((areaName) => {
-                const areaTables = VALID_RESERVASI_TABLES.filter(
-                  (t) => (capacityDraft[t]?.area ?? 'Lantai 1') === areaName,
-                ).map((t) => {
+                const areaTables = VALID_RESERVASI_TABLES.filter((t) => {
+                  const entry = capacityDraft[t];
+                  return (
+                    (entry?.area ?? 'Lantai 1') === areaName &&
+                    entry?.enabled !== false &&
+                    entry?.shapeConfigured === true
+                  );
+                }).map((t) => {
                   const isVip = t.toLowerCase().includes('vip');
                   const entry = capacityDraft[t];
                   const cap = Math.max(0, Math.round(Number(entry?.capacity) || 0));
@@ -1952,41 +2096,77 @@ export function RegionalControlView({
                 entry.chairSeats,
               );
 
+              const isDisabled = entry.enabled === false;
+              const isShapeSet = entry.shapeConfigured === true;
+
               return (
                 <div
                   key={tableName}
-                  className={`flex flex-col gap-2 rounded-2xl border p-3 ${
-                    isVip
-                      ? 'border-amber-300 bg-amber-50/70'
-                      : 'border-slate-200 bg-[#F8FAFC]'
+                  className={`flex flex-col gap-2 rounded-2xl border p-3 transition-opacity ${
+                    isDisabled
+                      ? 'border-red-200 bg-red-50/50 opacity-70'
+                      : !isShapeSet
+                        ? 'border-dashed border-slate-300 bg-slate-50/70'
+                        : isVip
+                          ? 'border-amber-300 bg-amber-50/70'
+                          : 'border-slate-200 bg-[#F8FAFC]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <label
                       htmlFor={`cap-${tableName}`}
                       className={`text-sm font-black ${
-                        isVip ? 'text-amber-900' : 'text-[#1E2A8A]'
+                        isDisabled
+                          ? 'text-red-700 line-through'
+                          : isVip
+                            ? 'text-amber-900'
+                            : 'text-[#1E2A8A]'
                       }`}
                     >
                       {tableName}
                     </label>
-                    <span className="rounded-md bg-white px-2 py-0.5 font-mono text-[10px] font-extrabold text-slate-700 border border-slate-200">
-                      {entry.shape === 'sofa'
-                        ? `${sofaComp.sofa}S+${sofaComp.chairs}K`
-                        : `${capNum} kursi`}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleTableEnabled(tableName)}
+                      title={
+                        isDisabled
+                          ? `Aktifkan kembali ${tableName}`
+                          : `Nonaktifkan nomor meja ${tableName}`
+                      }
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-extrabold transition-colors ${
+                        isDisabled
+                          ? 'border-red-300 bg-red-100 text-red-800 hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-300'
+                          : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-red-50 hover:text-red-700 hover:border-red-200'
+                      }`}
+                    >
+                      <Power className="h-3 w-3" />
+                      <span>{isDisabled ? 'Nonaktif' : 'Aktif'}</span>
+                    </button>
                   </div>
 
-                  {/* Live Table + Chair / Sofa Diagram */}
-                  <div className="flex min-h-[68px] items-center justify-center rounded-xl border border-slate-200/80 bg-white p-1.5">
-                    <TableShapeIcon
-                      shape={entry.shape}
-                      capacity={capNum}
-                      sofaSeats={entry.sofaSeats}
-                      chairSeats={entry.chairSeats}
-                      size="lg"
-                      tone={isVip ? 'vip' : 'default'}
-                    />
+                  {/* Live 3D Table + Chair / Sofa Diagram */}
+                  <div className="relative flex min-h-[76px] flex-col items-center justify-center rounded-xl border border-slate-200/80 bg-white p-1.5">
+                    {isShapeSet ? (
+                      <TableShapeIcon
+                        shape={entry.shape}
+                        capacity={capNum}
+                        sofaSeats={entry.sofaSeats}
+                        chairSeats={entry.chairSeats}
+                        size="lg"
+                        tone={isVip ? 'vip' : 'default'}
+                      />
+                    ) : (
+                      <span className="px-2 text-center text-[10px] font-bold text-slate-400">
+                        Pilih bentuk di bawah agar muncul di denah
+                      </span>
+                    )}
+                    {isShapeSet && (
+                      <span className="mt-0.5 font-mono text-[9px] font-bold text-slate-500">
+                        {entry.shape === 'sofa'
+                          ? `${sofaComp.sofa}S+${sofaComp.chairs}K`
+                          : `${capNum} kursi`}
+                      </span>
+                    )}
                   </div>
 
                   {/* Capacity input */}
@@ -2036,7 +2216,7 @@ export function RegionalControlView({
                   {/* Shape picker (Bulat, Kotak, Panjang, Sofa) */}
                   <div className="grid grid-cols-4 gap-1">
                     {TABLE_SHAPE_OPTIONS.map((opt) => {
-                      const active = entry.shape === opt.value;
+                      const active = isShapeSet && entry.shape === opt.value;
                       return (
                         <button
                           key={opt.value}
@@ -2055,6 +2235,8 @@ export function RegionalControlView({
                                   [tableName]: {
                                     ...entry,
                                     shape: 'sofa',
+                                    shapeConfigured: true,
+                                    enabled: true,
                                     sofaSeats: comp.sofa,
                                     chairSeats: comp.chairs,
                                     capacity:
@@ -2067,6 +2249,8 @@ export function RegionalControlView({
                                 [tableName]: {
                                   ...entry,
                                   shape: opt.value,
+                                  shapeConfigured: true,
+                                  enabled: true,
                                 },
                               };
                             })

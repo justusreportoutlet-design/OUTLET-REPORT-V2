@@ -26,6 +26,7 @@ import {
   TABLE_CAPACITY_UPDATED_EVENT,
   getTableConfig,
   hasCustomFloorLayout,
+  isTableVisibleOnLayout,
   loadTableCapacity,
   type TableArea,
 } from '../utils/tableCapacity';
@@ -837,11 +838,15 @@ export function ReservasiFormFields({
   }, [outlet, hasFloorPlan]);
 
   const visibleTableOptions = useMemo(() => {
-    if (tableAreaFilter === 'ALL') return RESERVASI_TABLE_OPTIONS;
-    return RESERVASI_TABLE_OPTIONS.filter(
-      (tbl) => getTableConfig(tableCapacityPayload, tbl).area === tableAreaFilter,
-    );
-  }, [tableAreaFilter, tableCapacityPayload]);
+    return RESERVASI_TABLE_OPTIONS.filter((tbl) => {
+      const cfg = getTableConfig(tableCapacityPayload, tbl);
+      const tok = extractTableTokens(tbl)[0] ?? tbl.toLowerCase();
+      const isCurrentlySelected = selectedTableTokenSet.has(tok);
+      if (cfg.enabled === false && !isCurrentlySelected) return false;
+      if (tableAreaFilter === 'ALL') return true;
+      return cfg.area === tableAreaFilter;
+    });
+  }, [tableAreaFilter, tableCapacityPayload, selectedTableTokenSet]);
 
   const selectedCapacityInfo = useMemo(() => {
     let total = 0;
@@ -1475,9 +1480,14 @@ export function ReservasiFormFields({
               </button>
               {TABLE_AREA_OPTIONS.map((areaName) => {
                 const active = tableAreaFilter === areaName;
-                const count = RESERVASI_TABLE_OPTIONS.filter(
-                  (t) => getTableConfig(tableCapacityPayload, t).area === areaName,
-                ).length;
+                const count = RESERVASI_TABLE_OPTIONS.filter((t) => {
+                  const cfg = getTableConfig(tableCapacityPayload, t);
+                  if (cfg.area !== areaName) return false;
+                  if (tableViewMode === 'layout') {
+                    return isTableVisibleOnLayout(cfg);
+                  }
+                  return cfg.enabled !== false;
+                }).length;
                 return (
                   <button
                     key={`res-area-${areaName}`}
@@ -1529,9 +1539,11 @@ export function ReservasiFormFields({
                 ? TABLE_AREA_OPTIONS
                 : [tableAreaFilter]
               ).map((areaName) => {
-                const areaTables = RESERVASI_TABLE_OPTIONS.filter(
-                  (tbl) => getTableConfig(tableCapacityPayload, tbl).area === areaName,
-                ).map((tbl) => {
+                const areaTables = RESERVASI_TABLE_OPTIONS.filter((tbl) => {
+                  const cfg = getTableConfig(tableCapacityPayload, tbl);
+                  if (cfg.area !== areaName) return false;
+                  return isTableVisibleOnLayout(cfg);
+                }).map((tbl) => {
                   const tok = extractTableTokens(tbl)[0] ?? tbl.toLowerCase();
                   const isSelected = selectedTableTokenSet.has(tok);
                   const blockInfo = reservedBlockMap.get(tok);
