@@ -38,6 +38,9 @@ import type { SubmissionRecord, UserSession } from './types/report';
 type DetailMode = 'input' | 'laporan' | 'materi';
 
 const SESSION_STORAGE_KEY = 'v2_session';
+const LAST_ACTIVITY_STORAGE_KEY = 'v2_last_activity_at';
+export const AUTO_LOGOUT_NOTICE_KEY = 'v2_auto_logout_notice';
+const IDLE_TIMEOUT_MS = 10 * 60 * 1000; // 10 menit
 
 function isAllOutletsValue(outlet?: string): boolean {
   const clean = (outlet ?? '').trim().toLowerCase();
@@ -50,6 +53,25 @@ function loadSession(): UserSession | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<UserSession>;
     if (!parsed.name || !parsed.outlet) return null;
+
+    const lastActivityRaw = localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY);
+    const lastActivityAt = lastActivityRaw ? Number(lastActivityRaw) : 0;
+    if (
+      Number.isFinite(lastActivityAt) &&
+      lastActivityAt > 0 &&
+      Date.now() - lastActivityAt >= IDLE_TIMEOUT_MS
+    ) {
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+      localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+      localStorage.removeItem('inputOutlet');
+      localStorage.removeItem('selectedOutlet');
+      sessionStorage.setItem(
+        AUTO_LOGOUT_NOTICE_KEY,
+        'Sesi Anda berakhir otomatis karena tidak ada aktivitas selama 10 menit. Silakan login kembali.',
+      );
+      return null;
+    }
+
     return {
       name: parsed.name,
       role: parsed.role || 'Staff',
@@ -148,7 +170,10 @@ export default function App() {
   }, [session?.outlet, refreshRecords]);
 
   const handleLogin = (newSession: UserSession) => {
+    const nowTs = Date.now();
     localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(newSession));
+    localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(nowTs));
+    sessionStorage.removeItem(AUTO_LOGOUT_NOTICE_KEY);
     if (isAllOutletsValue(newSession.outlet)) {
       localStorage.removeItem('inputOutlet');
       localStorage.removeItem('selectedOutlet');
@@ -174,21 +199,116 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const performLogout = useCallback(
+    async (reason?: string) => {
+      await logoutOutlet(session?.outlet);
+      if (typeof window !== 'undefined') {
+        delete window._cloudData;
+      }
+      localStorage.removeItem(SESSION_STORAGE_KEY);
+      localStorage.removeItem(LAST_ACTIVITY_STORAGE_KEY);
+      localStorage.removeItem('inputOutlet');
+      localStorage.removeItem('selectedOutlet');
+      if (reason) {
+        sessionStorage.setItem(AUTO_LOGOUT_NOTICE_KEY, reason);
+      } else {
+        sessionStorage.removeItem(AUTO_LOGOUT_NOTICE_KEY);
+      }
+      setSession(null);
+      setSelectedMenuId(null);
+      setEditingRecord(null);
+      setDrawerOpen(false);
+      setExpandedMenuId(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [session?.outlet],
+  );
+
   const handleLogout = async () => {
-    await logoutOutlet(session?.outlet);
-    if (typeof window !== 'undefined') {
-      delete window._cloudData;
-    }
-    localStorage.removeItem(SESSION_STORAGE_KEY);
-    localStorage.removeItem('inputOutlet');
-    localStorage.removeItem('selectedOutlet');
-    setSession(null);
-    setSelectedMenuId(null);
-    setEditingRecord(null);
-    setDrawerOpen(false);
-    setExpandedMenuId(null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    await performLogout();
   };
+
+  // Auto-logout after 10 minutes with no touch/screen/input activity
+  useEffect(() => {
+    if (!session) return;
+
+    let lastActivityAt = Number(localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY)) || Date.now();
+    let lastWriteAt = 0;
+    let loggedOut = false;
+
+    const writeTimestamp = (ts: number, force = false) => {
+      if (force || ts - lastWriteAt >= 2000) {
+        lastWriteAt = ts;
+        try {
+          localStorage.setItem(LAST_ACTIVITY_STORAGE_KEY, String(ts));
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+    };
+
+    writeTimestamp(lastActivityAt, true);
+
+    const triggerIdleLogout = () => {
+      if (loggedOut) return;
+      loggedOut = true;
+      void performLogout(
+        'Sesi Anda berakhir otomatis karena tidak ada aktivitas selama 10 menit. Silakan login kembali.',
+      );
+    };
+
+    const checkIdle = (): boolean => {
+      const stored = Number(localStorage.getItem(LAST_ACTIVITY_STORAGE_KEY)) || 0;
+      const effectiveLast = Math.max(lastActivityAt, stored);
+      if (Date.now() - effectiveLast >= IDLE_TIMEOUT_MS) {
+        triggerIdleLogout();
+        return true;
+      }
+      return false;
+    };
+
+    const onUserActivity = () => {
+      if (loggedOut) return;
+      if (checkIdle()) return;
+      const nowTs = Date.now();
+      lastActivityAt = nowTs;
+      writeTimestamp(nowTs);
+    };
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        checkIdle();
+      }
+    };
+
+    const activityEvents: Array<keyof WindowEventMap> = [
+      'touchstart',
+      'touchmove',
+      'pointerdown',
+      'mousedown',
+      'keydown',
+      'scroll',
+      'wheel',
+      'input',
+    ];
+
+    for (const evt of activityEvents) {
+      window.addEventListener(evt, onUserActivity, { passive: true, capture: true });
+    }
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('focus', onVisibilityOrFocus);
+
+    const intervalId = window.setInterval(checkIdle, 15000);
+
+    return () => {
+      for (const evt of activityEvents) {
+        window.removeEventListener(evt, onUserActivity, true);
+      }
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      window.clearInterval(intervalId);
+    };
+  }, [session, performLogout]);
 
   const handleEdgeTouchStart = (e: React.TouchEvent) => {
     const touch = e.touches[0];

@@ -117,6 +117,7 @@ export function LoginView({ onLogin }: LoginViewProps) {
   const [mpVersion, setMpVersion] = useState(0);
   const [loadingStaff, setLoadingStaff] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [idleNotice, setIdleNotice] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [guestSubmitting, setGuestSubmitting] = useState(false);
 
@@ -140,6 +141,15 @@ export function LoginView({ onLogin }: LoginViewProps) {
 
   // Sync live updates when manpower or outlets cache updates
   useEffect(() => {
+    try {
+      const notice = sessionStorage.getItem('v2_auto_logout_notice');
+      if (notice) {
+        setIdleNotice(notice);
+        sessionStorage.removeItem('v2_auto_logout_notice');
+      }
+    } catch {
+      // Ignore storage errors
+    }
     const bumpMp = () => setMpVersion((v) => v + 1);
     const bumpOutlets = () => setOutletsVersion((v) => v + 1);
     window.addEventListener('manpower-updated', bumpMp);
@@ -420,6 +430,15 @@ export function LoginView({ onLogin }: LoginViewProps) {
         <p className="mt-1.5 mb-5 text-[13px] font-medium text-slate-500">
           Pilih jabatan, lalu pilih outlet agar nama langsung muncul
         </p>
+
+        {idleNotice && !errorMsg && (
+          <div
+            role="status"
+            className="mb-3.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-left text-xs font-semibold text-amber-800"
+          >
+            {idleNotice}
+          </div>
+        )}
 
         {errorMsg && (
           <div
