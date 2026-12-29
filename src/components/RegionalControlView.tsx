@@ -1,16 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
+  Banknote,
   Building2,
   Check,
   ChevronDown,
   ChevronUp,
+  ClipboardCheck,
   Clock,
   Copy,
   LayoutGrid,
+  Leaf,
+  Minus,
+  Monitor,
   Move,
+  RotateCw,
   Save,
   Target,
+  Trash2,
   Users,
 } from 'lucide-react';
 import { OUTLETS, OUTLETS_UPDATED_EVENT } from '../data/menus';
@@ -26,14 +33,19 @@ import {
 } from '../utils/mtdBudgetPeriod';
 import { VALID_RESERVASI_TABLES } from '../utils/reservasiJson';
 import {
+  FLOOR_ELEMENT_OPTIONS,
   TABLE_AREA_OPTIONS,
   TABLE_CAPACITY_UPDATED_EVENT,
   TABLE_SHAPE_OPTIONS,
+  createFloorElement,
   getDefaultTablePosition,
   getTableCapacitySummary,
   getTableConfig,
   loadTableCapacity,
+  resolveSofaComposition,
   saveTableCapacity,
+  type FloorElement,
+  type FloorElementType,
   type TableArea,
   type TableConfig,
   type TableShape,
@@ -106,11 +118,15 @@ export function RegionalControlView({
         capacity: string;
         shape: TableShape;
         area: TableArea;
+        sofaSeats?: number;
+        chairSeats?: number;
         x?: number;
         y?: number;
       }
     >
   >({});
+  const [elementsDraft, setElementsDraft] = useState<FloorElement[]>([]);
+  const [activeElementId, setActiveElementId] = useState<string | null>(null);
   const [capacityAreaFilter, setCapacityAreaFilter] = useState<
     'ALL' | TableArea
   >('ALL');
@@ -191,6 +207,8 @@ export function RegionalControlView({
         capacity: string;
         shape: TableShape;
         area: TableArea;
+        sofaSeats?: number;
+        chairSeats?: number;
         x?: number;
         y?: number;
       }
@@ -201,11 +219,15 @@ export function RegionalControlView({
         capacity: cfg.capacity > 0 ? String(cfg.capacity) : '',
         shape: cfg.shape,
         area: cfg.area,
+        ...(cfg.sofaSeats !== undefined ? { sofaSeats: cfg.sofaSeats } : {}),
+        ...(cfg.chairSeats !== undefined ? { chairSeats: cfg.chairSeats } : {}),
         ...(cfg.x !== undefined ? { x: cfg.x } : {}),
         ...(cfg.y !== undefined ? { y: cfg.y } : {}),
       };
     }
     setCapacityDraft(next);
+    setElementsDraft(payload.elements ?? []);
+    setActiveElementId(null);
   };
 
   useEffect(() => {
@@ -388,6 +410,12 @@ export function RegionalControlView({
         capacity: num,
         shape,
         area,
+        ...(shape === 'sofa' && entry?.sofaSeats !== undefined
+          ? { sofaSeats: entry.sofaSeats }
+          : {}),
+        ...(shape === 'sofa' && entry?.chairSeats !== undefined
+          ? { chairSeats: entry.chairSeats }
+          : {}),
         ...(entry?.x !== undefined ? { x: entry.x } : {}),
         ...(entry?.y !== undefined ? { y: entry.y } : {}),
       };
@@ -409,6 +437,58 @@ export function RegionalControlView({
         [tableName]: { ...cur, x, y },
       };
     });
+  };
+
+  const handleAddElement = (type: FloorElementType) => {
+    const targetArea: TableArea =
+      capacityAreaFilter === 'ALL' ? 'Lantai 1' : capacityAreaFilter;
+    const sameCount = elementsDraft.filter(
+      (el) => el.area === targetArea && el.type === type,
+    ).length;
+    const offset = (sameCount % 5) * 4;
+    const newEl = createFloorElement(type, targetArea, {
+      x: 50 + offset - 8,
+      y: type === 'line' ? 50 + offset : 16 + offset,
+    });
+    setElementsDraft((prev) => [...prev, newEl]);
+    setActiveLayoutTable(null);
+    setActiveElementId(newEl.id);
+    setCapacityViewMode('layout');
+  };
+
+  const handleMoveElement = (elementId: string, x: number, y: number) => {
+    setElementsDraft((prev) =>
+      prev.map((el) => (el.id === elementId ? { ...el, x, y } : el)),
+    );
+  };
+
+  const handleUpdateElement = (
+    elementId: string,
+    patch: Partial<FloorElement>,
+  ) => {
+    setElementsDraft((prev) =>
+      prev.map((el) => (el.id === elementId ? { ...el, ...patch } : el)),
+    );
+  };
+
+  const handleDuplicateElement = (elementId: string) => {
+    const found = elementsDraft.find((el) => el.id === elementId);
+    if (!found) return;
+    const copy = createFloorElement(found.type, found.area, {
+      label: found.label,
+      x: found.x + 4,
+      y: found.y + 4,
+      width: found.width,
+      height: found.height,
+      rotation: found.rotation,
+    });
+    setElementsDraft((prev) => [...prev, copy]);
+    setActiveElementId(copy.id);
+  };
+
+  const handleDeleteElement = (elementId: string) => {
+    setElementsDraft((prev) => prev.filter((el) => el.id !== elementId));
+    setActiveElementId((prev) => (prev === elementId ? null : prev));
   };
 
   const handleAutoArrangeArea = (targetArea: TableArea) => {
@@ -491,11 +571,11 @@ export function RegionalControlView({
 
   const handleSaveCapacity = (targetOutlet: string) => {
     const { numericMap, configMap } = buildCapacitySaveMaps();
-    saveTableCapacity(targetOutlet, numericMap, configMap);
+    saveTableCapacity(targetOutlet, numericMap, configMap, elementsDraft);
     onDataChange?.();
     const summary = getTableCapacitySummary(loadTableCapacity(targetOutlet));
     showNotice(
-      `Kapasitas, bentuk & area ${summary.configuredTables} meja (${summary.totalSeats} pax) di ${targetOutlet} berhasil disalurkan ke menu Reservasi.`,
+      `Layout, kapasitas, bentuk & area ${summary.configuredTables} meja (${summary.totalSeats} pax) + ${elementsDraft.length} elemen di ${targetOutlet} berhasil disalurkan ke menu Reservasi.`,
     );
   };
 
@@ -503,10 +583,10 @@ export function RegionalControlView({
     const target = copyTargetOutlet.trim();
     if (!target || target === capacityOutlet) return;
     const { numericMap, configMap } = buildCapacitySaveMaps();
-    saveTableCapacity(target, numericMap, configMap);
+    saveTableCapacity(target, numericMap, configMap, elementsDraft);
     onDataChange?.();
     showNotice(
-      `Layout kapasitas, bentuk & area meja dari ${capacityOutlet} berhasil disalin & disalurkan ke ${target}.`,
+      `Layout kapasitas, bentuk, area & ${elementsDraft.length} elemen dari ${capacityOutlet} berhasil disalin & disalurkan ke ${target}.`,
     );
     setCopyTargetOutlet('');
   };
@@ -1250,6 +1330,51 @@ export function RegionalControlView({
           {/* INTERACTIVE DRAG & DROP FLOOR PLAN MODE */}
           {capacityViewMode === 'layout' ? (
             <div className="space-y-4">
+              {/* Element Add Toolbar (Cashier, POS, Checker, Tanaman, Garis) */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-[#F8FAFC] p-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-1 text-[10px] font-extrabold tracking-wider text-slate-500 uppercase">
+                    Tambah Elemen ({capacityAreaFilter === 'ALL' ? 'Lantai 1' : capacityAreaFilter}):
+                  </span>
+                  {FLOOR_ELEMENT_OPTIONS.map((opt) => {
+                    const IconComp =
+                      opt.type === 'cashier'
+                        ? Banknote
+                        : opt.type === 'pos'
+                          ? Monitor
+                          : opt.type === 'checker'
+                            ? ClipboardCheck
+                            : opt.type === 'plant'
+                              ? Leaf
+                              : Minus;
+                    const badgeCls =
+                      opt.type === 'cashier'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                        : opt.type === 'pos'
+                          ? 'border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100'
+                          : opt.type === 'checker'
+                            ? 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                            : opt.type === 'plant'
+                              ? 'border-green-200 bg-green-50 text-green-800 hover:bg-green-100'
+                              : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100';
+                    return (
+                      <button
+                        key={`add-el-${opt.type}`}
+                        type="button"
+                        onClick={() => handleAddElement(opt.type)}
+                        className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-extrabold transition-colors ${badgeCls}`}
+                      >
+                        <IconComp className="h-3.5 w-3.5 shrink-0" />
+                        <span>+ {opt.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <span className="text-[11px] font-semibold text-slate-500">
+                  Total elemen: <strong className="text-slate-800">{elementsDraft.length}</strong>
+                </span>
+              </div>
+
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-100 bg-[#EEF2FF]/70 px-3 py-2">
                 <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-[#1E2A8A]">
                   <input
@@ -1258,7 +1383,7 @@ export function RegionalControlView({
                     onChange={(e) => setSnapToGrid(e.target.checked)}
                     className="h-4 w-4 rounded accent-[#6C3BFF]"
                   />
-                  <span>Snap otomatis ke grid agar posisi meja rapi</span>
+                  <span>Snap otomatis ke grid agar posisi meja &amp; elemen rapi</span>
                 </label>
                 <div className="flex flex-wrap items-center gap-2">
                   {(capacityAreaFilter === 'ALL'
@@ -1277,8 +1402,189 @@ export function RegionalControlView({
                 </div>
               </div>
 
+              {/* Selected Floor Element Inspector */}
+              {activeElementId && (() => {
+                const activeEl = elementsDraft.find(
+                  (el) => el.id === activeElementId,
+                );
+                if (!activeEl) return null;
+                const isLine = activeEl.type === 'line';
+                const isPlant = activeEl.type === 'plant';
+                return (
+                  <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-emerald-300 bg-emerald-50/70 p-3">
+                    <div>
+                      <span className="block text-[10px] font-bold tracking-wider text-emerald-700 uppercase">
+                        Elemen Aktif
+                      </span>
+                      <strong className="text-sm font-black text-emerald-950 capitalize">
+                        {activeEl.type === 'plant'
+                          ? 'Tanaman'
+                          : activeEl.type === 'line'
+                            ? 'Garis'
+                            : activeEl.type === 'pos'
+                              ? 'POS'
+                              : activeEl.type}
+                      </strong>
+                    </div>
+
+                    <div className="min-w-[140px]">
+                      <label className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                        Label
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={32}
+                        value={activeEl.label ?? ''}
+                        onChange={(e) =>
+                          handleUpdateElement(activeEl.id, {
+                            label: e.target.value,
+                          })
+                        }
+                        placeholder="Label elemen"
+                        className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                      />
+                    </div>
+
+                    <div className="min-w-[130px]">
+                      <label className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                        Area
+                      </label>
+                      <select
+                        value={activeEl.area}
+                        onChange={(e) =>
+                          handleUpdateElement(activeEl.id, {
+                            area: e.target.value as TableArea,
+                          })
+                        }
+                        className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-800 outline-none focus:border-[#6C3BFF]"
+                      >
+                        {TABLE_AREA_OPTIONS.map((areaName) => (
+                          <option key={areaName} value={areaName}>
+                            {areaName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="w-28">
+                      <label className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                        {isLine ? 'Panjang (px)' : isPlant ? 'Ukuran (px)' : 'Lebar (px)'}
+                      </label>
+                      <input
+                        type="number"
+                        min={isLine ? 40 : isPlant ? 26 : 52}
+                        max={isLine ? 480 : isPlant ? 72 : 220}
+                        step={4}
+                        value={activeEl.width ?? 80}
+                        onChange={(e) =>
+                          handleUpdateElement(activeEl.id, {
+                            width: Math.max(
+                              isLine ? 40 : isPlant ? 26 : 52,
+                              Math.min(
+                                isLine ? 480 : isPlant ? 72 : 220,
+                                Number(e.target.value) || 60,
+                              ),
+                            ),
+                          })
+                        }
+                        className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                      />
+                    </div>
+
+                    {isLine && (
+                      <div className="w-24">
+                        <label className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                          Tebal (px)
+                        </label>
+                        <input
+                          type="number"
+                          min={2}
+                          max={20}
+                          value={activeEl.height ?? 4}
+                          onChange={(e) =>
+                            handleUpdateElement(activeEl.id, {
+                              height: Math.max(
+                                2,
+                                Math.min(20, Number(e.target.value) || 4),
+                              ),
+                            })
+                          }
+                          className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                        />
+                      </div>
+                    )}
+
+                    <div>
+                      <span className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                        Rotasi ({activeEl.rotation ?? 0}°)
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {[0, 45, 90, 135].map((deg) => (
+                          <button
+                            key={deg}
+                            type="button"
+                            onClick={() =>
+                              handleUpdateElement(activeEl.id, { rotation: deg })
+                            }
+                            className={`min-h-[36px] rounded-lg border px-2 py-1 font-mono text-[11px] font-bold ${
+                              (activeEl.rotation ?? 0) === deg
+                                ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            {deg}°
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          title="Putar +15°"
+                          onClick={() =>
+                            handleUpdateElement(activeEl.id, {
+                              rotation: ((activeEl.rotation ?? 0) + 15) % 360,
+                            })
+                          }
+                          className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                        >
+                          <RotateCw className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleDuplicateElement(activeEl.id)}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>Duplikat</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteElement(activeEl.id)}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-bold text-red-700 hover:bg-red-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Hapus</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Selected Table Quick Inspector */}
-              {activeLayoutTable && capacityDraft[activeLayoutTable] && (
+              {activeLayoutTable && capacityDraft[activeLayoutTable] && (() => {
+                const activeDraft = capacityDraft[activeLayoutTable];
+                const activeCapNum = Math.max(
+                  0,
+                  Math.round(Number(activeDraft.capacity) || 0),
+                );
+                const sofaComp = resolveSofaComposition(
+                  activeCapNum,
+                  activeDraft.sofaSeats,
+                  activeDraft.chairSeats,
+                );
+                return (
                 <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-[#6C3BFF]/40 bg-[#FAF9FF] p-3">
                   <div>
                     <span className="block text-[10px] font-bold tracking-wider text-[#6C3BFF] uppercase">
@@ -1291,22 +1597,41 @@ export function RegionalControlView({
 
                   <div className="w-24">
                     <label className="mb-1 block text-[10px] font-bold text-slate-500 uppercase">
-                      Kapasitas (Pax)
+                      Total Pax
                     </label>
                     <input
                       type="number"
                       min="0"
                       inputMode="numeric"
-                      value={capacityDraft[activeLayoutTable].capacity}
-                      onChange={(e) =>
-                        setCapacityDraft((prev) => ({
-                          ...prev,
-                          [activeLayoutTable]: {
-                            ...prev[activeLayoutTable],
-                            capacity: e.target.value,
-                          },
-                        }))
-                      }
+                      value={activeDraft.capacity}
+                      onChange={(e) => {
+                        const rawVal = e.target.value;
+                        const parsed = Math.max(0, Math.round(Number(rawVal) || 0));
+                        setCapacityDraft((prev) => {
+                          const cur = prev[activeLayoutTable];
+                          if (cur.shape === 'sofa') {
+                            const nextSofa = cur.sofaSeats ?? Math.ceil(parsed / 2);
+                            const clampedSofa = Math.min(parsed, nextSofa);
+                            const nextChairs = Math.max(0, parsed - clampedSofa);
+                            return {
+                              ...prev,
+                              [activeLayoutTable]: {
+                                ...cur,
+                                capacity: rawVal,
+                                sofaSeats: clampedSofa,
+                                chairSeats: nextChairs,
+                              },
+                            };
+                          }
+                          return {
+                            ...prev,
+                            [activeLayoutTable]: {
+                              ...cur,
+                              capacity: rawVal,
+                            },
+                          };
+                        });
+                      }}
                       className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-sm font-extrabold text-slate-900 outline-none focus:border-[#6C3BFF]"
                     />
                   </div>
@@ -1315,22 +1640,47 @@ export function RegionalControlView({
                     <span className="mb-1 block text-[10px] font-bold text-slate-500 uppercase">
                       Bentuk Meja
                     </span>
-                    <div className="flex gap-1">
+                    <div className="flex flex-wrap gap-1">
                       {TABLE_SHAPE_OPTIONS.map((opt) => {
-                        const active =
-                          capacityDraft[activeLayoutTable].shape === opt.value;
+                        const active = activeDraft.shape === opt.value;
                         return (
                           <button
                             key={opt.value}
                             type="button"
                             onClick={() =>
-                              setCapacityDraft((prev) => ({
-                                ...prev,
-                                [activeLayoutTable]: {
-                                  ...prev[activeLayoutTable],
-                                  shape: opt.value,
-                                },
-                              }))
+                              setCapacityDraft((prev) => {
+                                const cur = prev[activeLayoutTable];
+                                if (opt.value === 'sofa') {
+                                  const capNow = Math.max(
+                                    0,
+                                    Math.round(Number(cur.capacity) || 0),
+                                  );
+                                  const comp = resolveSofaComposition(
+                                    capNow,
+                                    cur.sofaSeats,
+                                    cur.chairSeats,
+                                  );
+                                  const totalNext = comp.sofa + comp.chairs;
+                                  return {
+                                    ...prev,
+                                    [activeLayoutTable]: {
+                                      ...cur,
+                                      shape: 'sofa',
+                                      sofaSeats: comp.sofa,
+                                      chairSeats: comp.chairs,
+                                      capacity:
+                                        capNow > 0 ? cur.capacity : String(totalNext),
+                                    },
+                                  };
+                                }
+                                return {
+                                  ...prev,
+                                  [activeLayoutTable]: {
+                                    ...cur,
+                                    shape: opt.value,
+                                  },
+                                };
+                              })
                             }
                             className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-extrabold transition-colors ${
                               active
@@ -1345,12 +1695,75 @@ export function RegionalControlView({
                     </div>
                   </div>
 
+                  {activeDraft.shape === 'sofa' && (
+                    <>
+                      <div className="w-24">
+                        <label className="mb-1 block text-[10px] font-bold text-[#6C3BFF] uppercase">
+                          Sofa (Pax)
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="16"
+                          inputMode="numeric"
+                          value={sofaComp.sofa}
+                          onChange={(e) => {
+                            const nextSofa = Math.max(
+                              0,
+                              Math.min(16, Math.round(Number(e.target.value) || 0)),
+                            );
+                            const total = nextSofa + sofaComp.chairs;
+                            setCapacityDraft((prev) => ({
+                              ...prev,
+                              [activeLayoutTable]: {
+                                ...prev[activeLayoutTable],
+                                sofaSeats: nextSofa,
+                                chairSeats: sofaComp.chairs,
+                                capacity: total > 0 ? String(total) : '',
+                              },
+                            }));
+                          }}
+                          className="min-h-[36px] w-full rounded-lg border border-indigo-200 bg-white px-2.5 py-1 font-mono text-sm font-extrabold text-[#1E2A8A] outline-none focus:border-[#6C3BFF]"
+                        />
+                      </div>
+                      <div className="w-24">
+                        <label className="mb-1 block text-[10px] font-bold text-[#6C3BFF] uppercase">
+                          + Kursi
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="16"
+                          inputMode="numeric"
+                          value={sofaComp.chairs}
+                          onChange={(e) => {
+                            const nextChairs = Math.max(
+                              0,
+                              Math.min(16, Math.round(Number(e.target.value) || 0)),
+                            );
+                            const total = sofaComp.sofa + nextChairs;
+                            setCapacityDraft((prev) => ({
+                              ...prev,
+                              [activeLayoutTable]: {
+                                ...prev[activeLayoutTable],
+                                sofaSeats: sofaComp.sofa,
+                                chairSeats: nextChairs,
+                                capacity: total > 0 ? String(total) : '',
+                              },
+                            }));
+                          }}
+                          className="min-h-[36px] w-full rounded-lg border border-indigo-200 bg-white px-2.5 py-1 font-mono text-sm font-extrabold text-[#1E2A8A] outline-none focus:border-[#6C3BFF]"
+                        />
+                      </div>
+                    </>
+                  )}
+
                   <div className="min-w-[140px]">
                     <label className="mb-1 block text-[10px] font-bold text-slate-500 uppercase">
                       Area
                     </label>
                     <select
-                      value={capacityDraft[activeLayoutTable].area}
+                      value={activeDraft.area}
                       onChange={(e) =>
                         setCapacityDraft((prev) => ({
                           ...prev,
@@ -1370,7 +1783,8 @@ export function RegionalControlView({
                     </select>
                   </div>
                 </div>
-              )}
+                );
+              })()}
 
               {(capacityAreaFilter === 'ALL'
                 ? TABLE_AREA_OPTIONS
@@ -1382,18 +1796,28 @@ export function RegionalControlView({
                   const isVip = t.toLowerCase().includes('vip');
                   const entry = capacityDraft[t];
                   const cap = Math.max(0, Math.round(Number(entry?.capacity) || 0));
+                  const shape =
+                    entry?.shape ?? (isVip ? ('long' as TableShape) : 'square');
                   return {
                     name: t,
                     capacity: cap,
-                    shape:
-                      entry?.shape ?? (isVip ? ('long' as TableShape) : 'square'),
+                    shape,
+                    sofaSeats: entry?.sofaSeats,
+                    chairSeats: entry?.chairSeats,
                     x: entry?.x,
                     y: entry?.y,
-                    titleText: `${t} · ${cap} pax · Klik untuk edit, geser untuk pindah posisi`,
+                    titleText: `${t} · ${cap} pax${shape === 'sofa' ? ` (Sofa+Kursi)` : ''} · Klik untuk edit, geser untuk pindah posisi`,
                   };
                 });
+                const areaElements = elementsDraft.filter(
+                  (el) => el.area === areaName,
+                );
 
-                if (capacityAreaFilter === 'ALL' && areaTables.length === 0) {
+                if (
+                  capacityAreaFilter === 'ALL' &&
+                  areaTables.length === 0 &&
+                  areaElements.length === 0
+                ) {
                   return null;
                 }
 
@@ -1402,11 +1826,15 @@ export function RegionalControlView({
                     key={`edit-plan-${areaName}`}
                     area={areaName}
                     tables={areaTables}
+                    elements={areaElements}
                     editable
                     snapToGrid={snapToGrid}
                     activeTableName={activeLayoutTable}
+                    activeElementId={activeElementId}
                     onMoveTable={handleMoveTable}
+                    onMoveElement={handleMoveElement}
                     onActiveTableChange={setActiveLayoutTable}
+                    onActiveElementChange={setActiveElementId}
                   />
                 );
               })}
@@ -1422,6 +1850,11 @@ export function RegionalControlView({
                 area: 'Lantai 1' as TableArea,
               };
               const capNum = Math.max(0, Math.round(Number(entry.capacity) || 0));
+              const sofaComp = resolveSofaComposition(
+                capNum,
+                entry.sofaSeats,
+                entry.chairSeats,
+              );
 
               return (
                 <div
@@ -1442,15 +1875,19 @@ export function RegionalControlView({
                       {tableName}
                     </label>
                     <span className="rounded-md bg-white px-2 py-0.5 font-mono text-[10px] font-extrabold text-slate-700 border border-slate-200">
-                      {capNum} kursi
+                      {entry.shape === 'sofa'
+                        ? `${sofaComp.sofa}S+${sofaComp.chairs}K`
+                        : `${capNum} kursi`}
                     </span>
                   </div>
 
-                  {/* Live Table + Chair Diagram */}
+                  {/* Live Table + Chair / Sofa Diagram */}
                   <div className="flex min-h-[68px] items-center justify-center rounded-xl border border-slate-200/80 bg-white p-1.5">
                     <TableShapeIcon
                       shape={entry.shape}
                       capacity={capNum}
+                      sofaSeats={entry.sofaSeats}
+                      chairSeats={entry.chairSeats}
                       size="lg"
                       tone={isVip ? 'vip' : 'default'}
                     />
@@ -1467,22 +1904,41 @@ export function RegionalControlView({
                       min="0"
                       inputMode="numeric"
                       value={entry.capacity}
-                      onChange={(e) =>
-                        setCapacityDraft((prev) => ({
-                          ...prev,
-                          [tableName]: {
-                            ...entry,
-                            capacity: e.target.value,
-                          },
-                        }))
-                      }
+                      onChange={(e) => {
+                        const rawVal = e.target.value;
+                        const parsed = Math.max(0, Math.round(Number(rawVal) || 0));
+                        setCapacityDraft((prev) => {
+                          if (entry.shape === 'sofa') {
+                            const nextSofa = Math.min(
+                              parsed,
+                              entry.sofaSeats ?? Math.ceil(parsed / 2),
+                            );
+                            return {
+                              ...prev,
+                              [tableName]: {
+                                ...entry,
+                                capacity: rawVal,
+                                sofaSeats: nextSofa,
+                                chairSeats: Math.max(0, parsed - nextSofa),
+                              },
+                            };
+                          }
+                          return {
+                            ...prev,
+                            [tableName]: {
+                              ...entry,
+                              capacity: rawVal,
+                            },
+                          };
+                        });
+                      }}
                       placeholder="0"
                       className="min-h-[34px] flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-sm font-extrabold text-slate-900 tabular-nums outline-none focus:border-[#6C3BFF]"
                     />
                   </div>
 
-                  {/* Shape picker (Bulat, Kotak, Panjang) */}
-                  <div className="grid grid-cols-3 gap-1">
+                  {/* Shape picker (Bulat, Kotak, Panjang, Sofa) */}
+                  <div className="grid grid-cols-4 gap-1">
                     {TABLE_SHAPE_OPTIONS.map((opt) => {
                       const active = entry.shape === opt.value;
                       return (
@@ -1490,13 +1946,34 @@ export function RegionalControlView({
                           key={opt.value}
                           type="button"
                           onClick={() =>
-                            setCapacityDraft((prev) => ({
-                              ...prev,
-                              [tableName]: {
-                                ...entry,
-                                shape: opt.value,
-                              },
-                            }))
+                            setCapacityDraft((prev) => {
+                              if (opt.value === 'sofa') {
+                                const comp = resolveSofaComposition(
+                                  capNum,
+                                  entry.sofaSeats,
+                                  entry.chairSeats,
+                                );
+                                const total = comp.sofa + comp.chairs;
+                                return {
+                                  ...prev,
+                                  [tableName]: {
+                                    ...entry,
+                                    shape: 'sofa',
+                                    sofaSeats: comp.sofa,
+                                    chairSeats: comp.chairs,
+                                    capacity:
+                                      capNum > 0 ? entry.capacity : String(total),
+                                  },
+                                };
+                              }
+                              return {
+                                ...prev,
+                                [tableName]: {
+                                  ...entry,
+                                  shape: opt.value,
+                                },
+                              };
+                            })
                           }
                           className={`rounded-lg border px-1 py-1 text-[10px] font-extrabold transition-colors ${
                             active
@@ -1509,6 +1986,70 @@ export function RegionalControlView({
                       );
                     })}
                   </div>
+
+                  {/* Sofa + Kursi combination inputs */}
+                  {entry.shape === 'sofa' && (
+                    <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-indigo-200/80 bg-indigo-50/60 p-1.5">
+                      <label className="block">
+                        <span className="block text-[9px] font-bold text-[#1E2A8A] uppercase">
+                          Sofa
+                        </span>
+                        <input
+                          type="number"
+                          min="0"
+                          max="16"
+                          inputMode="numeric"
+                          value={sofaComp.sofa}
+                          onChange={(e) => {
+                            const nextSofa = Math.max(
+                              0,
+                              Math.min(16, Math.round(Number(e.target.value) || 0)),
+                            );
+                            const total = nextSofa + sofaComp.chairs;
+                            setCapacityDraft((prev) => ({
+                              ...prev,
+                              [tableName]: {
+                                ...entry,
+                                sofaSeats: nextSofa,
+                                chairSeats: sofaComp.chairs,
+                                capacity: total > 0 ? String(total) : '',
+                              },
+                            }));
+                          }}
+                          className="mt-0.5 w-full rounded border border-indigo-200 bg-white px-1.5 py-0.5 font-mono text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="block text-[9px] font-bold text-[#1E2A8A] uppercase">
+                          + Kursi
+                        </span>
+                        <input
+                          type="number"
+                          min="0"
+                          max="16"
+                          inputMode="numeric"
+                          value={sofaComp.chairs}
+                          onChange={(e) => {
+                            const nextChairs = Math.max(
+                              0,
+                              Math.min(16, Math.round(Number(e.target.value) || 0)),
+                            );
+                            const total = sofaComp.sofa + nextChairs;
+                            setCapacityDraft((prev) => ({
+                              ...prev,
+                              [tableName]: {
+                                ...entry,
+                                sofaSeats: sofaComp.sofa,
+                                chairSeats: nextChairs,
+                                capacity: total > 0 ? String(total) : '',
+                              },
+                            }));
+                          }}
+                          className="mt-0.5 w-full rounded border border-indigo-200 bg-white px-1.5 py-0.5 font-mono text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                        />
+                      </label>
+                    </div>
+                  )}
 
                   {/* Area selector (Lantai 1, Lantai 2, Area Smoking) */}
                   <select

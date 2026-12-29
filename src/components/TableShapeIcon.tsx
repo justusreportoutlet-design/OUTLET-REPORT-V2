@@ -1,8 +1,10 @@
-import type { TableShape } from '../utils/tableCapacity';
+import { resolveSofaComposition, type TableShape } from '../utils/tableCapacity';
 
 interface TableShapeIconProps {
   shape: TableShape;
   capacity: number;
+  sofaSeats?: number;
+  chairSeats?: number;
   size?: 'sm' | 'md' | 'lg';
   tone?: 'default' | 'selected' | 'blocked' | 'locked' | 'vip';
 }
@@ -12,20 +14,62 @@ const MAX_VISUAL_CHAIRS = 20;
 export function TableShapeIcon({
   shape,
   capacity,
+  sofaSeats,
+  chairSeats,
   size = 'md',
   tone = 'default',
 }: TableShapeIconProps) {
   const chairCount = Math.max(0, Math.min(MAX_VISUAL_CHAIRS, Math.round(capacity)));
   const palette =
     tone === 'selected'
-      ? { tableFill: '#FFFFFF', tableStroke: '#E0E7FF', chairFill: '#C7D2FE', chairStroke: '#FFFFFF' }
+      ? {
+          tableFill: '#FFFFFF',
+          tableStroke: '#E0E7FF',
+          chairFill: '#C7D2FE',
+          chairStroke: '#FFFFFF',
+          sofaFill: '#818CF8',
+          sofaBack: '#E0E7FF',
+          sofaStroke: '#FFFFFF',
+        }
       : tone === 'locked'
-        ? { tableFill: '#FDE68A', tableStroke: '#D97706', chairFill: '#FCD34D', chairStroke: '#B45309' }
+        ? {
+            tableFill: '#FDE68A',
+            tableStroke: '#D97706',
+            chairFill: '#FCD34D',
+            chairStroke: '#B45309',
+            sofaFill: '#F59E0B',
+            sofaBack: '#B45309',
+            sofaStroke: '#92400E',
+          }
         : tone === 'blocked'
-          ? { tableFill: '#FECACA', tableStroke: '#DC2626', chairFill: '#FCA5A5', chairStroke: '#B91C1C' }
+          ? {
+              tableFill: '#FECACA',
+              tableStroke: '#DC2626',
+              chairFill: '#FCA5A5',
+              chairStroke: '#B91C1C',
+              sofaFill: '#F87171',
+              sofaBack: '#B91C1C',
+              sofaStroke: '#991B1B',
+            }
           : tone === 'vip'
-            ? { tableFill: '#FEF3C7', tableStroke: '#B45309', chairFill: '#FDE68A', chairStroke: '#92400E' }
-            : { tableFill: '#EEF2FF', tableStroke: '#1E2A8A', chairFill: '#C7D2FE', chairStroke: '#1E2A8A' };
+            ? {
+                tableFill: '#FEF3C7',
+                tableStroke: '#B45309',
+                chairFill: '#FDE68A',
+                chairStroke: '#92400E',
+                sofaFill: '#D97706',
+                sofaBack: '#92400E',
+                sofaStroke: '#78350F',
+              }
+            : {
+                tableFill: '#EEF2FF',
+                tableStroke: '#1E2A8A',
+                chairFill: '#C7D2FE',
+                chairStroke: '#1E2A8A',
+                sofaFill: '#4F46E5',
+                sofaBack: '#1E2A8A',
+                sofaStroke: '#1E2A8A',
+              };
 
   const dims =
     size === 'sm'
@@ -33,6 +77,141 @@ export function TableShapeIcon({
       : size === 'lg'
         ? 'h-14 w-20'
         : 'h-11 w-14';
+
+  if (shape === 'sofa') {
+    const comp = resolveSofaComposition(capacity, sofaSeats, chairSeats);
+    const visualSofa = Math.max(0, Math.min(12, comp.sofa));
+    const visualChairs = Math.max(0, Math.min(16, comp.chairs));
+
+    const tableX = 18;
+    const tableY = 34;
+    const tableW = 64;
+    const tableH = 32;
+
+    const renderSofaBench = (
+      x: number,
+      y: number,
+      w: number,
+      h: number,
+      backOnTop: boolean,
+      segments: number,
+    ) => {
+      const segCount = Math.max(1, Math.min(6, segments));
+      const dividers = Array.from({ length: segCount - 1 }, (_, i) => {
+        return x + (w / segCount) * (i + 1);
+      });
+      const backH = 5.5;
+      return (
+        <g>
+          <rect
+            x={x}
+            y={y}
+            width={w}
+            height={h}
+            rx={4}
+            fill={palette.sofaFill}
+            stroke={palette.sofaStroke}
+            strokeWidth={2}
+          />
+          <rect
+            x={x + 1}
+            y={backOnTop ? y + 1 : y + h - backH - 1}
+            width={w - 2}
+            height={backH}
+            rx={2.5}
+            fill={palette.sofaBack}
+          />
+          {dividers.map((dx, i) => (
+            <line
+              key={i}
+              x1={dx}
+              y1={backOnTop ? y + backH + 1 : y + 2}
+              x2={dx}
+              y2={backOnTop ? y + h - 2 : y + h - backH - 1}
+              stroke={palette.sofaStroke}
+              strokeWidth={1.6}
+              strokeOpacity={0.7}
+            />
+          ))}
+        </g>
+      );
+    };
+
+    const showFacingSofas = visualSofa >= 3 && visualChairs === 0;
+    const showTopSofa = visualSofa > 0;
+    const topSofaSegments = showFacingSofas ? Math.ceil(visualSofa / 2) : visualSofa;
+    const bottomSofaSegments = showFacingSofas ? Math.floor(visualSofa / 2) : 0;
+
+    // Distribute combined chairs on bottom (and ends if many)
+    let leftCount = 0;
+    let rightCount = 0;
+    let bottomCount = visualChairs;
+    if (bottomCount >= 5) {
+      leftCount = 1;
+      rightCount = 1;
+      bottomCount -= 2;
+    }
+    const chairW = Math.min(12, Math.max(5.5, (tableW - 6) / Math.max(bottomCount, 1) - 3));
+    const chairH = 9;
+    const bottomChairs = Array.from({ length: bottomCount }, (_, i) => ({
+      x: tableX + (tableW / (bottomCount + 1)) * (i + 1) - chairW / 2,
+      y: tableY + tableH + 5,
+      w: chairW,
+      h: chairH,
+    }));
+    const endChairs: Array<{ x: number; y: number; w: number; h: number }> = [];
+    if (leftCount) {
+      endChairs.push({
+        x: tableX - chairH - 4,
+        y: tableY + tableH / 2 - 5.5,
+        w: chairH,
+        h: 11,
+      });
+    }
+    if (rightCount) {
+      endChairs.push({
+        x: tableX + tableW + 4,
+        y: tableY + tableH / 2 - 5.5,
+        w: chairH,
+        h: 11,
+      });
+    }
+
+    return (
+      <svg
+        viewBox="0 0 100 100"
+        className={`${dims} shrink-0`}
+        aria-hidden="true"
+      >
+        {showTopSofa && renderSofaBench(tableX - 2, 13, tableW + 4, 16, true, topSofaSegments)}
+        {showFacingSofas &&
+          renderSofaBench(tableX - 2, tableY + tableH + 5, tableW + 4, 16, false, bottomSofaSegments)}
+        {[...bottomChairs, ...endChairs].map((c, idx) => (
+          <rect
+            key={idx}
+            x={c.x}
+            y={c.y}
+            width={c.w}
+            height={c.h}
+            rx={2.5}
+            fill={palette.chairFill}
+            stroke={palette.chairStroke}
+            strokeWidth={2}
+          />
+        ))}
+        <rect
+          x={tableX}
+          y={tableY}
+          width={tableW}
+          height={tableH}
+          rx={5}
+          fill={palette.tableFill}
+          stroke={palette.tableStroke}
+          strokeWidth={3}
+        />
+      </svg>
+    );
+  }
 
   if (shape === 'round') {
     const cx = 50;

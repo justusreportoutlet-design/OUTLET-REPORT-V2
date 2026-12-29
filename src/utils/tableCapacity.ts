@@ -4,7 +4,7 @@ import { VALID_RESERVASI_TABLES } from './reservasiJson';
 
 export const TABLE_CAPACITY_UPDATED_EVENT = 'tablecapacity-updated';
 
-export type TableShape = 'round' | 'square' | 'long';
+export type TableShape = 'round' | 'square' | 'long' | 'sofa';
 
 export const TABLE_SHAPE_OPTIONS: ReadonlyArray<{
   value: TableShape;
@@ -14,6 +14,7 @@ export const TABLE_SHAPE_OPTIONS: ReadonlyArray<{
   { value: 'round', label: 'Meja Bulat', shortLabel: 'Bulat' },
   { value: 'square', label: 'Meja Kotak', shortLabel: 'Kotak' },
   { value: 'long', label: 'Meja Panjang', shortLabel: 'Panjang' },
+  { value: 'sofa', label: 'Sofa + Kursi', shortLabel: 'Sofa' },
 ] as const;
 
 export type TableArea = 'Lantai 1' | 'Lantai 2' | 'Area Smoking';
@@ -24,10 +25,77 @@ export const TABLE_AREA_OPTIONS: readonly TableArea[] = [
   'Area Smoking',
 ] as const;
 
+export type FloorElementType = 'cashier' | 'pos' | 'plant' | 'line' | 'checker';
+
+export const FLOOR_ELEMENT_OPTIONS: ReadonlyArray<{
+  type: FloorElementType;
+  label: string;
+  defaultLabel: string;
+  defaultWidth: number;
+  defaultHeight: number;
+}> = [
+  {
+    type: 'cashier',
+    label: 'Cashier',
+    defaultLabel: 'CASHIER',
+    defaultWidth: 86,
+    defaultHeight: 40,
+  },
+  {
+    type: 'pos',
+    label: 'POS',
+    defaultLabel: 'POS',
+    defaultWidth: 64,
+    defaultHeight: 36,
+  },
+  {
+    type: 'checker',
+    label: 'Checker',
+    defaultLabel: 'CHECKER',
+    defaultWidth: 84,
+    defaultHeight: 38,
+  },
+  {
+    type: 'plant',
+    label: 'Tanaman',
+    defaultLabel: 'Tanaman',
+    defaultWidth: 36,
+    defaultHeight: 36,
+  },
+  {
+    type: 'line',
+    label: 'Garis',
+    defaultLabel: 'Garis',
+    defaultWidth: 140,
+    defaultHeight: 4,
+  },
+] as const;
+
+export interface FloorElement {
+  id: string;
+  type: FloorElementType;
+  area: TableArea;
+  label?: string;
+  /** Horizontal center inside area floor plan (3-97%) */
+  x: number;
+  /** Vertical center inside area floor plan (3-97%) */
+  y: number;
+  /** Width/length in pixels on canvas */
+  width?: number;
+  /** Height/thickness in pixels on canvas */
+  height?: number;
+  /** Rotation in degrees (0-359) */
+  rotation?: number;
+}
+
 export interface TableConfig {
   capacity: number;
   shape: TableShape;
   area: TableArea;
+  /** Number of sofa seats when shape is 'sofa' */
+  sofaSeats?: number;
+  /** Number of combined chair seats when shape is 'sofa' */
+  chairSeats?: number;
   /** Horizontal position inside area floor plan (0-100%) */
   x?: number;
   /** Vertical position inside area floor plan (0-100%) */
@@ -38,6 +106,7 @@ export interface TableCapacityPayload {
   outlet: string;
   capacities: Record<string, number>;
   configs?: Record<string, TableConfig>;
+  elements?: FloorElement[];
   updatedAt: number;
   updatedByName?: string;
   updatedByRole?: string;
@@ -46,6 +115,11 @@ export interface TableCapacityPayload {
 export function clampCoord(val: number): number {
   if (!Number.isFinite(val)) return 50;
   return Math.max(7, Math.min(93, Math.round(val * 10) / 10));
+}
+
+export function clampElementCoord(val: number): number {
+  if (!Number.isFinite(val)) return 50;
+  return Math.max(3, Math.min(97, Math.round(val * 10) / 10));
 }
 
 export function getDefaultTablePosition(
@@ -67,9 +141,10 @@ export function getDefaultTablePosition(
 }
 
 export function normalizeTableShape(raw: unknown, tableName?: string): TableShape {
-  if (raw === 'round' || raw === 'square' || raw === 'long') return raw;
+  if (raw === 'round' || raw === 'square' || raw === 'long' || raw === 'sofa') return raw;
   if (typeof raw === 'string') {
     const low = raw.toLowerCase();
+    if (low.includes('sofa') || low.includes('booth')) return 'sofa';
     if (low.includes('bulat') || low.includes('round')) return 'round';
     if (low.includes('panjang') || low.includes('long')) return 'long';
     if (low.includes('kotak') || low.includes('square')) return 'square';
@@ -92,6 +167,116 @@ export function normalizeTableArea(raw: unknown): TableArea {
   return 'Lantai 1';
 }
 
+export function normalizeFloorElementType(raw: unknown): FloorElementType | null {
+  if (
+    raw === 'cashier' ||
+    raw === 'pos' ||
+    raw === 'plant' ||
+    raw === 'line' ||
+    raw === 'checker'
+  ) {
+    return raw;
+  }
+  return null;
+}
+
+export function getFloorElementMeta(type: FloorElementType) {
+  return (
+    FLOOR_ELEMENT_OPTIONS.find((opt) => opt.type === type) ??
+    FLOOR_ELEMENT_OPTIONS[0]
+  );
+}
+
+export function createFloorElement(
+  type: FloorElementType,
+  area: TableArea,
+  overrides?: Partial<FloorElement>,
+): FloorElement {
+  const meta = getFloorElementMeta(type);
+  return {
+    id:
+      overrides?.id ??
+      `el_${type}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    type,
+    area,
+    label: overrides?.label ?? meta.defaultLabel,
+    x: clampElementCoord(overrides?.x ?? 50),
+    y: clampElementCoord(overrides?.y ?? (type === 'line' ? 50 : 14)),
+    width: overrides?.width ?? meta.defaultWidth,
+    height: overrides?.height ?? meta.defaultHeight,
+    rotation: ((Number(overrides?.rotation) || 0) % 360 + 360) % 360,
+  };
+}
+
+function sanitizeFloorElements(raw: unknown): FloorElement[] {
+  if (!Array.isArray(raw)) return [];
+  const out: FloorElement[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<FloorElement>;
+    const type = normalizeFloorElementType(obj.type);
+    if (!type) continue;
+    const meta = getFloorElementMeta(type);
+    const id =
+      typeof obj.id === 'string' && obj.id.trim()
+        ? obj.id.trim()
+        : `el_${type}_${out.length}_${Date.now()}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const widthRaw = Number(obj.width);
+    const heightRaw = Number(obj.height);
+    const rotRaw = Number(obj.rotation);
+    out.push({
+      id,
+      type,
+      area: normalizeTableArea(obj.area),
+      label:
+        typeof obj.label === 'string' && obj.label.trim()
+          ? obj.label.trim().slice(0, 32)
+          : meta.defaultLabel,
+      x: clampElementCoord(Number(obj.x) || 50),
+      y: clampElementCoord(Number(obj.y) || 50),
+      width: Number.isFinite(widthRaw)
+        ? Math.max(24, Math.min(480, Math.round(widthRaw)))
+        : meta.defaultWidth,
+      height: Number.isFinite(heightRaw)
+        ? Math.max(2, Math.min(120, Math.round(heightRaw)))
+        : meta.defaultHeight,
+      rotation: Number.isFinite(rotRaw) ? ((Math.round(rotRaw) % 360) + 360) % 360 : 0,
+    });
+  }
+  return out;
+}
+
+function normalizeOptionalNonNegativeInt(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return undefined;
+  return Math.max(0, Math.min(20, Math.round(n)));
+}
+
+export function resolveSofaComposition(
+  capacity: number,
+  sofaSeats?: number,
+  chairSeats?: number,
+): { sofa: number; chairs: number } {
+  const safeCap = Math.max(0, Math.round(capacity));
+  const hasExplicitSofa = typeof sofaSeats === 'number' && Number.isFinite(sofaSeats);
+  const hasExplicitChair = typeof chairSeats === 'number' && Number.isFinite(chairSeats);
+  if (hasExplicitSofa || hasExplicitChair) {
+    return {
+      sofa: Math.max(0, Math.round(sofaSeats ?? 0)),
+      chairs: Math.max(0, Math.round(chairSeats ?? 0)),
+    };
+  }
+  if (safeCap <= 0) return { sofa: 2, chairs: 2 };
+  if (safeCap === 1) return { sofa: 1, chairs: 0 };
+  const sofa = Math.ceil(safeCap / 2);
+  const chairs = safeCap - sofa;
+  return { sofa, chairs };
+}
+
 function normalizeOptionalCoord(raw: unknown): number | undefined {
   if (typeof raw === 'number' && Number.isFinite(raw)) {
     return clampCoord(raw);
@@ -109,18 +294,24 @@ export function getTableConfig(
 ): TableConfig {
   const saved = payload.configs?.[tableName];
   const cap = Number(saved?.capacity ?? payload.capacities[tableName] ?? 0);
+  const shape = normalizeTableShape(saved?.shape, tableName);
   const x = normalizeOptionalCoord(saved?.x);
   const y = normalizeOptionalCoord(saved?.y);
+  const sofaSeats = normalizeOptionalNonNegativeInt(saved?.sofaSeats);
+  const chairSeats = normalizeOptionalNonNegativeInt(saved?.chairSeats);
   return {
     capacity: Number.isFinite(cap) && cap > 0 ? Math.round(cap) : 0,
-    shape: normalizeTableShape(saved?.shape, tableName),
+    shape,
     area: normalizeTableArea(saved?.area),
+    ...(sofaSeats !== undefined ? { sofaSeats } : {}),
+    ...(chairSeats !== undefined ? { chairSeats } : {}),
     ...(x !== undefined ? { x } : {}),
     ...(y !== undefined ? { y } : {}),
   };
 }
 
 export function hasCustomFloorLayout(payload: TableCapacityPayload): boolean {
+  if (payload.elements && payload.elements.length > 0) return true;
   if (!payload.configs) return false;
   return Object.values(payload.configs).some(
     (c) =>
@@ -176,6 +367,7 @@ export function loadTableCapacity(outlet?: string): TableCapacityPayload {
     outlet: cleanOutlet,
     capacities: {},
     configs: {},
+    elements: [],
     updatedAt: 0,
   };
   if (!cleanOutlet) return empty;
@@ -209,10 +401,14 @@ export function loadTableCapacity(outlet?: string): TableCapacityPayload {
         }
         const x = normalizeOptionalCoord(rawCfg.x);
         const y = normalizeOptionalCoord(rawCfg.y);
+        const sofaSeats = normalizeOptionalNonNegativeInt(rawCfg.sofaSeats);
+        const chairSeats = normalizeOptionalNonNegativeInt(rawCfg.chairSeats);
         cleanConfigs[k] = {
           capacity: cap,
           shape: normalizeTableShape(rawCfg.shape, k),
           area: normalizeTableArea(rawCfg.area),
+          ...(sofaSeats !== undefined ? { sofaSeats } : {}),
+          ...(chairSeats !== undefined ? { chairSeats } : {}),
           ...(x !== undefined ? { x } : {}),
           ...(y !== undefined ? { y } : {}),
         };
@@ -233,6 +429,7 @@ export function loadTableCapacity(outlet?: string): TableCapacityPayload {
       outlet: cleanOutlet,
       capacities: cleanCaps,
       configs: cleanConfigs,
+      elements: sanitizeFloorElements(parsed.elements),
       updatedAt: Number(parsed.updatedAt) || 0,
       updatedByName:
         typeof parsed.updatedByName === 'string'
@@ -252,6 +449,7 @@ export function saveTableCapacity(
   outlet: string,
   capacities: Record<string, number>,
   configs?: Record<string, TableConfig>,
+  elements?: FloorElement[],
 ): TableCapacityPayload {
   const cleanOutlet = outlet.trim();
   const cleanCaps: Record<string, number> = {};
@@ -267,6 +465,10 @@ export function saveTableCapacity(
     const area = normalizeTableArea(cfg?.area);
     const x = normalizeOptionalCoord(cfg?.x);
     const y = normalizeOptionalCoord(cfg?.y);
+    const sofaSeats =
+      shape === 'sofa' ? normalizeOptionalNonNegativeInt(cfg?.sofaSeats) : undefined;
+    const chairSeats =
+      shape === 'sofa' ? normalizeOptionalNonNegativeInt(cfg?.chairSeats) : undefined;
     if (num > 0) {
       cleanCaps[tableName] = num;
     }
@@ -275,6 +477,8 @@ export function saveTableCapacity(
         capacity: num,
         shape,
         area,
+        ...(sofaSeats !== undefined ? { sofaSeats } : {}),
+        ...(chairSeats !== undefined ? { chairSeats } : {}),
         ...(x !== undefined ? { x } : {}),
         ...(y !== undefined ? { y } : {}),
       };
@@ -286,6 +490,7 @@ export function saveTableCapacity(
     outlet: cleanOutlet,
     capacities: cleanCaps,
     configs: cleanConfigs,
+    elements: sanitizeFloorElements(elements),
     updatedAt: Date.now(),
     ...(activeUser.name ? { updatedByName: activeUser.name } : {}),
     ...(activeUser.role ? { updatedByRole: activeUser.role } : {}),

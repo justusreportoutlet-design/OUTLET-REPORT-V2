@@ -1561,6 +1561,8 @@ export function ReservasiFormFields({
                     name: tbl,
                     capacity: cfg.capacity,
                     shape: cfg.shape,
+                    sofaSeats: cfg.sofaSeats,
+                    chairSeats: cfg.chairSeats,
                     x: cfg.x,
                     y: cfg.y,
                     isSelected,
@@ -1570,8 +1572,15 @@ export function ReservasiFormFields({
                     titleText,
                   };
                 });
+                const areaElements = (tableCapacityPayload.elements ?? []).filter(
+                  (el) => el.area === areaName,
+                );
 
-                if (tableAreaFilter === 'ALL' && areaTables.length === 0) {
+                if (
+                  tableAreaFilter === 'ALL' &&
+                  areaTables.length === 0 &&
+                  areaElements.length === 0
+                ) {
                   return null;
                 }
 
@@ -1580,6 +1589,7 @@ export function ReservasiFormFields({
                     key={`res-plan-${areaName}`}
                     area={areaName}
                     tables={areaTables}
+                    elements={areaElements}
                     onSelectTable={handleToggleTableOption}
                   />
                 );
@@ -1656,6 +1666,8 @@ export function ReservasiFormFields({
                     <TableShapeIcon
                       shape={tblConfig.shape}
                       capacity={tblConfig.capacity}
+                      sofaSeats={tblConfig.sofaSeats}
+                      chairSeats={tblConfig.chairSeats}
                       size="sm"
                       tone={iconTone}
                     />
