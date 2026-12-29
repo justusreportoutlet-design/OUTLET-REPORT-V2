@@ -33,7 +33,6 @@ import type { SubmissionRecord } from '../types/report';
 import {
   REPORT_FILTER_EVENT,
   computeAnalytics,
-  computeDaysRemainingToAchieve,
   computeOutletPeriodData,
   formatDateRangeLabelID,
   formatRupiah,
@@ -304,6 +303,8 @@ export function AnalyticsDashboard({
     let totalAvgWeekday = 0;
     let totalAvgWeekend = 0;
     let sisaHari = 0;
+    let weekdaySisa = 0;
+    let weekendSisa = 0;
     for (const card of outletBudgetCards) {
       totalMtdRev += card.mtdRev;
       totalMtdBudget += card.mtdBudget;
@@ -313,15 +314,9 @@ export function AnalyticsDashboard({
       totalAvgWeekday += card.avgWeekday;
       totalAvgWeekend += card.avgWeekend;
       sisaHari = card.sisaHari;
+      weekdaySisa = card.weekdaySisa;
+      weekendSisa = card.weekendSisa;
     }
-    const daysRemainingAchieve = computeDaysRemainingToAchieve({
-      mtdRev: totalMtdRev,
-      mtdBudget: totalMtdBudget,
-      avgWeekday: totalAvgWeekday,
-      avgWeekend: totalAvgWeekend,
-      refDateISO: summary.effectiveTodayISO,
-      sisaHari,
-    });
     return {
       totalMtdRev,
       totalMtdBudget,
@@ -331,10 +326,11 @@ export function AnalyticsDashboard({
       totalAvgWeekday,
       totalAvgWeekend,
       sisaHari,
+      weekdaySisa,
+      weekendSisa,
       totalVariance: totalMtdRev - totalMtdBudget,
-      daysRemainingAchieve,
     };
-  }, [outletBudgetCards, summary.effectiveTodayISO]);
+  }, [outletBudgetCards]);
 
   const activeOutletLabel =
     selectedOutlet === 'ALL' ? 'Semua Outlet' : selectedOutlet;
@@ -816,37 +812,25 @@ export function AnalyticsDashboard({
           </div>
           <div className="flex flex-col justify-between">
             <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
-              Day Remaining to Achieved
+              Day Remaining to Achieved ({cardTotals.sisaHari} Hari)
             </span>
             <span
               className={`mt-0.5 font-mono text-base font-extrabold tabular-nums sm:text-lg ${
-                !cardTotals.daysRemainingAchieve.hasBudget ||
-                cardTotals.daysRemainingAchieve.daysNeeded === null
-                  ? 'text-slate-500'
-                  : cardTotals.daysRemainingAchieve.achieved ||
-                      cardTotals.daysRemainingAchieve.achievableInMonth
+                cardTotals.totalMtdBudget === 0
+                  ? 'text-[#0284C7]'
+                  : cardTotals.totalForecastProjected >= cardTotals.totalMtdBudget
                     ? 'text-[#16A34A]'
                     : 'text-[#DC2626]'
               }`}
             >
-              {!cardTotals.daysRemainingAchieve.hasBudget
-                ? '-'
-                : cardTotals.daysRemainingAchieve.achieved
-                  ? 'Tercapai'
-                  : cardTotals.daysRemainingAchieve.daysNeeded === null
-                    ? '-'
-                    : cardTotals.daysRemainingAchieve.cappedOverYear
-                      ? '>365 Hari'
-                      : `${cardTotals.daysRemainingAchieve.daysNeeded} Hari`}
+              {formatRupiah(cardTotals.totalForecastRemaining)}
             </span>
             <span className="mt-0.5 font-mono text-[10px] font-medium text-slate-500 tabular-nums">
-              {!cardTotals.daysRemainingAchieve.hasBudget
-                ? 'Budget belum diatur'
-                : cardTotals.daysRemainingAchieve.achieved
-                  ? `Surplus +${formatRupiah(cardTotals.daysRemainingAchieve.surplus)}`
-                  : cardTotals.daysRemainingAchieve.daysNeeded !== null
-                    ? `${cardTotals.daysRemainingAchieve.weekdayNeeded} WD + ${cardTotals.daysRemainingAchieve.weekendNeeded} WE`
-                    : 'Belum ada rata-rata WD/WE'}
+              {cardTotals.weekdaySisa} WD + {cardTotals.weekendSisa} WE s/d akhir bulan
+            </span>
+            <span className="font-mono text-[10px] font-medium text-slate-400 tabular-nums">
+              Avg WD {formatRupiah(cardTotals.totalAvgWeekday)} · WE{' '}
+              {formatRupiah(cardTotals.totalAvgWeekend)}
             </span>
           </div>
         </div>
@@ -981,56 +965,43 @@ export function AnalyticsDashboard({
 
                 {/* DAY REMAINING TO BE ACHIEVED REVENUE */}
                 {(() => {
-                  const achieve = computeDaysRemainingToAchieve({
-                    mtdRev,
-                    mtdBudget,
-                    avgWeekday: item.avgWeekday,
-                    avgWeekend: item.avgWeekend,
-                    refDateISO: summary.effectiveTodayISO,
-                    sisaHari: item.sisaHari,
-                  });
-                  const valueColor =
-                    !achieve.hasBudget || achieve.daysNeeded === null
-                      ? 'text-slate-500'
-                      : achieve.achieved || achieve.achievableInMonth
-                        ? 'text-[#16A34A]'
-                        : 'text-[#DC2626]';
+                  const hasBudget = mtdBudget > 0;
+                  const projVar = item.forecastProjected - mtdBudget;
+                  const gapNow = Math.max(0, mtdBudget - mtdRev);
+                  const dailyTargetRem =
+                    item.sisaHari > 0 && gapNow > 0
+                      ? Math.ceil(gapNow / item.sisaHari)
+                      : 0;
+                  const valueColor = !hasBudget
+                    ? 'text-[#0284C7]'
+                    : projVar >= 0
+                      ? 'text-[#16A34A]'
+                      : 'text-[#DC2626]';
                   return (
                     <div className="mt-3 border-t border-slate-200/80 pt-3">
                       <div className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
-                        DAY REMAINING TO BE ACHIEVED REVENUE
+                        DAY REMAINING TO BE ACHIEVED REVENUE (SISA {item.sisaHari} HARI)
                       </div>
                       <div
                         className={`font-mono text-[22px] leading-tight font-extrabold tabular-nums ${valueColor}`}
                       >
-                        {!achieve.hasBudget
-                          ? '-'
-                          : achieve.achieved
-                            ? 'Tercapai'
-                            : achieve.daysNeeded === null
-                              ? '-'
-                              : achieve.cappedOverYear
-                                ? '>365 Hari'
-                                : `${achieve.daysNeeded} Hari`}
+                        {formatRupiah(item.forecastRemaining)}
                       </div>
                       <div className="mt-0.5 font-mono text-[11px] font-medium text-slate-500 tabular-nums">
-                        {!achieve.hasBudget
-                          ? 'MTD Budget belum diatur'
-                          : achieve.achieved
-                            ? `Surplus +${formatRupiah(achieve.surplus)} dari MTD Budget`
-                            : achieve.daysNeeded === null
-                              ? 'Belum ada rata-rata revenue WD/WE'
-                              : `Est. ${achieve.weekdayNeeded} WD + ${achieve.weekendNeeded} WE · Gap ${formatRupiah(achieve.gapToBudget)}`}
+                        Sisa s/d akhir bulan: {item.weekdaySisa} WD (
+                        {formatRupiah(item.avgWeekday)}) + {item.weekendSisa} WE (
+                        {formatRupiah(item.avgWeekend)})
                       </div>
-                      {achieve.hasBudget && !achieve.achieved && (
-                        <div className="mt-0.5 font-mono text-[11px] font-medium text-slate-400 tabular-nums">
-                          {achieve.sisaHari > 0
-                            ? `Target/hari sisa: ${formatRupiah(achieve.dailyTargetRemaining)} · `
-                            : ''}
-                          Avg WD {formatRupiah(achieve.avgWeekday)} / WE{' '}
-                          {formatRupiah(achieve.avgWeekend)}
-                        </div>
-                      )}
+                      <div className="mt-0.5 font-mono text-[11px] font-medium text-slate-400 tabular-nums">
+                        {!hasBudget
+                          ? 'MTD Budget belum diatur'
+                          : projVar >= 0
+                            ? `Proyeksi akhir bulan tercapai (+${formatRupiah(projVar)})`
+                            : `Proyeksi akhir bulan kurang ${formatRupiah(Math.abs(projVar))}`}
+                        {hasBudget && dailyTargetRem > 0
+                          ? ` · Target/hr: ${formatRupiah(dailyTargetRem)}`
+                          : ''}
+                      </div>
                     </div>
                   );
                 })()}
