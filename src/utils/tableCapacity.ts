@@ -110,11 +110,78 @@ export interface TableConfig {
   rotation?: number;
 }
 
+export type AreaRoomShape =
+  | 'rect'
+  | 'l-br'
+  | 'l-bl'
+  | 'l-tr'
+  | 'l-tl'
+  | 'u-shape'
+  | 't-shape';
+
+export const AREA_ROOM_SHAPE_OPTIONS: ReadonlyArray<{
+  value: AreaRoomShape;
+  label: string;
+  shortLabel: string;
+}> = [
+  { value: 'rect', label: 'Persegi / Standar', shortLabel: 'Kotak' },
+  { value: 'l-br', label: 'Letter L (Bawah Kiri)', shortLabel: 'L ┏' },
+  { value: 'l-bl', label: 'Letter L (Bawah Kanan)', shortLabel: 'L ┓' },
+  { value: 'l-tr', label: 'Letter L (Atas Kiri)', shortLabel: 'L ┗' },
+  { value: 'l-tl', label: 'Letter L (Atas Kanan)', shortLabel: 'L ┛' },
+  { value: 'u-shape', label: 'Letter U', shortLabel: 'Letter U' },
+  { value: 't-shape', label: 'Letter T', shortLabel: 'Letter T' },
+] as const;
+
+export type SectionColor =
+  | 'indigo'
+  | 'emerald'
+  | 'amber'
+  | 'rose'
+  | 'sky'
+  | 'violet';
+
+export const SECTION_COLOR_OPTIONS: ReadonlyArray<{
+  value: SectionColor;
+  label: string;
+}> = [
+  { value: 'indigo', label: 'Biru' },
+  { value: 'emerald', label: 'Hijau' },
+  { value: 'amber', label: 'Kuning' },
+  { value: 'rose', label: 'Merah' },
+  { value: 'sky', label: 'Biru Muda' },
+  { value: 'violet', label: 'Ungu' },
+] as const;
+
+export interface AreaSection {
+  id: string;
+  label: string;
+  color: SectionColor;
+  /** Left position in % (0-90) */
+  x: number;
+  /** Top position in % (0-90) */
+  y: number;
+  /** Width in % (10-100) */
+  width: number;
+  /** Height in % (10-100) */
+  height: number;
+}
+
+export interface AreaLayoutConfig {
+  shape: AreaRoomShape;
+  /** Horizontal notch / wing proportion (30-70%) */
+  cutX?: number;
+  /** Vertical notch / wing proportion (30-70%) */
+  cutY?: number;
+  sections: AreaSection[];
+}
+
 export interface TableCapacityPayload {
   outlet: string;
   capacities: Record<string, number>;
   configs?: Record<string, TableConfig>;
   elements?: FloorElement[];
+  areaLayouts?: Partial<Record<TableArea, AreaLayoutConfig>>;
   updatedAt: number;
   updatedByName?: string;
   updatedByRole?: string;
@@ -252,10 +319,10 @@ function sanitizeFloorElements(raw: unknown): FloorElement[] {
       x: clampElementCoord(Number(obj.x) || 50),
       y: clampElementCoord(Number(obj.y) || 50),
       width: Number.isFinite(widthRaw)
-        ? Math.max(24, Math.min(560, Math.round(widthRaw)))
+        ? Math.max(24, Math.min(760, Math.round(widthRaw)))
         : meta.defaultWidth,
       height: Number.isFinite(heightRaw)
-        ? Math.max(2, Math.min(120, Math.round(heightRaw)))
+        ? Math.max(2, Math.min(160, Math.round(heightRaw)))
         : meta.defaultHeight,
       ...(type === 'line'
         ? {
@@ -266,6 +333,276 @@ function sanitizeFloorElements(raw: unknown): FloorElement[] {
         : {}),
       rotation: Number.isFinite(rotRaw) ? ((Math.round(rotRaw) % 360) + 360) % 360 : 0,
     });
+  }
+  return out;
+}
+
+export function normalizeAreaRoomShape(raw: unknown): AreaRoomShape {
+  if (
+    raw === 'rect' ||
+    raw === 'l-br' ||
+    raw === 'l-bl' ||
+    raw === 'l-tr' ||
+    raw === 'l-tl' ||
+    raw === 'u-shape' ||
+    raw === 't-shape'
+  ) {
+    return raw;
+  }
+  return 'rect';
+}
+
+export function normalizeSectionColor(raw: unknown): SectionColor {
+  if (
+    raw === 'indigo' ||
+    raw === 'emerald' ||
+    raw === 'amber' ||
+    raw === 'rose' ||
+    raw === 'sky' ||
+    raw === 'violet'
+  ) {
+    return raw;
+  }
+  return 'indigo';
+}
+
+export function createDefaultAreaLayout(): AreaLayoutConfig {
+  return {
+    shape: 'rect',
+    cutX: 50,
+    cutY: 50,
+    sections: [],
+  };
+}
+
+export function getAreaRoomPolygon(
+  config?: AreaLayoutConfig,
+): Array<[number, number]> {
+  const shape = config?.shape ?? 'rect';
+  const cutX = Math.max(30, Math.min(70, Math.round(config?.cutX ?? 50)));
+  const cutY = Math.max(30, Math.min(70, Math.round(config?.cutY ?? 50)));
+
+  switch (shape) {
+    case 'l-br':
+      return [
+        [0, 0],
+        [100, 0],
+        [100, cutY],
+        [cutX, cutY],
+        [cutX, 100],
+        [0, 100],
+      ];
+    case 'l-bl':
+      return [
+        [0, 0],
+        [100, 0],
+        [100, 100],
+        [100 - cutX, 100],
+        [100 - cutX, cutY],
+        [0, cutY],
+      ];
+    case 'l-tr':
+      return [
+        [0, 0],
+        [cutX, 0],
+        [cutX, 100 - cutY],
+        [100, 100 - cutY],
+        [100, 100],
+        [0, 100],
+      ];
+    case 'l-tl':
+      return [
+        [100 - cutX, 0],
+        [100, 0],
+        [100, 100],
+        [0, 100],
+        [0, 100 - cutY],
+        [100 - cutX, 100 - cutY],
+      ];
+    case 'u-shape': {
+      const legW = Math.max(20, Math.min(38, Math.round(cutX * 0.6)));
+      const innerTop = Math.max(38, Math.min(75, cutY));
+      return [
+        [0, 0],
+        [legW, 0],
+        [legW, innerTop],
+        [100 - legW, innerTop],
+        [100 - legW, 0],
+        [100, 0],
+        [100, 100],
+        [0, 100],
+      ];
+    }
+    case 't-shape': {
+      const sideInset = Math.max(15, Math.min(35, Math.round(cutX * 0.55)));
+      const barBottom = Math.max(30, Math.min(65, cutY));
+      return [
+        [0, 0],
+        [100, 0],
+        [100, barBottom],
+        [100 - sideInset, barBottom],
+        [100 - sideInset, 100],
+        [sideInset, 100],
+        [sideInset, barBottom],
+        [0, barBottom],
+      ];
+    }
+    default:
+      return [
+        [0, 0],
+        [100, 0],
+        [100, 100],
+        [0, 100],
+      ];
+  }
+}
+
+export function createAreaSection(
+  index: number,
+  overrides?: Partial<AreaSection>,
+): AreaSection {
+  const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const letter = letters[index % letters.length] ?? String(index + 1);
+  const colors: SectionColor[] = [
+    'indigo',
+    'emerald',
+    'amber',
+    'sky',
+    'violet',
+    'rose',
+  ];
+  const color = overrides?.color ?? colors[index % colors.length] ?? 'indigo';
+  const x = Math.max(0, Math.min(90, Math.round((overrides?.x ?? 4 + (index % 3) * 32) * 10) / 10));
+  const y = Math.max(0, Math.min(90, Math.round((overrides?.y ?? 6 + Math.floor(index / 3) * 44) * 10) / 10));
+  const width = Math.max(10, Math.min(100 - x, Math.round((overrides?.width ?? 28) * 10) / 10));
+  const height = Math.max(10, Math.min(100 - y, Math.round((overrides?.height ?? 42) * 10) / 10));
+  return {
+    id:
+      overrides?.id ??
+      `sec_${Date.now()}_${index}_${Math.random().toString(36).slice(2, 6)}`,
+    label: (overrides?.label ?? `Section ${letter}`).slice(0, 28),
+    color,
+    x,
+    y,
+    width,
+    height,
+  };
+}
+
+export function createSectionPresetABC(
+  config?: AreaLayoutConfig,
+): AreaSection[] {
+  const shape = config?.shape ?? 'rect';
+  const cutX = Math.max(30, Math.min(70, Math.round(config?.cutX ?? 50)));
+  const cutY = Math.max(30, Math.min(70, Math.round(config?.cutY ?? 50)));
+  const ts = Date.now();
+
+  if (shape === 'l-br') {
+    return [
+      createAreaSection(0, { id: `sec_a_${ts}`, label: 'Section A', color: 'indigo', x: 2, y: 3, width: cutX - 3, height: cutY - 5 }),
+      createAreaSection(1, { id: `sec_b_${ts}`, label: 'Section B', color: 'emerald', x: cutX + 1, y: 3, width: 97 - cutX, height: cutY - 5 }),
+      createAreaSection(2, { id: `sec_c_${ts}`, label: 'Section C', color: 'amber', x: 2, y: cutY + 2, width: cutX - 3, height: 95 - cutY }),
+    ];
+  }
+  if (shape === 'l-bl') {
+    return [
+      createAreaSection(0, { id: `sec_a_${ts}`, label: 'Section A', color: 'indigo', x: 2, y: 3, width: 97 - cutX, height: cutY - 5 }),
+      createAreaSection(1, { id: `sec_b_${ts}`, label: 'Section B', color: 'emerald', x: 100 - cutX + 1, y: 3, width: cutX - 3, height: cutY - 5 }),
+      createAreaSection(2, { id: `sec_c_${ts}`, label: 'Section C', color: 'amber', x: 100 - cutX + 1, y: cutY + 2, width: cutX - 3, height: 95 - cutY }),
+    ];
+  }
+  if (shape === 'l-tr') {
+    const topH = 100 - cutY;
+    return [
+      createAreaSection(0, { id: `sec_a_${ts}`, label: 'Section A', color: 'indigo', x: 2, y: 3, width: cutX - 3, height: topH - 5 }),
+      createAreaSection(1, { id: `sec_b_${ts}`, label: 'Section B', color: 'emerald', x: 2, y: topH + 1, width: cutX - 3, height: cutY - 4 }),
+      createAreaSection(2, { id: `sec_c_${ts}`, label: 'Section C', color: 'amber', x: cutX + 1, y: topH + 1, width: 97 - cutX, height: cutY - 4 }),
+    ];
+  }
+  if (shape === 'l-tl') {
+    const topH = 100 - cutY;
+    return [
+      createAreaSection(0, { id: `sec_a_${ts}`, label: 'Section A', color: 'indigo', x: 100 - cutX + 1, y: 3, width: cutX - 3, height: topH - 5 }),
+      createAreaSection(1, { id: `sec_b_${ts}`, label: 'Section B', color: 'emerald', x: 2, y: topH + 1, width: 97 - cutX, height: cutY - 4 }),
+      createAreaSection(2, { id: `sec_c_${ts}`, label: 'Section C', color: 'amber', x: 100 - cutX + 1, y: topH + 1, width: cutX - 3, height: cutY - 4 }),
+    ];
+  }
+  if (shape === 'u-shape') {
+    const legW = Math.max(20, Math.min(38, Math.round(cutX * 0.6)));
+    const innerTop = Math.max(38, Math.min(75, cutY));
+    return [
+      createAreaSection(0, { id: `sec_a_${ts}`, label: 'Section A', color: 'indigo', x: 2, y: 3, width: legW - 4, height: innerTop - 3 }),
+      createAreaSection(1, { id: `sec_b_${ts}`, label: 'Section B', color: 'emerald', x: 2, y: innerTop + 2, width: 96, height: 95 - innerTop }),
+      createAreaSection(2, { id: `sec_c_${ts}`, label: 'Section C', color: 'amber', x: 100 - legW + 2, y: 3, width: legW - 4, height: innerTop - 3 }),
+    ];
+  }
+  if (shape === 't-shape') {
+    const sideInset = Math.max(15, Math.min(35, Math.round(cutX * 0.55)));
+    const barBottom = Math.max(30, Math.min(65, cutY));
+    return [
+      createAreaSection(0, { id: `sec_a_${ts}`, label: 'Section A', color: 'indigo', x: 2, y: 3, width: 47, height: barBottom - 5 }),
+      createAreaSection(1, { id: `sec_b_${ts}`, label: 'Section B', color: 'emerald', x: 51, y: 3, width: 47, height: barBottom - 5 }),
+      createAreaSection(2, { id: `sec_c_${ts}`, label: 'Section C', color: 'amber', x: sideInset + 2, y: barBottom + 2, width: 100 - sideInset * 2 - 4, height: 95 - barBottom }),
+    ];
+  }
+
+  return [
+    createAreaSection(0, { id: `sec_a_${ts}`, label: 'Section A', color: 'indigo', x: 2, y: 4, width: 30, height: 92 }),
+    createAreaSection(1, { id: `sec_b_${ts}`, label: 'Section B', color: 'emerald', x: 35, y: 4, width: 30, height: 92 }),
+    createAreaSection(2, { id: `sec_c_${ts}`, label: 'Section C', color: 'amber', x: 68, y: 4, width: 30, height: 92 }),
+  ];
+}
+
+export function sanitizeAreaLayouts(
+  raw: unknown,
+): Partial<Record<TableArea, AreaLayoutConfig>> {
+  const out: Partial<Record<TableArea, AreaLayoutConfig>> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  const obj = raw as Record<string, unknown>;
+  for (const areaName of TABLE_AREA_OPTIONS) {
+    const entry = obj[areaName];
+    if (!entry || typeof entry !== 'object') continue;
+    const rawLayout = entry as Partial<AreaLayoutConfig>;
+    const shape = normalizeAreaRoomShape(rawLayout.shape);
+    const cutX = Math.max(30, Math.min(70, Math.round(Number(rawLayout.cutX) || 50)));
+    const cutY = Math.max(30, Math.min(70, Math.round(Number(rawLayout.cutY) || 50)));
+    const sections: AreaSection[] = [];
+    const seen = new Set<string>();
+    if (Array.isArray(rawLayout.sections)) {
+      rawLayout.sections.forEach((sec, idx) => {
+        if (!sec || typeof sec !== 'object') return;
+        const s = sec as Partial<AreaSection>;
+        const id =
+          typeof s.id === 'string' && s.id.trim()
+            ? s.id.trim()
+            : `sec_${areaName}_${idx}`;
+        if (seen.has(id)) return;
+        seen.add(id);
+        const x = Math.max(0, Math.min(90, Math.round((Number(s.x) || 0) * 10) / 10));
+        const y = Math.max(0, Math.min(90, Math.round((Number(s.y) || 0) * 10) / 10));
+        const width = Math.max(
+          10,
+          Math.min(100 - x, Math.round((Number(s.width) || 30) * 10) / 10),
+        );
+        const height = Math.max(
+          10,
+          Math.min(100 - y, Math.round((Number(s.height) || 40) * 10) / 10),
+        );
+        sections.push({
+          id,
+          label:
+            typeof s.label === 'string' && s.label.trim()
+              ? s.label.trim().slice(0, 28)
+              : `Section ${idx + 1}`,
+          color: normalizeSectionColor(s.color),
+          x,
+          y,
+          width,
+          height,
+        });
+      });
+    }
+    out[areaName] = { shape, cutX, cutY, sections };
   }
   return out;
 }
@@ -350,6 +687,12 @@ export function getTableConfig(
 
 export function hasCustomFloorLayout(payload: TableCapacityPayload): boolean {
   if (payload.elements && payload.elements.length > 0) return true;
+  if (payload.areaLayouts) {
+    const hasAreaCustomization = Object.values(payload.areaLayouts).some(
+      (l) => l && (l.shape !== 'rect' || l.sections.length > 0),
+    );
+    if (hasAreaCustomization) return true;
+  }
   if (!payload.configs) return false;
   return Object.values(payload.configs).some(
     (c) =>
@@ -408,6 +751,7 @@ export function loadTableCapacity(outlet?: string): TableCapacityPayload {
     capacities: {},
     configs: {},
     elements: [],
+    areaLayouts: {},
     updatedAt: 0,
   };
   if (!cleanOutlet) return empty;
@@ -481,6 +825,7 @@ export function loadTableCapacity(outlet?: string): TableCapacityPayload {
       capacities: cleanCaps,
       configs: cleanConfigs,
       elements: sanitizeFloorElements(parsed.elements),
+      areaLayouts: sanitizeAreaLayouts(parsed.areaLayouts),
       updatedAt: Number(parsed.updatedAt) || 0,
       updatedByName:
         typeof parsed.updatedByName === 'string'
@@ -501,6 +846,7 @@ export function saveTableCapacity(
   capacities: Record<string, number>,
   configs?: Record<string, TableConfig>,
   elements?: FloorElement[],
+  areaLayouts?: Partial<Record<TableArea, AreaLayoutConfig>>,
 ): TableCapacityPayload {
   const cleanOutlet = outlet.trim();
   const cleanCaps: Record<string, number> = {};
@@ -548,6 +894,7 @@ export function saveTableCapacity(
     capacities: cleanCaps,
     configs: cleanConfigs,
     elements: sanitizeFloorElements(elements),
+    areaLayouts: sanitizeAreaLayouts(areaLayouts),
     updatedAt: Date.now(),
     ...(activeUser.name ? { updatedByName: activeUser.name } : {}),
     ...(activeUser.role ? { updatedByRole: activeUser.role } : {}),

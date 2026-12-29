@@ -1589,10 +1589,16 @@ export function ReservasiFormFields({
                   (el) => el.area === areaName,
                 );
 
+                const areaLayout = tableCapacityPayload.areaLayouts?.[areaName];
+                const hasAreaCustom =
+                  areaLayout &&
+                  (areaLayout.shape !== 'rect' || areaLayout.sections.length > 0);
+
                 if (
                   tableAreaFilter === 'ALL' &&
                   areaTables.length === 0 &&
-                  areaElements.length === 0
+                  areaElements.length === 0 &&
+                  !hasAreaCustom
                 ) {
                   return null;
                 }
@@ -1603,6 +1609,7 @@ export function ReservasiFormFields({
                     area={areaName}
                     tables={areaTables}
                     elements={areaElements}
+                    areaLayout={areaLayout}
                     onSelectTable={handleToggleTableOption}
                   />
                 );

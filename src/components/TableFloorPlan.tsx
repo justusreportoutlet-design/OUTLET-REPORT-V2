@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import {
   Banknote,
   ClipboardCheck,
@@ -8,11 +8,16 @@ import {
   RotateCw,
 } from 'lucide-react';
 import {
+  AREA_ROOM_SHAPE_OPTIONS,
   clampCoord,
   clampElementCoord,
+  getAreaRoomPolygon,
   getDefaultTablePosition,
   getFloorElementMeta,
+  type AreaLayoutConfig,
+  type AreaSection,
   type FloorElement,
+  type SectionColor,
   type TableArea,
   type TableShape,
 } from '../utils/tableCapacity';
@@ -38,23 +43,44 @@ interface TableFloorPlanProps {
   area: TableArea;
   tables: FloorPlanTableItem[];
   elements?: FloorElement[];
+  areaLayout?: AreaLayoutConfig;
   editable?: boolean;
   snapToGrid?: boolean;
   activeTableName?: string | null;
   activeElementId?: string | null;
+  activeSectionId?: string | null;
   onMoveTable?: (tableName: string, x: number, y: number) => void;
   onRotateTable?: (tableName: string, rotation: number) => void;
   onMoveElement?: (elementId: string, x: number, y: number) => void;
   onUpdateElement?: (elementId: string, patch: Partial<FloorElement>) => void;
+  onUpdateSection?: (sectionId: string, patch: Partial<AreaSection>) => void;
   onSelectTable?: (tableName: string) => void;
   onActiveTableChange?: (tableName: string | null) => void;
   onActiveElementChange?: (elementId: string | null) => void;
+  onActiveSectionChange?: (sectionId: string | null) => void;
 }
 
 type DragAction =
   | { kind: 'table'; id: string }
-  | { kind: 'table-rotate'; id: string; centerX: number; centerY: number; startRot: number }
+  | {
+      kind: 'table-rotate';
+      id: string;
+      centerX: number;
+      centerY: number;
+      startRot: number;
+    }
   | { kind: 'element'; id: string }
+  | {
+      kind: 'station-resize';
+      id: string;
+      axis: 'width' | 'height';
+      side: 'start' | 'end';
+      fixedX: number;
+      fixedY: number;
+      rotationRad: number;
+      origWidth: number;
+      origHeight: number;
+    }
   | {
       kind: 'line-end';
       id: string;
@@ -68,7 +94,69 @@ type DragAction =
       centerX: number;
       centerY: number;
       rotationRad: number;
+    }
+  | {
+      kind: 'section-move';
+      id: string;
+      startClientX: number;
+      startClientY: number;
+      origX: number;
+      origY: number;
+      width: number;
+      height: number;
+    }
+  | {
+      kind: 'section-resize';
+      id: string;
+      startClientX: number;
+      startClientY: number;
+      origX: number;
+      origY: number;
+      origWidth: number;
+      origHeight: number;
     };
+
+const SECTION_STYLE_MAP: Record<
+  SectionColor,
+  { fill: string; border: string; badge: string; dot: string }
+> = {
+  indigo: {
+    fill: 'bg-indigo-500/[0.07]',
+    border: 'border-indigo-400/80',
+    badge: 'bg-[#1E2A8A] text-white',
+    dot: 'bg-indigo-500',
+  },
+  emerald: {
+    fill: 'bg-emerald-500/[0.08]',
+    border: 'border-emerald-500/80',
+    badge: 'bg-emerald-700 text-white',
+    dot: 'bg-emerald-500',
+  },
+  amber: {
+    fill: 'bg-amber-400/[0.11]',
+    border: 'border-amber-500/80',
+    badge: 'bg-amber-600 text-white',
+    dot: 'bg-amber-500',
+  },
+  sky: {
+    fill: 'bg-sky-500/[0.08]',
+    border: 'border-sky-500/80',
+    badge: 'bg-sky-700 text-white',
+    dot: 'bg-sky-500',
+  },
+  violet: {
+    fill: 'bg-violet-500/[0.08]',
+    border: 'border-violet-500/80',
+    badge: 'bg-violet-700 text-white',
+    dot: 'bg-violet-500',
+  },
+  rose: {
+    fill: 'bg-rose-500/[0.08]',
+    border: 'border-rose-400/80',
+    badge: 'bg-rose-700 text-white',
+    dot: 'bg-rose-500',
+  },
+};
 
 function PlantGraphic({ size }: { size: number }) {
   return (
@@ -103,22 +191,36 @@ export function TableFloorPlan({
   area,
   tables,
   elements = [],
+  areaLayout,
   editable = false,
   snapToGrid = true,
   activeTableName = null,
   activeElementId = null,
+  activeSectionId = null,
   onMoveTable,
   onRotateTable,
   onMoveElement,
   onUpdateElement,
+  onUpdateSection,
   onSelectTable,
   onActiveTableChange,
   onActiveElementChange,
+  onActiveSectionChange,
 }: TableFloorPlanProps) {
+  const uid = useId().replace(/:/g, '');
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const [draggingTarget, setDraggingTarget] = useState<DragAction | null>(null);
   const dragMovedRef = useRef(false);
   const startPointerRef = useRef<{ x: number; y: number } | null>(null);
+
+  const roomShape = areaLayout?.shape ?? 'rect';
+  const isCustomRoomShape = roomShape !== 'rect';
+  const sections = areaLayout?.sections ?? [];
+  const polygonPoints = getAreaRoomPolygon(areaLayout);
+  const polygonStr = polygonPoints.map(([x, y]) => `${x},${y}`).join(' ');
+  const shapeMeta =
+    AREA_ROOM_SHAPE_OPTIONS.find((o) => o.value === roomShape) ??
+    AREA_ROOM_SHAPE_OPTIONS[0];
 
   const areaAccent =
     area === 'Area Smoking'
@@ -146,6 +248,24 @@ export function TableFloorPlan({
     };
   };
 
+  const activateTable = (id: string | null) => {
+    onActiveElementChange?.(null);
+    onActiveSectionChange?.(null);
+    onActiveTableChange?.(id);
+  };
+
+  const activateElement = (id: string | null) => {
+    onActiveTableChange?.(null);
+    onActiveSectionChange?.(null);
+    onActiveElementChange?.(id);
+  };
+
+  const activateSection = (id: string | null) => {
+    onActiveTableChange?.(null);
+    onActiveElementChange?.(null);
+    onActiveSectionChange?.(id);
+  };
+
   const handlePointerDown = (
     e: React.PointerEvent<Element>,
     kind: 'table' | 'element',
@@ -153,11 +273,9 @@ export function TableFloorPlan({
   ) => {
     e.stopPropagation();
     if (kind === 'table') {
-      onActiveElementChange?.(null);
-      onActiveTableChange?.(id);
+      activateTable(id);
     } else {
-      onActiveTableChange?.(null);
-      onActiveElementChange?.(id);
+      activateElement(id);
     }
     if (!editable) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -182,12 +300,10 @@ export function TableFloorPlan({
     const half = len / 2;
     const dx = Math.cos(rad) * half;
     const dy = Math.sin(rad) * half;
-    // Pin opposite endpoint so dragging stretches, shortens, or tilts the line
     const fixedX = side === 'end' ? cx - dx : cx + dx;
     const fixedY = side === 'end' ? cy - dy : cy + dy;
 
-    onActiveTableChange?.(null);
-    onActiveElementChange?.(el.id);
+    activateElement(el.id);
     e.currentTarget.setPointerCapture(e.pointerId);
     setDraggingTarget({
       kind: 'line-end',
@@ -211,8 +327,7 @@ export function TableFloorPlan({
     const cy = rect.top + (el.y / 100) * rect.height;
     const rad = ((el.rotation ?? 0) * Math.PI) / 180;
 
-    onActiveTableChange?.(null);
-    onActiveElementChange?.(el.id);
+    activateElement(el.id);
     e.currentTarget.setPointerCapture(e.pointerId);
     setDraggingTarget({
       kind: 'line-curve',
@@ -220,6 +335,97 @@ export function TableFloorPlan({
       centerX: cx,
       centerY: cy,
       rotationRad: rad,
+    });
+    dragMovedRef.current = false;
+    startPointerRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleStationResizePointerDown = (
+    e: React.PointerEvent<Element>,
+    el: FloorElement,
+    axis: 'width' | 'height',
+    side: 'start' | 'end',
+  ) => {
+    e.stopPropagation();
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const meta = getFloorElementMeta(el.type);
+    const w = el.width ?? meta.defaultWidth;
+    const h = el.height ?? meta.defaultHeight;
+    const rad = ((el.rotation ?? 0) * Math.PI) / 180;
+    const cx = rect.left + (el.x / 100) * rect.width;
+    const cy = rect.top + (el.y / 100) * rect.height;
+
+    let fixedX = cx;
+    let fixedY = cy;
+    if (axis === 'width') {
+      const dx = Math.cos(rad) * (w / 2);
+      const dy = Math.sin(rad) * (w / 2);
+      fixedX = side === 'end' ? cx - dx : cx + dx;
+      fixedY = side === 'end' ? cy - dy : cy + dy;
+    } else {
+      const dx = -Math.sin(rad) * (h / 2);
+      const dy = Math.cos(rad) * (h / 2);
+      fixedX = side === 'end' ? cx - dx : cx + dx;
+      fixedY = side === 'end' ? cy - dy : cy + dy;
+    }
+
+    activateElement(el.id);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDraggingTarget({
+      kind: 'station-resize',
+      id: el.id,
+      axis,
+      side,
+      fixedX,
+      fixedY,
+      rotationRad: rad,
+      origWidth: w,
+      origHeight: h,
+    });
+    dragMovedRef.current = false;
+    startPointerRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleSectionMovePointerDown = (
+    e: React.PointerEvent<Element>,
+    sec: AreaSection,
+  ) => {
+    e.stopPropagation();
+    activateSection(sec.id);
+    if (!editable) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDraggingTarget({
+      kind: 'section-move',
+      id: sec.id,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origX: sec.x,
+      origY: sec.y,
+      width: sec.width,
+      height: sec.height,
+    });
+    dragMovedRef.current = false;
+    startPointerRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleSectionResizePointerDown = (
+    e: React.PointerEvent<Element>,
+    sec: AreaSection,
+  ) => {
+    e.stopPropagation();
+    activateSection(sec.id);
+    if (!editable) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDraggingTarget({
+      kind: 'section-resize',
+      id: sec.id,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origX: sec.x,
+      origY: sec.y,
+      origWidth: sec.width,
+      origHeight: sec.height,
     });
     dragMovedRef.current = false;
     startPointerRef.current = { x: e.clientX, y: e.clientY };
@@ -239,8 +445,7 @@ export function TableFloorPlan({
     const centerX = rect.left + (posX / 100) * rect.width;
     const centerY = rect.top + (posY / 100) * rect.height;
 
-    onActiveElementChange?.(null);
-    onActiveTableChange?.(tbl.name);
+    activateTable(tbl.name);
     e.currentTarget.setPointerCapture(e.pointerId);
     setDraggingTarget({
       kind: 'table-rotate',
@@ -303,7 +508,7 @@ export function TableFloorPlan({
         draggingTarget.side === 'end'
           ? e.clientY - draggingTarget.fixedY
           : draggingTarget.fixedY - e.clientY;
-      const len = Math.max(40, Math.min(560, Math.round(Math.hypot(vx, vy))));
+      const len = Math.max(30, Math.min(760, Math.round(Math.hypot(vx, vy))));
       let deg = ((Math.atan2(vy, vx) * 180) / Math.PI + 360) % 360;
       if (snapToGrid) {
         deg = (Math.round(deg / 5) * 5) % 360;
@@ -326,25 +531,98 @@ export function TableFloorPlan({
     if (draggingTarget.kind === 'line-curve') {
       const dx = e.clientX - draggingTarget.centerX;
       const dy = e.clientY - draggingTarget.centerY;
-      // Project pointer offset onto line normal (-sin θ, cos θ)
       const normalOffset =
         -dx * Math.sin(draggingTarget.rotationRad) +
         dy * Math.cos(draggingTarget.rotationRad);
       let curveVal = Math.max(-120, Math.min(120, Math.round(normalOffset)));
-      if (Math.abs(curveVal) <= 5) curveVal = 0; // Easy snap back to straight
+      if (Math.abs(curveVal) <= 5) curveVal = 0;
       onUpdateElement?.(draggingTarget.id, { curve: curveVal });
+      return;
+    }
+
+    if (draggingTarget.kind === 'station-resize') {
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (!rect || rect.width === 0 || rect.height === 0) return;
+      const cosR = Math.cos(draggingTarget.rotationRad);
+      const sinR = Math.sin(draggingTarget.rotationRad);
+      const dx = e.clientX - draggingTarget.fixedX;
+      const dy = e.clientY - draggingTarget.fixedY;
+
+      if (draggingTarget.axis === 'width') {
+        const rawProj =
+          draggingTarget.side === 'end'
+            ? dx * cosR + dy * sinR
+            : -(dx * cosR + dy * sinR);
+        const nextW = Math.max(52, Math.min(480, Math.round(rawProj)));
+        const sign = draggingTarget.side === 'end' ? 1 : -1;
+        const cx = draggingTarget.fixedX + cosR * (nextW / 2) * sign;
+        const cy = draggingTarget.fixedY + sinR * (nextW / 2) * sign;
+        onUpdateElement?.(draggingTarget.id, {
+          width: nextW,
+          x: clampElementCoord(((cx - rect.left) / rect.width) * 100),
+          y: clampElementCoord(((cy - rect.top) / rect.height) * 100),
+        });
+      } else {
+        const normalX = -sinR;
+        const normalY = cosR;
+        const rawProj =
+          draggingTarget.side === 'end'
+            ? dx * normalX + dy * normalY
+            : -(dx * normalX + dy * normalY);
+        const nextH = Math.max(26, Math.min(140, Math.round(rawProj)));
+        const sign = draggingTarget.side === 'end' ? 1 : -1;
+        const cx = draggingTarget.fixedX + normalX * (nextH / 2) * sign;
+        const cy = draggingTarget.fixedY + normalY * (nextH / 2) * sign;
+        onUpdateElement?.(draggingTarget.id, {
+          height: nextH,
+          x: clampElementCoord(((cx - rect.left) / rect.width) * 100),
+          y: clampElementCoord(((cy - rect.top) / rect.height) * 100),
+        });
+      }
+      return;
+    }
+
+    if (draggingTarget.kind === 'section-move') {
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (!rect || rect.width === 0 || rect.height === 0) return;
+      const dxPct = ((e.clientX - draggingTarget.startClientX) / rect.width) * 100;
+      const dyPct = ((e.clientY - draggingTarget.startClientY) / rect.height) * 100;
+      let nextX = draggingTarget.origX + dxPct;
+      let nextY = draggingTarget.origY + dyPct;
+      if (snapToGrid) {
+        nextX = Math.round(nextX / 1) * 1;
+        nextY = Math.round(nextY / 1) * 1;
+      }
+      nextX = Math.max(0, Math.min(100 - draggingTarget.width, Math.round(nextX * 10) / 10));
+      nextY = Math.max(0, Math.min(100 - draggingTarget.height, Math.round(nextY * 10) / 10));
+      onUpdateSection?.(draggingTarget.id, { x: nextX, y: nextY });
+      return;
+    }
+
+    if (draggingTarget.kind === 'section-resize') {
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (!rect || rect.width === 0 || rect.height === 0) return;
+      const dxPct = ((e.clientX - draggingTarget.startClientX) / rect.width) * 100;
+      const dyPct = ((e.clientY - draggingTarget.startClientY) / rect.height) * 100;
+      let nextW = draggingTarget.origWidth + dxPct;
+      let nextH = draggingTarget.origHeight + dyPct;
+      if (snapToGrid) {
+        nextW = Math.round(nextW / 1) * 1;
+        nextH = Math.round(nextH / 1) * 1;
+      }
+      nextW = Math.max(10, Math.min(100 - draggingTarget.origX, Math.round(nextW * 10) / 10));
+      nextH = Math.max(10, Math.min(100 - draggingTarget.origY, Math.round(nextH * 10) / 10));
+      onUpdateSection?.(draggingTarget.id, { width: nextW, height: nextH });
     }
   };
 
   const handlePointerUp = (e: React.PointerEvent<Element>) => {
     if (!editable) return;
     if (draggingTarget?.kind === 'table-rotate' && !dragMovedRef.current) {
-      // Quick tap on rotate knob rotates table +45°
       const next = (draggingTarget.startRot + 45) % 360;
       onRotateTable?.(draggingTarget.id, next);
     }
     if (draggingTarget?.kind === 'line-curve' && !dragMovedRef.current) {
-      // Quick tap on curve handle toggles straight <-> gentle curve
       const el = elements.find((item) => item.id === draggingTarget.id);
       if (el) {
         onUpdateElement?.(el.id, { curve: (el.curve ?? 0) === 0 ? 40 : 0 });
@@ -373,16 +651,38 @@ export function TableFloorPlan({
             <MapPin className="h-3 w-3 shrink-0" />
             <span>{area}</span>
           </span>
+          {isCustomRoomShape && (
+            <span className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-extrabold text-slate-700">
+              {shapeMeta.label}
+            </span>
+          )}
           <span className="text-[11px] font-semibold text-slate-500">
             {tables.length} meja ·{' '}
             <strong className="font-mono text-slate-800">{totalSeats} pax</strong>
             {elements.length > 0 ? ` · ${elements.length} elemen` : ''}
+            {sections.length > 0 ? ` · ${sections.length} section` : ''}
           </span>
+          {sections.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1">
+              {sections.map((sec) => {
+                const st = SECTION_STYLE_MAP[sec.color];
+                return (
+                  <span
+                    key={`badge-${sec.id}`}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-bold text-slate-700"
+                  >
+                    <span className={`h-2 w-2 rounded-full ${st.dot}`} />
+                    {sec.label}
+                  </span>
+                );
+              })}
+            </div>
+          )}
         </div>
         {editable && (
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#3B5BDB]">
             <Move className="h-3.5 w-3.5" />
-            <span>Geser meja &amp; elemen untuk mengatur denah</span>
+            <span>Tarik ujung garis, panjangkan Checker &amp; atur section</span>
           </span>
         )}
       </div>
@@ -391,14 +691,160 @@ export function TableFloorPlan({
       <div className="overflow-x-auto pb-1">
         <div
           ref={canvasRef}
-          className="relative mx-auto min-h-[380px] w-full min-w-[540px] rounded-2xl border-2 border-slate-300/90 bg-gradient-to-br from-[#F8FAFC] via-[#F1F5F9] to-[#E2E8F0]/70 shadow-[inset_0_4px_14px_rgba(15,23,42,0.08)] select-none sm:min-h-[440px] lg:min-h-[500px]"
-          style={{
-            backgroundImage:
-              'linear-gradient(to right, rgba(148,163,184,0.16) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.16) 1px, transparent 1px)',
-            backgroundSize: '36px 36px',
-          }}
+          className={`relative mx-auto min-h-[380px] w-full min-w-[540px] rounded-2xl border-2 select-none sm:min-h-[440px] lg:min-h-[500px] ${
+            isCustomRoomShape
+              ? 'border-slate-300 bg-[#DCE3EC]'
+              : 'border-slate-300/90 bg-gradient-to-br from-[#F8FAFC] via-[#F1F5F9] to-[#E2E8F0]/70 shadow-[inset_0_4px_14px_rgba(15,23,42,0.08)]'
+          }`}
+          style={
+            isCustomRoomShape
+              ? {
+                  backgroundImage:
+                    'repeating-linear-gradient(-45deg, rgba(148,163,184,0.16) 0px, rgba(148,163,184,0.16) 2px, transparent 2px, transparent 10px)',
+                }
+              : {
+                  backgroundImage:
+                    'linear-gradient(to right, rgba(148,163,184,0.16) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.16) 1px, transparent 1px)',
+                  backgroundSize: '36px 36px',
+                }
+          }
         >
-          {/* Layer 1: Lines (straight or curved SVG with stretch & bend handles) */}
+          {/* Custom Shaped 3D Room Floor Slab (Letter L / U / T) */}
+          {isCustomRoomShape && (
+            <svg
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-0 h-full w-full overflow-visible rounded-xl"
+            >
+              <defs>
+                <linearGradient id={`slab-${uid}`} x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stopColor="#F8FAFC" />
+                  <stop offset="55%" stopColor="#F1F5F9" />
+                  <stop offset="100%" stopColor="#E2E8F0" />
+                </linearGradient>
+                <pattern
+                  id={`grid-${uid}`}
+                  width="6"
+                  height="8"
+                  patternUnits="userSpaceOnUse"
+                >
+                  <path
+                    d="M 6 0 L 0 0 0 8"
+                    fill="none"
+                    stroke="rgba(148,163,184,0.22)"
+                    strokeWidth="0.25"
+                  />
+                </pattern>
+                <clipPath id={`clip-${uid}`}>
+                  <polygon points={polygonStr} />
+                </clipPath>
+              </defs>
+              {/* Soft outer 3D wall drop shadow */}
+              <polygon
+                points={polygonStr}
+                fill="rgba(15,23,42,0.14)"
+                transform="translate(0.7, 1.1)"
+              />
+              {/* Room floor slab */}
+              <polygon points={polygonStr} fill={`url(#slab-${uid})`} />
+              {/* Tile grid clipped inside room walls */}
+              <rect
+                x="0"
+                y="0"
+                width="100"
+                height="100"
+                fill={`url(#grid-${uid})`}
+                clipPath={`url(#clip-${uid})`}
+              />
+              {/* Outer 3D structural wall border */}
+              <polygon
+                points={polygonStr}
+                fill="none"
+                stroke="#334155"
+                strokeWidth="0.95"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+              <polygon
+                points={polygonStr}
+                fill="none"
+                stroke="#94A3B8"
+                strokeWidth="2.4"
+                strokeOpacity="0.25"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
+          )}
+
+          {/* Layer 0: Area Section Zones (Section A, B, C, ...) */}
+          {sections.map((sec) => {
+            const st = SECTION_STYLE_MAP[sec.color];
+            const isSecActive = activeSectionId === sec.id;
+            const isSecDragging =
+              (draggingTarget?.kind === 'section-move' ||
+                draggingTarget?.kind === 'section-resize') &&
+              draggingTarget.id === sec.id;
+            return (
+              <div
+                key={sec.id}
+                style={{
+                  left: `${sec.x}%`,
+                  top: `${sec.y}%`,
+                  width: `${sec.width}%`,
+                  height: `${sec.height}%`,
+                }}
+                className={`pointer-events-none absolute rounded-xl border-2 border-dashed transition-shadow ${st.fill} ${st.border} ${
+                  isSecActive && editable
+                    ? 'z-[3] ring-2 ring-[#6C3BFF]/45 shadow-md'
+                    : isSecDragging
+                      ? 'z-[4]'
+                      : 'z-[1]'
+                }`}
+              >
+                {/* Section Corner Label (draggable in edit mode without blocking tables inside) */}
+                {editable ? (
+                  <button
+                    type="button"
+                    title={`Geser ${sec.label} atau klik untuk ubah nama/warna`}
+                    onPointerDown={(e) => handleSectionMovePointerDown(e, sec)}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    onPointerCancel={handlePointerUp}
+                    className={`pointer-events-auto absolute top-1.5 left-1.5 inline-flex cursor-grab items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-black tracking-wide uppercase shadow-sm touch-none active:cursor-grabbing ${st.badge}`}
+                  >
+                    <Move className="h-2.5 w-2.5 opacity-80" />
+                    <span>{sec.label}</span>
+                  </button>
+                ) : (
+                  <span
+                    className={`pointer-events-none absolute top-1.5 left-1.5 inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-black tracking-wide uppercase shadow-xs opacity-90 ${st.badge}`}
+                  >
+                    {sec.label}
+                  </span>
+                )}
+
+                {/* Bottom-right corner resize handle for Section A/B/C */}
+                {editable && (
+                  <button
+                    type="button"
+                    aria-label={`Ubah ukuran ${sec.label}`}
+                    title={`Tarik sudut untuk mengubah luas ${sec.label}`}
+                    onPointerDown={(e) => handleSectionResizePointerDown(e, sec)}
+                    onPointerMove={handlePointerMove}
+                    onPointerUp={handlePointerUp}
+                    onPointerCancel={handlePointerUp}
+                    className={`pointer-events-auto absolute -right-1.5 -bottom-1.5 flex h-5 w-5 cursor-nwse-resize items-center justify-center rounded-md border-2 border-white shadow-md touch-none transition-transform hover:scale-110 ${st.badge}`}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-xs bg-white" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+
+          {/* Layer 1: Lines (straight or curved SVG with ALWAYS-accessible endpoint handles) */}
           {elements
             .filter((el) => el.type === 'line')
             .map((el) => {
@@ -419,7 +865,7 @@ export function TableFloorPlan({
               const svgH = boxPadY * 2;
               const midY = boxPadY;
               const ctrlX = svgW / 2;
-              const ctrlY = midY + curve * 2; // Bezier apex sits right at midY + curve!
+              const ctrlY = midY + curve * 2;
               const apexY = midY + curve;
               const pathD = `M 0 ${midY} Q ${ctrlX} ${ctrlY} ${svgW} ${midY}`;
 
@@ -434,7 +880,7 @@ export function TableFloorPlan({
                     transform: `translate(-50%, -50%) rotate(${rot}deg)`,
                   }}
                   className={`pointer-events-none absolute ${
-                    editable ? (isDragging ? 'z-30' : isActive ? 'z-20' : 'z-5') : 'z-0'
+                    editable ? (isDragging ? 'z-30' : isActive ? 'z-20' : 'z-[6]') : 'z-[2]'
                   }`}
                 >
                   <svg
@@ -458,7 +904,7 @@ export function TableFloorPlan({
                     <path
                       d={pathD}
                       fill="none"
-                      stroke={isActive && editable ? '#6C3BFF' : '#475569'}
+                      stroke={isActive && editable ? '#6C3BFF' : '#334155'}
                       strokeWidth={lineThick}
                       strokeLinecap="round"
                       className="transition-colors"
@@ -486,8 +932,7 @@ export function TableFloorPlan({
                         onPointerCancel={handlePointerUp}
                         onClick={() => {
                           if (!dragMovedRef.current) {
-                            onActiveTableChange?.(null);
-                            onActiveElementChange?.(el.id);
+                            activateElement(el.id);
                           }
                         }}
                       />
@@ -502,20 +947,20 @@ export function TableFloorPlan({
                         top: `${apexY - 14}px`,
                         transform: 'translate(-50%, -50%)',
                       }}
-                      className="pointer-events-none absolute rounded bg-white/90 px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-slate-600 whitespace-nowrap shadow-xs"
+                      className="pointer-events-none absolute rounded bg-white/95 px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-slate-700 whitespace-nowrap shadow-xs"
                     >
                       {el.label}
                     </span>
                   )}
 
-                  {/* Direct drag handles when active in editable mode */}
-                  {editable && isActive && (
+                  {/* Endpoint drag handles — ALWAYS visible & grabbable in edit mode */}
+                  {editable && (
                     <>
                       {/* Start endpoint (stretch/shorten/angle) */}
                       <button
                         type="button"
                         aria-label="Tarik ujung awal garis"
-                        title="Tarik untuk memanjangkan, memendekkan, atau memutar garis"
+                        title="Tarik ujung garis untuk memanjangkan, memendekkan, atau memutar"
                         onPointerDown={(e) =>
                           handleLineEndPointerDown(e, el, 'start')
                         }
@@ -527,14 +972,22 @@ export function TableFloorPlan({
                           top: `${midY}px`,
                           transform: 'translate(-50%, -50%)',
                         }}
-                        className="pointer-events-auto absolute h-5 w-5 cursor-ew-resize rounded-full border-2 border-[#1E2A8A] bg-white shadow-md touch-none hover:scale-110"
-                      />
+                        className="pointer-events-auto absolute flex h-7 w-7 cursor-move items-center justify-center rounded-full touch-none"
+                      >
+                        <span
+                          className={`block rounded-full border-2 shadow-md transition-transform ${
+                            isActive
+                              ? 'h-4.5 w-4.5 border-[#1E2A8A] bg-white scale-105'
+                              : 'h-3.5 w-3.5 border-slate-600 bg-white/95 hover:scale-125 hover:border-[#6C3BFF]'
+                          }`}
+                        />
+                      </button>
 
                       {/* End endpoint (stretch/shorten/angle) */}
                       <button
                         type="button"
                         aria-label="Tarik ujung akhir garis"
-                        title="Tarik untuk memanjangkan, memendekkan, atau memutar garis"
+                        title="Tarik ujung garis untuk memanjangkan, memendekkan, atau memutar"
                         onPointerDown={(e) =>
                           handleLineEndPointerDown(e, el, 'end')
                         }
@@ -546,10 +999,18 @@ export function TableFloorPlan({
                           top: `${midY}px`,
                           transform: 'translate(-50%, -50%)',
                         }}
-                        className="pointer-events-auto absolute h-5 w-5 cursor-ew-resize rounded-full border-2 border-[#1E2A8A] bg-white shadow-md touch-none hover:scale-110"
-                      />
+                        className="pointer-events-auto absolute flex h-7 w-7 cursor-move items-center justify-center rounded-full touch-none"
+                      >
+                        <span
+                          className={`block rounded-full border-2 shadow-md transition-transform ${
+                            isActive
+                              ? 'h-4.5 w-4.5 border-[#1E2A8A] bg-white scale-105'
+                              : 'h-3.5 w-3.5 border-slate-600 bg-white/95 hover:scale-125 hover:border-[#6C3BFF]'
+                          }`}
+                        />
+                      </button>
 
-                      {/* Center curve bend handle */}
+                      {/* Center curve bend handle (prominent when active, subtle dot otherwise) */}
                       <button
                         type="button"
                         aria-label="Tarik untuk melengkungkan garis"
@@ -563,7 +1024,11 @@ export function TableFloorPlan({
                           top: `${apexY}px`,
                           transform: 'translate(-50%, -50%) rotate(45deg)',
                         }}
-                        className="pointer-events-auto absolute h-4 w-4 cursor-ns-resize rounded-xs border-2 border-white bg-[#6C3BFF] shadow-md touch-none hover:scale-110"
+                        className={`pointer-events-auto absolute cursor-ns-resize rounded-xs border-2 border-white shadow-md touch-none transition-transform hover:scale-125 ${
+                          isActive
+                            ? 'h-4 w-4 bg-[#6C3BFF]'
+                            : 'h-2.5 w-2.5 bg-indigo-400/80'
+                        }`}
                       />
                     </>
                   )}
@@ -577,7 +1042,9 @@ export function TableFloorPlan({
             .map((el) => {
               const meta = getFloorElementMeta(el.type);
               const isDragging =
-                draggingTarget?.kind === 'element' && draggingTarget.id === el.id;
+                (draggingTarget?.kind === 'element' ||
+                  draggingTarget?.kind === 'station-resize') &&
+                draggingTarget.id === el.id;
               const isActive = activeElementId === el.id;
               const w = el.width ?? meta.defaultWidth;
               const h = el.height ?? meta.defaultHeight;
@@ -605,8 +1072,7 @@ export function TableFloorPlan({
                       editable
                         ? () => {
                             if (!dragMovedRef.current) {
-                              onActiveTableChange?.(null);
-                              onActiveElementChange?.(el.id);
+                              activateElement(el.id);
                             }
                           }
                         : undefined
@@ -623,7 +1089,7 @@ export function TableFloorPlan({
                           : isActive
                             ? 'z-20 cursor-grab ring-2 ring-[#6C3BFF] ring-offset-1 touch-none'
                             : 'z-10 cursor-grab hover:z-20 touch-none'
-                        : 'pointer-events-none z-5'
+                        : 'pointer-events-none z-[5]'
                     }`}
                   >
                     <PlantGraphic size={plantSize} />
@@ -645,60 +1111,140 @@ export function TableFloorPlan({
                     ? Monitor
                     : ClipboardCheck;
 
+              const isElongatedBar = w >= 115 && h < 48;
+              const showStretchHandles =
+                editable && (el.type === 'checker' || isActive);
+
               return (
                 <div
                   key={el.id}
-                  role={editable ? 'button' : undefined}
-                  tabIndex={editable ? 0 : -1}
-                  title={
-                    editable
-                      ? `${el.label || meta.label} — klik untuk edit, geser untuk pindah`
-                      : el.label || meta.label
-                  }
-                  onPointerDown={
-                    editable ? (e) => handlePointerDown(e, 'element', el.id) : undefined
-                  }
-                  onPointerMove={editable ? handlePointerMove : undefined}
-                  onPointerUp={editable ? handlePointerUp : undefined}
-                  onPointerCancel={editable ? handlePointerUp : undefined}
-                  onClick={
-                    editable
-                      ? () => {
-                          if (!dragMovedRef.current) {
-                            onActiveTableChange?.(null);
-                            onActiveElementChange?.(el.id);
-                          }
-                        }
-                      : undefined
-                  }
                   style={{
                     left: `${el.x}%`,
                     top: `${el.y}%`,
-                    minWidth: `${w}px`,
-                    minHeight: `${h}px`,
+                    width: `${w}px`,
+                    height: `${h}px`,
                     transform: `translate(-50%, -50%) rotate(${rot}deg)`,
                   }}
-                  className={`absolute flex flex-col items-center justify-center gap-0.5 rounded-xl border-2 px-2 py-1 ${stationStyle} ${
+                  className={`absolute ${
                     editable
                       ? isDragging
-                        ? 'z-30 cursor-grabbing scale-105 shadow-xl touch-none'
+                        ? 'z-30'
                         : isActive
-                          ? 'z-20 cursor-grab ring-2 ring-[#6C3BFF] ring-offset-2 touch-none'
-                          : 'z-10 cursor-grab hover:z-20 touch-none'
-                      : 'pointer-events-none z-5'
+                          ? 'z-20'
+                          : 'z-10 hover:z-20'
+                      : 'pointer-events-none z-[5]'
                   }`}
                 >
-                  <StationIcon className="h-3.5 w-3.5 shrink-0" />
-                  <span className="max-w-[110px] truncate text-[9px] leading-none font-black tracking-wider uppercase">
-                    {el.label || meta.defaultLabel}
-                  </span>
+                  <div
+                    role={editable ? 'button' : undefined}
+                    tabIndex={editable ? 0 : -1}
+                    title={
+                      editable
+                        ? `${el.label || meta.label} — geser untuk pindah, tarik sisi kiri/kanan untuk memanjangkan`
+                        : el.label || meta.label
+                    }
+                    onPointerDown={
+                      editable ? (e) => handlePointerDown(e, 'element', el.id) : undefined
+                    }
+                    onPointerMove={editable ? handlePointerMove : undefined}
+                    onPointerUp={editable ? handlePointerUp : undefined}
+                    onPointerCancel={editable ? handlePointerUp : undefined}
+                    onClick={
+                      editable
+                        ? () => {
+                            if (!dragMovedRef.current) {
+                              activateElement(el.id);
+                            }
+                          }
+                        : undefined
+                    }
+                    className={`relative flex h-full w-full items-center justify-center rounded-xl border-2 px-2 py-1 ${
+                      isElongatedBar ? 'flex-row gap-1.5' : 'flex-col gap-0.5'
+                    } ${stationStyle} ${
+                      editable
+                        ? isDragging
+                          ? 'cursor-grabbing shadow-xl touch-none'
+                          : isActive
+                            ? 'cursor-grab ring-2 ring-[#6C3BFF] ring-offset-2 touch-none'
+                            : 'cursor-grab touch-none'
+                        : ''
+                    }`}
+                  >
+                    {/* Subtle 3D counter pass highlight strip */}
+                    <span className="pointer-events-none absolute top-0.5 right-1.5 left-1.5 h-1 rounded-full bg-white/30" />
+                    <StationIcon className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate text-[9px] leading-none font-black tracking-wider uppercase">
+                      {el.label || meta.defaultLabel}
+                    </span>
+                  </div>
+
+                  {/* Direct Left/Right Stretch Handles (always shown on Checker & active Cashier/POS) */}
+                  {showStretchHandles && (
+                    <>
+                      <button
+                        type="button"
+                        aria-label={`Panjangkan ${el.label || meta.label} ke kiri`}
+                        title="Tarik untuk memanjangkan / memendekkan"
+                        onPointerDown={(e) =>
+                          handleStationResizePointerDown(e, el, 'width', 'start')
+                        }
+                        onPointerMove={handlePointerMove}
+                        onPointerUp={handlePointerUp}
+                        onPointerCancel={handlePointerUp}
+                        className="pointer-events-auto absolute top-1/2 -left-2 flex h-7 w-4 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full touch-none"
+                      >
+                        <span
+                          className={`block h-4 w-2 rounded-full border border-white shadow-sm ${
+                            isActive ? 'bg-[#6C3BFF]' : 'bg-amber-900/75 hover:bg-[#6C3BFF]'
+                          }`}
+                        />
+                      </button>
+
+                      <button
+                        type="button"
+                        aria-label={`Panjangkan ${el.label || meta.label} ke kanan`}
+                        title="Tarik untuk memanjangkan / memendekkan"
+                        onPointerDown={(e) =>
+                          handleStationResizePointerDown(e, el, 'width', 'end')
+                        }
+                        onPointerMove={handlePointerMove}
+                        onPointerUp={handlePointerUp}
+                        onPointerCancel={handlePointerUp}
+                        className="pointer-events-auto absolute top-1/2 -right-2 flex h-7 w-4 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full touch-none"
+                      >
+                        <span
+                          className={`block h-4 w-2 rounded-full border border-white shadow-sm ${
+                            isActive ? 'bg-[#6C3BFF]' : 'bg-amber-900/75 hover:bg-[#6C3BFF]'
+                          }`}
+                        />
+                      </button>
+                    </>
+                  )}
+
+                  {/* Bottom Height Stretch Handle when station is active */}
+                  {editable && isActive && (
+                    <button
+                      type="button"
+                      aria-label={`Ubah tebal ${el.label || meta.label}`}
+                      title="Tarik ke atas/bawah untuk mengubah tinggi/ketebalan"
+                      onPointerDown={(e) =>
+                        handleStationResizePointerDown(e, el, 'height', 'end')
+                      }
+                      onPointerMove={handlePointerMove}
+                      onPointerUp={handlePointerUp}
+                      onPointerCancel={handlePointerUp}
+                      className="pointer-events-auto absolute -bottom-2 left-1/2 flex h-4 w-7 -translate-x-1/2 cursor-ns-resize items-center justify-center rounded-full touch-none"
+                    >
+                      <span className="block h-2 w-4 rounded-full border border-white bg-[#6C3BFF] shadow-sm" />
+                    </button>
+                  )}
                 </div>
               );
             })}
 
           {/* Layer 3: Tables */}
-          {tables.length === 0 && elements.length === 0 ? (
-            <div className="flex h-[380px] flex-col items-center justify-center gap-1 p-6 text-center text-xs font-semibold text-slate-500 sm:h-[440px]">
+          {tables.length === 0 && elements.length === 0 && sections.length === 0 ? (
+            <div className="relative z-10 flex h-[380px] flex-col items-center justify-center gap-1 p-6 text-center text-xs font-semibold text-slate-500 sm:h-[440px]">
               <span>Belum ada meja yang diatur bentuknya pada area <strong>{area}</strong>.</span>
               <span className="text-[11px] font-normal text-slate-400">
                 Meja hanya muncul di denah setelah bentuknya dipilih &amp; berstatus Aktif.
@@ -801,8 +1347,7 @@ export function TableFloorPlan({
                     onClick={() => {
                       if (editable) {
                         if (!dragMovedRef.current) {
-                          onActiveElementChange?.(null);
-                          onActiveTableChange?.(tbl.name);
+                          activateTable(tbl.name);
                         }
                         return;
                       }

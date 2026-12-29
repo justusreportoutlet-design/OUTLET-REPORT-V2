@@ -15,9 +15,11 @@ import {
   Minus,
   Monitor,
   Move,
+  Plus,
   Power,
   RotateCw,
   Save,
+  Shapes,
   Target,
   Trash2,
   Users,
@@ -35,19 +37,29 @@ import {
 } from '../utils/mtdBudgetPeriod';
 import { VALID_RESERVASI_TABLES } from '../utils/reservasiJson';
 import {
+  AREA_ROOM_SHAPE_OPTIONS,
   FLOOR_ELEMENT_OPTIONS,
+  SECTION_COLOR_OPTIONS,
   TABLE_AREA_OPTIONS,
   TABLE_CAPACITY_UPDATED_EVENT,
   TABLE_SHAPE_OPTIONS,
+  createAreaSection,
+  createDefaultAreaLayout,
   createFloorElement,
+  createSectionPresetABC,
+  getAreaRoomPolygon,
   getDefaultTablePosition,
   getTableCapacitySummary,
   getTableConfig,
   loadTableCapacity,
   resolveSofaComposition,
   saveTableCapacity,
+  type AreaLayoutConfig,
+  type AreaRoomShape,
+  type AreaSection,
   type FloorElement,
   type FloorElementType,
+  type SectionColor,
   type TableArea,
   type TableConfig,
   type TableShape,
@@ -131,7 +143,11 @@ export function RegionalControlView({
     >
   >({});
   const [elementsDraft, setElementsDraft] = useState<FloorElement[]>([]);
+  const [areaLayoutsDraft, setAreaLayoutsDraft] = useState<
+    Partial<Record<TableArea, AreaLayoutConfig>>
+  >({});
   const [activeElementId, setActiveElementId] = useState<string | null>(null);
+  const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
   const [capacityAreaFilter, setCapacityAreaFilter] = useState<
     'ALL' | TableArea
   >('ALL');
@@ -238,7 +254,9 @@ export function RegionalControlView({
     }
     setCapacityDraft(next);
     setElementsDraft(payload.elements ?? []);
+    setAreaLayoutsDraft(payload.areaLayouts ?? {});
     setActiveElementId(null);
+    setActiveSectionId(null);
   };
 
   useEffect(() => {
@@ -525,6 +543,97 @@ export function RegionalControlView({
     setActiveElementId((prev) => (prev === elementId ? null : prev));
   };
 
+  // --- AREA ROOM SHAPE & SECTION A/B/C HANDLERS ---
+  const getTargetLayoutArea = (): TableArea =>
+    capacityAreaFilter === 'ALL' ? 'Lantai 1' : capacityAreaFilter;
+
+  const getAreaLayoutDraft = (areaName: TableArea): AreaLayoutConfig =>
+    areaLayoutsDraft[areaName] ?? createDefaultAreaLayout();
+
+  const updateAreaLayoutDraft = (
+    areaName: TableArea,
+    patch: Partial<AreaLayoutConfig>,
+  ) => {
+    setAreaLayoutsDraft((prev) => {
+      const current = prev[areaName] ?? createDefaultAreaLayout();
+      return {
+        ...prev,
+        [areaName]: { ...current, ...patch },
+      };
+    });
+  };
+
+  const handleSetAreaRoomShape = (areaName: TableArea, shape: AreaRoomShape) => {
+    const current = getAreaLayoutDraft(areaName);
+    updateAreaLayoutDraft(areaName, {
+      shape,
+      cutX: current.cutX ?? 50,
+      cutY: current.cutY ?? 50,
+    });
+    setCapacityViewMode('layout');
+  };
+
+  const handlePresetSectionsABC = (areaName: TableArea) => {
+    const current = getAreaLayoutDraft(areaName);
+    const preset = createSectionPresetABC(current);
+    updateAreaLayoutDraft(areaName, { sections: preset });
+    setActiveLayoutTable(null);
+    setActiveElementId(null);
+    setActiveSectionId(preset[0]?.id ?? null);
+    setCapacityViewMode('layout');
+    showNotice(`Section A, B, C diterapkan pada ${areaName}. Tarik label atau sudut section untuk menyesuaikan.`);
+  };
+
+  const handleAddSection = (areaName: TableArea) => {
+    const current = getAreaLayoutDraft(areaName);
+    const newSec = createAreaSection(current.sections.length);
+    updateAreaLayoutDraft(areaName, {
+      sections: [...current.sections, newSec],
+    });
+    setActiveLayoutTable(null);
+    setActiveElementId(null);
+    setActiveSectionId(newSec.id);
+    setCapacityViewMode('layout');
+  };
+
+  const handleUpdateSection = (
+    areaName: TableArea,
+    sectionId: string,
+    patch: Partial<AreaSection>,
+  ) => {
+    setAreaLayoutsDraft((prev) => {
+      const current = prev[areaName] ?? createDefaultAreaLayout();
+      return {
+        ...prev,
+        [areaName]: {
+          ...current,
+          sections: current.sections.map((sec) =>
+            sec.id === sectionId ? { ...sec, ...patch } : sec,
+          ),
+        },
+      };
+    });
+  };
+
+  const handleDeleteSection = (areaName: TableArea, sectionId: string) => {
+    setAreaLayoutsDraft((prev) => {
+      const current = prev[areaName] ?? createDefaultAreaLayout();
+      return {
+        ...prev,
+        [areaName]: {
+          ...current,
+          sections: current.sections.filter((sec) => sec.id !== sectionId),
+        },
+      };
+    });
+    setActiveSectionId((prev) => (prev === sectionId ? null : prev));
+  };
+
+  const handleClearSections = (areaName: TableArea) => {
+    updateAreaLayoutDraft(areaName, { sections: [] });
+    setActiveSectionId(null);
+  };
+
   const handleAutoArrangeArea = (targetArea: TableArea) => {
     const areaTables = VALID_RESERVASI_TABLES.filter((t) => {
       const e = capacityDraft[t];
@@ -672,11 +781,17 @@ export function RegionalControlView({
 
   const handleSaveCapacity = (targetOutlet: string) => {
     const { numericMap, configMap } = buildCapacitySaveMaps();
-    saveTableCapacity(targetOutlet, numericMap, configMap, elementsDraft);
+    saveTableCapacity(
+      targetOutlet,
+      numericMap,
+      configMap,
+      elementsDraft,
+      areaLayoutsDraft,
+    );
     onDataChange?.();
     const summary = getTableCapacitySummary(loadTableCapacity(targetOutlet));
     showNotice(
-      `Layout, kapasitas, bentuk & area ${summary.configuredTables} meja aktif (${summary.totalSeats} pax) + ${elementsDraft.length} elemen di ${targetOutlet} berhasil disalurkan ke menu Reservasi.`,
+      `Layout, bentuk area, section, kapasitas ${summary.configuredTables} meja aktif (${summary.totalSeats} pax) + ${elementsDraft.length} elemen di ${targetOutlet} berhasil disalurkan ke menu Reservasi.`,
     );
   };
 
@@ -684,10 +799,16 @@ export function RegionalControlView({
     const target = copyTargetOutlet.trim();
     if (!target || target === capacityOutlet) return;
     const { numericMap, configMap } = buildCapacitySaveMaps();
-    saveTableCapacity(target, numericMap, configMap, elementsDraft);
+    saveTableCapacity(
+      target,
+      numericMap,
+      configMap,
+      elementsDraft,
+      areaLayoutsDraft,
+    );
     onDataChange?.();
     showNotice(
-      `Layout kapasitas, bentuk, area & ${elementsDraft.length} elemen dari ${capacityOutlet} berhasil disalin & disalurkan ke ${target}.`,
+      `Layout kapasitas, bentuk area, section & ${elementsDraft.length} elemen dari ${capacityOutlet} berhasil disalin & disalurkan ke ${target}.`,
     );
     setCopyTargetOutlet('');
   };
@@ -1483,6 +1604,136 @@ export function RegionalControlView({
                 </span>
               </div>
 
+              {/* Bentuk Area (Letter L / U / T / Persegi) & Pembagian Section A, B, C */}
+              {(() => {
+                const targetArea = getTargetLayoutArea();
+                const layoutCfg = getAreaLayoutDraft(targetArea);
+                const isCustomShape = layoutCfg.shape !== 'rect';
+                return (
+                  <div className="space-y-2.5 rounded-2xl border border-indigo-200/80 bg-[#EEF2FF]/60 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="mr-1 inline-flex items-center gap-1 text-[10px] font-extrabold tracking-wider text-[#1E2A8A] uppercase">
+                          <Shapes className="h-3.5 w-3.5 text-[#6C3BFF]" />
+                          Bentuk Area ({targetArea}):
+                        </span>
+                        {AREA_ROOM_SHAPE_OPTIONS.map((opt) => {
+                          const isSelected = layoutCfg.shape === opt.value;
+                          const poly = getAreaRoomPolygon({
+                            shape: opt.value,
+                            cutX: 50,
+                            cutY: 50,
+                            sections: [],
+                          })
+                            .map(([px, py]) => `${px},${py}`)
+                            .join(' ');
+                          return (
+                            <button
+                              key={`shape-${opt.value}`}
+                              type="button"
+                              title={opt.label}
+                              onClick={() =>
+                                handleSetAreaRoomShape(targetArea, opt.value)
+                              }
+                              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-extrabold transition-colors ${
+                                isSelected
+                                  ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white shadow-xs'
+                                  : 'border-indigo-200 bg-white text-slate-700 hover:border-[#6C3BFF]'
+                              }`}
+                            >
+                              <svg
+                                viewBox="-6 -6 112 112"
+                                className="h-4 w-4 shrink-0"
+                                aria-hidden="true"
+                              >
+                                <polygon
+                                  points={poly}
+                                  fill={isSelected ? '#A5B4FC' : '#CBD5E1'}
+                                  stroke={isSelected ? '#FFFFFF' : '#334155'}
+                                  strokeWidth="8"
+                                  strokeLinejoin="round"
+                                />
+                              </svg>
+                              <span>{opt.shortLabel}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handlePresetSectionsABC(targetArea)}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#6C3BFF] px-2.5 py-1 text-[11px] font-extrabold text-white shadow-xs hover:bg-[#5B2BE8]"
+                        >
+                          <LayoutGrid className="h-3.5 w-3.5" />
+                          <span>Bagi Section A, B, C</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAddSection(targetArea)}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-indigo-300 bg-white px-2.5 py-1 text-[11px] font-extrabold text-[#1E2A8A] hover:bg-indigo-50"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>Section</span>
+                        </button>
+                        {layoutCfg.sections.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleClearSections(targetArea)}
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-red-200 bg-white px-2 py-1 text-[11px] font-bold text-red-700 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Hapus Semua</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {isCustomShape && (
+                      <div className="flex flex-wrap items-center gap-4 border-t border-indigo-200/70 pt-2">
+                        <label className="flex min-w-[200px] items-center gap-2 text-[11px] font-bold text-[#1E2A8A]">
+                          <span className="whitespace-nowrap">
+                            Proporsi Lebar ({layoutCfg.cutX ?? 50}%):
+                          </span>
+                          <input
+                            type="range"
+                            min={30}
+                            max={70}
+                            step={2}
+                            value={layoutCfg.cutX ?? 50}
+                            onChange={(e) =>
+                              updateAreaLayoutDraft(targetArea, {
+                                cutX: Number(e.target.value) || 50,
+                              })
+                            }
+                            className="w-full accent-[#6C3BFF]"
+                          />
+                        </label>
+                        <label className="flex min-w-[200px] items-center gap-2 text-[11px] font-bold text-[#1E2A8A]">
+                          <span className="whitespace-nowrap">
+                            Proporsi Tinggi ({layoutCfg.cutY ?? 50}%):
+                          </span>
+                          <input
+                            type="range"
+                            min={30}
+                            max={70}
+                            step={2}
+                            value={layoutCfg.cutY ?? 50}
+                            onChange={(e) =>
+                              updateAreaLayoutDraft(targetArea, {
+                                cutY: Number(e.target.value) || 50,
+                              })
+                            }
+                            className="w-full accent-[#6C3BFF]"
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-100 bg-[#EEF2FF]/70 px-3 py-2">
                 <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-[#1E2A8A]">
                   <input
@@ -1509,6 +1760,131 @@ export function RegionalControlView({
                   ))}
                 </div>
               </div>
+
+              {/* Selected Section Inspector */}
+              {activeSectionId && (() => {
+                let foundArea: TableArea | null = null;
+                let foundSec: AreaSection | null = null;
+                for (const areaName of TABLE_AREA_OPTIONS) {
+                  const sec = getAreaLayoutDraft(areaName).sections.find(
+                    (s) => s.id === activeSectionId,
+                  );
+                  if (sec) {
+                    foundArea = areaName;
+                    foundSec = sec;
+                    break;
+                  }
+                }
+                if (!foundArea || !foundSec) return null;
+                const secArea = foundArea;
+                const activeSec = foundSec;
+                return (
+                  <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-indigo-300 bg-indigo-50/80 p-3">
+                    <div>
+                      <span className="block text-[10px] font-bold tracking-wider text-indigo-700 uppercase">
+                        Section Aktif ({secArea})
+                      </span>
+                      <strong className="text-sm font-black text-[#1E2A8A]">
+                        {activeSec.label}
+                      </strong>
+                    </div>
+
+                    <div className="min-w-[150px]">
+                      <label className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                        Nama Section
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={28}
+                        value={activeSec.label}
+                        onChange={(e) =>
+                          handleUpdateSection(secArea, activeSec.id, {
+                            label: e.target.value,
+                          })
+                        }
+                        placeholder="Mis: Section A"
+                        className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                      />
+                    </div>
+
+                    <div>
+                      <span className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                        Warna Zona
+                      </span>
+                      <div className="flex flex-wrap gap-1">
+                        {SECTION_COLOR_OPTIONS.map((cOpt) => {
+                          const isColActive = activeSec.color === cOpt.value;
+                          return (
+                            <button
+                              key={`sec-col-${cOpt.value}`}
+                              type="button"
+                              onClick={() =>
+                                handleUpdateSection(secArea, activeSec.id, {
+                                  color: cOpt.value as SectionColor,
+                                })
+                              }
+                              className={`min-h-[34px] rounded-lg border px-2 py-1 text-[11px] font-bold transition-colors ${
+                                isColActive
+                                  ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              {cOpt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="w-24">
+                      <label className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                        Lebar (%)
+                      </label>
+                      <input
+                        type="number"
+                        min={10}
+                        max={100 - Math.round(activeSec.x)}
+                        value={Math.round(activeSec.width)}
+                        onChange={(e) => {
+                          const maxW = Math.max(10, 100 - activeSec.x);
+                          handleUpdateSection(secArea, activeSec.id, {
+                            width: Math.max(10, Math.min(maxW, Number(e.target.value) || 20)),
+                          });
+                        }}
+                        className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                      />
+                    </div>
+
+                    <div className="w-24">
+                      <label className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                        Tinggi (%)
+                      </label>
+                      <input
+                        type="number"
+                        min={10}
+                        max={100 - Math.round(activeSec.y)}
+                        value={Math.round(activeSec.height)}
+                        onChange={(e) => {
+                          const maxH = Math.max(10, 100 - activeSec.y);
+                          handleUpdateSection(secArea, activeSec.id, {
+                            height: Math.max(10, Math.min(maxH, Number(e.target.value) || 20)),
+                          });
+                        }}
+                        className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSection(secArea, activeSec.id)}
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-bold text-red-700 hover:bg-red-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Hapus</span>
+                    </button>
+                  </div>
+                );
+              })()}
 
               {/* Selected Floor Element Inspector */}
               {activeElementId && (() => {
@@ -1576,20 +1952,24 @@ export function RegionalControlView({
 
                     <div className="w-28">
                       <label className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
-                        {isLine ? 'Panjang (px)' : isPlant ? 'Ukuran (px)' : 'Lebar (px)'}
+                        {isLine
+                          ? 'Panjang (px)'
+                          : isPlant
+                            ? 'Ukuran (px)'
+                            : 'Panjang/Lebar (px)'}
                       </label>
                       <input
                         type="number"
-                        min={isLine ? 40 : isPlant ? 26 : 52}
-                        max={isLine ? 560 : isPlant ? 72 : 220}
+                        min={isLine ? 30 : isPlant ? 26 : 52}
+                        max={isLine ? 760 : isPlant ? 72 : 480}
                         step={4}
                         value={activeEl.width ?? 80}
                         onChange={(e) =>
                           handleUpdateElement(activeEl.id, {
                             width: Math.max(
-                              isLine ? 40 : isPlant ? 26 : 52,
+                              isLine ? 30 : isPlant ? 26 : 52,
                               Math.min(
-                                isLine ? 560 : isPlant ? 72 : 220,
+                                isLine ? 760 : isPlant ? 72 : 480,
                                 Number(e.target.value) || 60,
                               ),
                             ),
@@ -1598,6 +1978,61 @@ export function RegionalControlView({
                         className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
                       />
                     </div>
+
+                    {!isLine && !isPlant && (
+                      <>
+                        <div className="w-24">
+                          <label className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                            Tinggi (px)
+                          </label>
+                          <input
+                            type="number"
+                            min={26}
+                            max={140}
+                            step={2}
+                            value={activeEl.height ?? 38}
+                            onChange={(e) =>
+                              handleUpdateElement(activeEl.id, {
+                                height: Math.max(
+                                  26,
+                                  Math.min(140, Number(e.target.value) || 38),
+                                ),
+                              })
+                            }
+                            className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                          />
+                        </div>
+
+                        {activeEl.type === 'checker' && (
+                          <div>
+                            <span className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                              Ukuran Checker
+                            </span>
+                            <div className="flex flex-wrap gap-1">
+                              {[
+                                { label: 'Normal', w: 92, h: 38 },
+                                { label: 'Panjang', w: 190, h: 36 },
+                                { label: 'Ekstra', w: 280, h: 34 },
+                              ].map((preset) => (
+                                <button
+                                  key={preset.label}
+                                  type="button"
+                                  onClick={() =>
+                                    handleUpdateElement(activeEl.id, {
+                                      width: preset.w,
+                                      height: preset.h,
+                                    })
+                                  }
+                                  className="min-h-[36px] rounded-lg border border-amber-300 bg-white px-2 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
+                                >
+                                  {preset.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    )}
 
                     {isLine && (
                       <>
@@ -2051,10 +2486,16 @@ export function RegionalControlView({
                   (el) => el.area === areaName,
                 );
 
+                const areaLayout = areaLayoutsDraft[areaName];
+                const hasAreaCustom =
+                  areaLayout &&
+                  (areaLayout.shape !== 'rect' || areaLayout.sections.length > 0);
+
                 if (
                   capacityAreaFilter === 'ALL' &&
                   areaTables.length === 0 &&
-                  areaElements.length === 0
+                  areaElements.length === 0 &&
+                  !hasAreaCustom
                 ) {
                   return null;
                 }
@@ -2065,16 +2506,22 @@ export function RegionalControlView({
                     area={areaName}
                     tables={areaTables}
                     elements={areaElements}
+                    areaLayout={areaLayout}
                     editable
                     snapToGrid={snapToGrid}
                     activeTableName={activeLayoutTable}
                     activeElementId={activeElementId}
+                    activeSectionId={activeSectionId}
                     onMoveTable={handleMoveTable}
                     onRotateTable={handleRotateTable}
                     onMoveElement={handleMoveElement}
                     onUpdateElement={handleUpdateElement}
+                    onUpdateSection={(secId, patch) =>
+                      handleUpdateSection(areaName, secId, patch)
+                    }
                     onActiveTableChange={setActiveLayoutTable}
                     onActiveElementChange={setActiveElementId}
+                    onActiveSectionChange={setActiveSectionId}
                   />
                 );
               })}
