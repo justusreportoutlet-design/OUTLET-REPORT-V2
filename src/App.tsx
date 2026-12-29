@@ -29,7 +29,10 @@ import {
   loadOutletData,
   logoutOutlet,
 } from './utils/cloudSync';
-import { saveRegionalServiceManagerToSupabase } from './utils/supabaseSync';
+import {
+  refreshAllFromSupabase,
+  saveRegionalServiceManagerToSupabase,
+} from './utils/supabaseSync';
 import type { SubmissionRecord, UserSession } from './types/report';
 
 type DetailMode = 'input' | 'laporan' | 'materi';
@@ -54,6 +57,7 @@ function loadSession(): UserSession | null {
       loggedInAt: parsed.loggedInAt || Date.now(),
       email: parsed.email,
       uid: parsed.uid,
+      isGuest: Boolean(parsed.isGuest),
     };
   } catch {
     return null;
@@ -160,6 +164,9 @@ export default function App() {
     }
     setSession(newSession);
     refreshRecords();
+    if (newSession.isGuest) {
+      void refreshAllFromSupabase();
+    }
     void loadAllOutletsDashboardData(OUTLETS, newSession.outlet);
     setSelectedMenuId(null);
     setEditingRecord(null);

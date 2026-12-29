@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Loader2, Plus, Sprout, Trash2, X } from 'lucide-react';
+import { Check, Loader2, Plus, Sprout, Trash2, User, X } from 'lucide-react';
 import {
   OUTLETS,
   OUTLETS_UPDATED_EVENT,
@@ -11,6 +11,7 @@ import { loginOutletWithGoogle } from '../utils/cloudSync';
 import {
   fetchManpowerForOutletFromSupabase,
   fetchOutletsFromSupabase,
+  refreshAllFromSupabase,
   saveOutletsToSupabase,
 } from '../utils/supabaseSync';
 import {
@@ -117,6 +118,7 @@ export function LoginView({ onLogin }: LoginViewProps) {
   const [loadingStaff, setLoadingStaff] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [guestSubmitting, setGuestSubmitting] = useState(false);
 
   // RSM-only outlet management state
   const [outletsVersion, setOutletsVersion] = useState(0);
@@ -344,6 +346,38 @@ export function LoginView({ onLogin }: LoginViewProps) {
       loggedInAt: Date.now(),
       email: res.email,
       uid: res.uid,
+      isGuest: false,
+    });
+  };
+
+  const handleGuestLogin = async () => {
+    if (submitting || guestSubmitting) return;
+    setErrorMsg('');
+    setGuestSubmitting(true);
+
+    const selectedOutlet = outlet.trim() || 'ALL';
+    const guestName =
+      !isRsmSelected && name.trim() ? name.trim() : 'Guest';
+
+    if (selectedOutlet === 'ALL') {
+      localStorage.removeItem('inputOutlet');
+    } else {
+      localStorage.setItem('inputOutlet', selectedOutlet);
+    }
+
+    try {
+      await refreshAllFromSupabase();
+    } catch {
+      // Allow offline/local Guest login seamlessly
+    }
+
+    setGuestSubmitting(false);
+    onLogin({
+      name: guestName,
+      role: 'Guest',
+      outlet: selectedOutlet,
+      loggedInAt: Date.now(),
+      isGuest: true,
     });
   };
 
@@ -749,7 +783,7 @@ export function LoginView({ onLogin }: LoginViewProps) {
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || guestSubmitting}
             className="mt-4 flex min-h-[50px] w-full items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-extrabold tracking-wide text-slate-800 shadow-sm transition-all hover:border-[#3B5BDB] hover:bg-slate-50 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B5BDB] whitespace-nowrap"
           >
             {submitting ? (
@@ -759,10 +793,37 @@ export function LoginView({ onLogin }: LoginViewProps) {
             )}
             <span>{submitting ? 'MENGHUBUNGKAN GOOGLE...' : 'MASUK DENGAN GOOGLE'}</span>
           </button>
+
+          <div className="relative my-2 flex items-center justify-center">
+            <div className="w-full border-t border-slate-200" />
+            <span className="bg-white px-2.5 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+              atau
+            </span>
+            <div className="w-full border-t border-slate-200" />
+          </div>
+
+          <button
+            type="button"
+            disabled={submitting || guestSubmitting}
+            onClick={() => void handleGuestLogin()}
+            className="flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-indigo-200 bg-[#EEF2FF] px-4 py-2.5 text-sm font-extrabold tracking-wide text-[#1E2A8A] transition-all hover:border-[#3B5BDB] hover:bg-indigo-100 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3B5BDB] whitespace-nowrap"
+          >
+            {guestSubmitting ? (
+              <Loader2 className="h-4 w-4 animate-spin text-[#1E2A8A]" />
+            ) : (
+              <User className="h-4 w-4 text-[#1E2A8A]" />
+            )}
+            <span>
+              {guestSubmitting ? 'MASUK SEBAGAI GUEST...' : 'MASUK SEBAGAI GUEST'}
+            </span>
+          </button>
+          <p className="text-center text-[10px] font-medium text-slate-500">
+            Akses cepat tanpa email Google · Pilih outlet opsional (default: Semua Outlet)
+          </p>
         </form>
 
-        <div className="mt-5 border-t border-dashed border-slate-200 pt-3.5 text-xs text-slate-400">
-          Login cepat tanpa daftar · 1 Akun Google per Outlet aktif
+        <div className="mt-4 border-t border-dashed border-slate-200 pt-3.5 text-xs text-slate-400">
+          Login cepat tanpa daftar · Google atau Guest tanpa email
         </div>
       </div>
     </div>

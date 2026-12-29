@@ -5,6 +5,7 @@ export interface UserSession {
   loggedInAt: number;
   email?: string;
   uid?: string;
+  isGuest?: boolean;
 }
 
 export interface DraftPayload {
