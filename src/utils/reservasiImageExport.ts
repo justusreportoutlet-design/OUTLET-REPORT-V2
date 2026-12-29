@@ -1,3 +1,4 @@
+import { OUTLETS } from '../data/menus';
 import type { SubmissionRecord } from '../types/report';
 import { getActiveSessionUser, getTodayDateISO, parseNumericInput } from './analytics';
 import {
@@ -1037,11 +1038,20 @@ export function buildReservasiTomorrowHtmlContent(params: {
   const outletGroups: Array<{ outletName: string; records: SubmissionRecord[] }> = [];
   if (isAllOutlets) {
     const map = new Map<string, SubmissionRecord[]>();
+    for (const outName of OUTLETS) {
+      const cleanName = outName.trim();
+      if (cleanName) map.set(cleanName, []);
+    }
     for (const rec of sortedAll) {
       const outName = (rec.outlet ?? '').trim() || 'Outlet';
-      const existing = map.get(outName) ?? [];
+      const normKey = outName.toLowerCase();
+      const existingKey = Array.from(map.keys()).find(
+        (k) => k.trim().toLowerCase() === normKey,
+      );
+      const mapKey = existingKey ?? outName;
+      const existing = map.get(mapKey) ?? [];
       existing.push(rec);
-      map.set(outName, existing);
+      map.set(mapKey, existing);
     }
     for (const [outletName, list] of Array.from(map.entries()).sort(([a], [b]) =>
       a.localeCompare(b),
@@ -1572,11 +1582,20 @@ function renderReservasiTomorrowImageDataUrl(params: {
   const outletGroups: Array<{ outletName: string; records: SubmissionRecord[] }> = [];
   if (isAllOutlets) {
     const map = new Map<string, SubmissionRecord[]>();
+    for (const outName of OUTLETS) {
+      const cleanName = outName.trim();
+      if (cleanName) map.set(cleanName, []);
+    }
     for (const rec of sortedAll) {
       const outName = (rec.outlet ?? '').trim() || 'Outlet';
-      const existing = map.get(outName) ?? [];
+      const normKey = outName.toLowerCase();
+      const existingKey = Array.from(map.keys()).find(
+        (k) => k.trim().toLowerCase() === normKey,
+      );
+      const mapKey = existingKey ?? outName;
+      const existing = map.get(mapKey) ?? [];
       existing.push(rec);
-      map.set(outName, existing);
+      map.set(mapKey, existing);
     }
     for (const [outletName, list] of Array.from(map.entries()).sort(([a], [b]) =>
       a.localeCompare(b),

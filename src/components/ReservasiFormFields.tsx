@@ -11,6 +11,7 @@ import {
   Utensils,
   UtensilsCrossed,
 } from 'lucide-react';
+import { OUTLETS } from '../data/menus';
 import type { SubmissionRecord } from '../types/report';
 import {
   getActiveSessionUser,
@@ -342,11 +343,20 @@ export function buildWaReservasiTomorrowText(params: {
   let outletBlocks: string[] = [];
   if (isAll) {
     const grouped = new Map<string, SubmissionRecord[]>();
+    for (const outName of OUTLETS) {
+      const cleanName = outName.trim();
+      if (cleanName) grouped.set(cleanName, []);
+    }
     for (const rec of activeList) {
       const outName = (rec.outlet ?? '').trim() || 'Outlet';
-      const existing = grouped.get(outName) ?? [];
+      const normKey = outName.toLowerCase();
+      const existingKey = Array.from(grouped.keys()).find(
+        (k) => k.trim().toLowerCase() === normKey,
+      );
+      const mapKey = existingKey ?? outName;
+      const existing = grouped.get(mapKey) ?? [];
       existing.push(rec);
-      grouped.set(outName, existing);
+      grouped.set(mapKey, existing);
     }
     if (grouped.size > 0) {
       outletBlocks = Array.from(grouped.entries())
