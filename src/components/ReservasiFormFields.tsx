@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   CalendarDays,
   Clock,
+  LayoutGrid,
+  Map as MapIcon,
   MapPin,
   MessageSquareText,
   Phone,
@@ -23,9 +25,11 @@ import {
   TABLE_AREA_OPTIONS,
   TABLE_CAPACITY_UPDATED_EVENT,
   getTableConfig,
+  hasCustomFloorLayout,
   loadTableCapacity,
   type TableArea,
 } from '../utils/tableCapacity';
+import { TableFloorPlan } from './TableFloorPlan';
 import { TableShapeIcon } from './TableShapeIcon';
 import {
   getManpowerStaffOptions,
@@ -820,6 +824,17 @@ export function ReservasiFormFields({
     [outlet, tableCapTick],
   );
   const tableCapacityMap = tableCapacityPayload.capacities;
+  const hasFloorPlan = useMemo(
+    () => hasCustomFloorLayout(tableCapacityPayload),
+    [tableCapacityPayload],
+  );
+  const [tableViewMode, setTableViewMode] = useState<'layout' | 'grid'>(() =>
+    hasCustomFloorLayout(loadTableCapacity(outlet)) ? 'layout' : 'grid',
+  );
+
+  useEffect(() => {
+    setTableViewMode(hasFloorPlan ? 'layout' : 'grid');
+  }, [outlet, hasFloorPlan]);
 
   const visibleTableOptions = useMemo(() => {
     if (tableAreaFilter === 'ALL') return RESERVASI_TABLE_OPTIONS;
@@ -1444,42 +1459,134 @@ export function ReservasiFormFields({
             </span>
           </div>
 
-          {/* Area Filter Bar */}
-          <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setTableAreaFilter('ALL')}
-              className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
-                tableAreaFilter === 'ALL'
-                  ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
-                  : 'border-slate-200 bg-white text-slate-600 hover:border-[#6C3BFF]/50'
-              }`}
-            >
-              Semua Area
-            </button>
-            {TABLE_AREA_OPTIONS.map((areaName) => {
-              const active = tableAreaFilter === areaName;
-              const count = RESERVASI_TABLE_OPTIONS.filter(
-                (t) => getTableConfig(tableCapacityPayload, t).area === areaName,
-              ).length;
-              return (
-                <button
-                  key={`res-area-${areaName}`}
-                  type="button"
-                  onClick={() => setTableAreaFilter(areaName)}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
-                    active
-                      ? 'border-[#6C3BFF] bg-[#6C3BFF] text-white'
-                      : 'border-slate-200 bg-white text-slate-600 hover:border-[#6C3BFF]/50'
-                  }`}
-                >
-                  {areaName} ({count})
-                </button>
-              );
-            })}
+          {/* Area Filter Bar + Layout/Grid Mode Toggle */}
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setTableAreaFilter('ALL')}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                  tableAreaFilter === 'ALL'
+                    ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
+                    : 'border-slate-200 bg-white text-slate-600 hover:border-[#6C3BFF]/50'
+                }`}
+              >
+                Semua Area
+              </button>
+              {TABLE_AREA_OPTIONS.map((areaName) => {
+                const active = tableAreaFilter === areaName;
+                const count = RESERVASI_TABLE_OPTIONS.filter(
+                  (t) => getTableConfig(tableCapacityPayload, t).area === areaName,
+                ).length;
+                return (
+                  <button
+                    key={`res-area-${areaName}`}
+                    type="button"
+                    onClick={() => setTableAreaFilter(areaName)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                      active
+                        ? 'border-[#6C3BFF] bg-[#6C3BFF] text-white'
+                        : 'border-slate-200 bg-white text-slate-600 hover:border-[#6C3BFF]/50'
+                    }`}
+                  >
+                    {areaName} ({count})
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5">
+              <button
+                type="button"
+                onClick={() => setTableViewMode('layout')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                  tableViewMode === 'layout'
+                    ? 'bg-[#1E2A8A] text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <MapIcon className="h-3.5 w-3.5" />
+                <span>Denah Layout</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTableViewMode('grid')}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                  tableViewMode === 'grid'
+                    ? 'bg-[#1E2A8A] text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+                <span>Daftar Grid</span>
+              </button>
+            </div>
           </div>
 
-          {/* Table Selection Grid */}
+          {tableViewMode === 'layout' ? (
+            <div className="space-y-3">
+              {(tableAreaFilter === 'ALL'
+                ? TABLE_AREA_OPTIONS
+                : [tableAreaFilter]
+              ).map((areaName) => {
+                const areaTables = RESERVASI_TABLE_OPTIONS.filter(
+                  (tbl) => getTableConfig(tableCapacityPayload, tbl).area === areaName,
+                ).map((tbl) => {
+                  const tok = extractTableTokens(tbl)[0] ?? tbl.toLowerCase();
+                  const isSelected = selectedTableTokenSet.has(tok);
+                  const blockInfo = reservedBlockMap.get(tok);
+                  const activeLock = lockedTableMap.get(tok);
+                  const isBlocked = Boolean(blockInfo) && !isSelected;
+                  const isLocked = Boolean(blockInfo?.isCheckinLock || activeLock);
+                  const cfg = getTableConfig(tableCapacityPayload, tbl);
+                  const statusLabel =
+                    blockInfo && !isSelected
+                      ? blockInfo.isCheckinLock
+                        ? `Lock ${blockInfo.unlockTimeLabel}`
+                        : blockInfo.isMerged
+                          ? 'Merged'
+                          : 'Terisi'
+                      : undefined;
+                  const titleText = blockInfo?.isCheckinLock
+                    ? `${tbl} (${cfg.area}) — Terkunci Check-in s/d ${blockInfo.unlockTimeLabel} (${blockInfo.remainingText} · ${blockInfo.guestName})`
+                    : blockInfo?.isMerged
+                      ? `${tbl} (${cfg.area}) — Sudah di-merge (${blockInfo.table}) oleh ${blockInfo.guestName} · ${blockInfo.waktuDisplay}`
+                      : blockInfo
+                        ? `${tbl} (${cfg.area}) — Sudah dipakai oleh ${blockInfo.guestName} · ${blockInfo.waktuDisplay}`
+                        : isSelected
+                          ? `${tbl} (${cfg.area}) — Dipilih (klik untuk lepas)`
+                          : `Klik untuk memilih / merge ${tbl} · ${cfg.area}${cfg.capacity > 0 ? ` · ${cfg.capacity} pax` : ''}`;
+
+                  return {
+                    name: tbl,
+                    capacity: cfg.capacity,
+                    shape: cfg.shape,
+                    x: cfg.x,
+                    y: cfg.y,
+                    isSelected,
+                    isBlocked,
+                    isLocked,
+                    statusLabel,
+                    titleText,
+                  };
+                });
+
+                if (tableAreaFilter === 'ALL' && areaTables.length === 0) {
+                  return null;
+                }
+
+                return (
+                  <TableFloorPlan
+                    key={`res-plan-${areaName}`}
+                    area={areaName}
+                    tables={areaTables}
+                    onSelectTable={handleToggleTableOption}
+                  />
+                );
+              })}
+            </div>
+          ) : (
+          /* Table Selection Grid */
           <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-8">
             {visibleTableOptions.map((tbl) => {
               const tok = extractTableTokens(tbl)[0] ?? tbl.toLowerCase();
@@ -1580,7 +1687,8 @@ export function ReservasiFormFields({
               );
             })}
           </div>
-          {visibleTableOptions.length === 0 && (
+          )}
+          {tableViewMode === 'grid' && visibleTableOptions.length === 0 && (
             <p className="mt-2 rounded-xl border border-dashed border-slate-300 bg-white px-3 py-3 text-center text-xs font-semibold text-slate-500">
               Belum ada meja pada area <strong>{tableAreaFilter}</strong>. Atur pembagian area meja di Menu Regional.
             </p>

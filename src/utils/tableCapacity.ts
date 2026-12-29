@@ -28,6 +28,10 @@ export interface TableConfig {
   capacity: number;
   shape: TableShape;
   area: TableArea;
+  /** Horizontal position inside area floor plan (0-100%) */
+  x?: number;
+  /** Vertical position inside area floor plan (0-100%) */
+  y?: number;
 }
 
 export interface TableCapacityPayload {
@@ -37,6 +41,29 @@ export interface TableCapacityPayload {
   updatedAt: number;
   updatedByName?: string;
   updatedByRole?: string;
+}
+
+export function clampCoord(val: number): number {
+  if (!Number.isFinite(val)) return 50;
+  return Math.max(7, Math.min(93, Math.round(val * 10) / 10));
+}
+
+export function getDefaultTablePosition(
+  indexInArea: number,
+  totalInArea: number = 10,
+): { x: number; y: number } {
+  const cols = totalInArea <= 6 ? 3 : totalInArea <= 12 ? 4 : totalInArea <= 20 ? 5 : 6;
+  const rows = Math.max(1, Math.ceil(totalInArea / cols));
+  const col = indexInArea % cols;
+  const row = Math.floor(indexInArea / cols);
+  const padX = cols >= 6 ? 9 : 12;
+  const padY = rows >= 5 ? 11 : 15;
+  const stepX = cols > 1 ? (100 - padX * 2) / (cols - 1) : 0;
+  const stepY = rows > 1 ? (100 - padY * 2) / (rows - 1) : 0;
+  return {
+    x: clampCoord(cols > 1 ? padX + col * stepX : 50),
+    y: clampCoord(rows > 1 ? padY + row * stepY : 50),
+  };
 }
 
 export function normalizeTableShape(raw: unknown, tableName?: string): TableShape {
@@ -65,17 +92,41 @@ export function normalizeTableArea(raw: unknown): TableArea {
   return 'Lantai 1';
 }
 
+function normalizeOptionalCoord(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return clampCoord(raw);
+  }
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const n = Number(raw);
+    if (Number.isFinite(n)) return clampCoord(n);
+  }
+  return undefined;
+}
+
 export function getTableConfig(
   payload: TableCapacityPayload,
   tableName: string,
 ): TableConfig {
   const saved = payload.configs?.[tableName];
   const cap = Number(saved?.capacity ?? payload.capacities[tableName] ?? 0);
+  const x = normalizeOptionalCoord(saved?.x);
+  const y = normalizeOptionalCoord(saved?.y);
   return {
     capacity: Number.isFinite(cap) && cap > 0 ? Math.round(cap) : 0,
     shape: normalizeTableShape(saved?.shape, tableName),
     area: normalizeTableArea(saved?.area),
+    ...(x !== undefined ? { x } : {}),
+    ...(y !== undefined ? { y } : {}),
   };
+}
+
+export function hasCustomFloorLayout(payload: TableCapacityPayload): boolean {
+  if (!payload.configs) return false;
+  return Object.values(payload.configs).some(
+    (c) =>
+      c &&
+      (typeof c.x === 'number' || typeof c.y === 'number' || c.capacity > 0),
+  );
 }
 
 export function getTableCapacityStorageKey(outlet: string): string {
@@ -156,10 +207,14 @@ export function loadTableCapacity(outlet?: string): TableCapacityPayload {
         if (cap > 0) {
           cleanCaps[k] = cap;
         }
+        const x = normalizeOptionalCoord(rawCfg.x);
+        const y = normalizeOptionalCoord(rawCfg.y);
         cleanConfigs[k] = {
           capacity: cap,
           shape: normalizeTableShape(rawCfg.shape, k),
           area: normalizeTableArea(rawCfg.area),
+          ...(x !== undefined ? { x } : {}),
+          ...(y !== undefined ? { y } : {}),
         };
       }
     }
@@ -210,6 +265,8 @@ export function saveTableCapacity(
     );
     const shape = normalizeTableShape(cfg?.shape, tableName);
     const area = normalizeTableArea(cfg?.area);
+    const x = normalizeOptionalCoord(cfg?.x);
+    const y = normalizeOptionalCoord(cfg?.y);
     if (num > 0) {
       cleanCaps[tableName] = num;
     }
@@ -218,6 +275,8 @@ export function saveTableCapacity(
         capacity: num,
         shape,
         area,
+        ...(x !== undefined ? { x } : {}),
+        ...(y !== undefined ? { y } : {}),
       };
     }
   }

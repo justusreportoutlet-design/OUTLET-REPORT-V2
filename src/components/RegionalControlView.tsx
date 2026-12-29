@@ -7,6 +7,8 @@ import {
   ChevronUp,
   Clock,
   Copy,
+  LayoutGrid,
+  Move,
   Save,
   Target,
   Users,
@@ -27,6 +29,7 @@ import {
   TABLE_AREA_OPTIONS,
   TABLE_CAPACITY_UPDATED_EVENT,
   TABLE_SHAPE_OPTIONS,
+  getDefaultTablePosition,
   getTableCapacitySummary,
   getTableConfig,
   loadTableCapacity,
@@ -35,6 +38,7 @@ import {
   type TableConfig,
   type TableShape,
 } from '../utils/tableCapacity';
+import { TableFloorPlan } from './TableFloorPlan';
 import { TableShapeIcon } from './TableShapeIcon';
 import {
   getOvertimeCutOffPeriod,
@@ -96,11 +100,27 @@ export function RegionalControlView({
     () => OUTLETS[0] ?? '',
   );
   const [capacityDraft, setCapacityDraft] = useState<
-    Record<string, { capacity: string; shape: TableShape; area: TableArea }>
+    Record<
+      string,
+      {
+        capacity: string;
+        shape: TableShape;
+        area: TableArea;
+        x?: number;
+        y?: number;
+      }
+    >
   >({});
   const [capacityAreaFilter, setCapacityAreaFilter] = useState<
     'ALL' | TableArea
   >('ALL');
+  const [capacityViewMode, setCapacityViewMode] = useState<'layout' | 'list'>(
+    'layout',
+  );
+  const [snapToGrid, setSnapToGrid] = useState(true);
+  const [activeLayoutTable, setActiveLayoutTable] = useState<string | null>(
+    null,
+  );
   const [bulkRegularSeats, setBulkRegularSeats] = useState('4');
   const [bulkShape, setBulkShape] = useState<TableShape>('square');
   const [bulkArea, setBulkArea] = useState<TableArea>('Lantai 1');
@@ -167,7 +187,13 @@ export function RegionalControlView({
     const payload = loadTableCapacity(targetOutlet);
     const next: Record<
       string,
-      { capacity: string; shape: TableShape; area: TableArea }
+      {
+        capacity: string;
+        shape: TableShape;
+        area: TableArea;
+        x?: number;
+        y?: number;
+      }
     > = {};
     for (const t of VALID_RESERVASI_TABLES) {
       const cfg = getTableConfig(payload, t);
@@ -175,6 +201,8 @@ export function RegionalControlView({
         capacity: cfg.capacity > 0 ? String(cfg.capacity) : '',
         shape: cfg.shape,
         area: cfg.area,
+        ...(cfg.x !== undefined ? { x: cfg.x } : {}),
+        ...(cfg.y !== undefined ? { y: cfg.y } : {}),
       };
     }
     setCapacityDraft(next);
@@ -356,9 +384,51 @@ export function RegionalControlView({
         entry?.shape ?? (t.toLowerCase().includes('vip') ? 'long' : 'square');
       const area: TableArea = entry?.area ?? 'Lantai 1';
       if (num > 0) numericMap[t] = num;
-      configMap[t] = { capacity: num, shape, area };
+      configMap[t] = {
+        capacity: num,
+        shape,
+        area,
+        ...(entry?.x !== undefined ? { x: entry.x } : {}),
+        ...(entry?.y !== undefined ? { y: entry.y } : {}),
+      };
     }
     return { numericMap, configMap };
+  };
+
+  const handleMoveTable = (tableName: string, x: number, y: number) => {
+    setCapacityDraft((prev) => {
+      const cur = prev[tableName] ?? {
+        capacity: '',
+        shape: tableName.toLowerCase().includes('vip')
+          ? ('long' as TableShape)
+          : ('square' as TableShape),
+        area: 'Lantai 1' as TableArea,
+      };
+      return {
+        ...prev,
+        [tableName]: { ...cur, x, y },
+      };
+    });
+  };
+
+  const handleAutoArrangeArea = (targetArea: TableArea) => {
+    const areaTables = VALID_RESERVASI_TABLES.filter(
+      (t) => (capacityDraft[t]?.area ?? 'Lantai 1') === targetArea,
+    );
+    setCapacityDraft((prev) => {
+      const next = { ...prev };
+      areaTables.forEach((t, idx) => {
+        const pos = getDefaultTablePosition(idx, areaTables.length);
+        const cur = next[t] ?? {
+          capacity: '',
+          shape: t.toLowerCase().includes('vip') ? 'long' : 'square',
+          area: targetArea,
+        };
+        next[t] = { ...cur, x: pos.x, y: pos.y };
+      });
+      return next;
+    });
+    showNotice(`Posisi ${areaTables.length} meja di ${targetArea} dirapikan.`);
   };
 
   const getBulkTargetTables = () =>
@@ -1000,40 +1070,71 @@ export function RegionalControlView({
             </div>
           </div>
 
-          {/* Area Filter Bar */}
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-bold text-slate-500 uppercase">
-              Filter Area:
-            </span>
-            <button
-              type="button"
-              onClick={() => setCapacityAreaFilter('ALL')}
-              className={`rounded-lg border px-3 py-1.5 text-xs font-extrabold transition-colors ${
-                capacityAreaFilter === 'ALL'
-                  ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
-                  : 'border-slate-200 bg-white text-slate-700 hover:border-[#6C3BFF]/50'
-              }`}
-            >
-              Semua Area ({VALID_RESERVASI_TABLES.length})
-            </button>
-            {TABLE_AREA_OPTIONS.map((areaName) => {
-              const isActive = capacityAreaFilter === areaName;
-              const info = currentCapacitySummary.byArea[areaName];
-              return (
+          {/* Area Filter Bar + View Mode Toggle */}
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-bold text-slate-500 uppercase">
+                Filter Area:
+              </span>
+              <button
+                type="button"
+                onClick={() => setCapacityAreaFilter('ALL')}
+                className={`rounded-lg border px-3 py-1.5 text-xs font-extrabold transition-colors ${
+                  capacityAreaFilter === 'ALL'
+                    ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-[#6C3BFF]/50'
+                }`}
+              >
+                Semua Area ({VALID_RESERVASI_TABLES.length})
+              </button>
+              {TABLE_AREA_OPTIONS.map((areaName) => {
+                const isActive = capacityAreaFilter === areaName;
+                const info = currentCapacitySummary.byArea[areaName];
+                return (
+                  <button
+                    key={`filter-${areaName}`}
+                    type="button"
+                    onClick={() => setCapacityAreaFilter(areaName)}
+                    className={`rounded-lg border px-3 py-1.5 text-xs font-extrabold transition-colors ${
+                      isActive
+                        ? 'border-[#6C3BFF] bg-[#6C3BFF] text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-[#6C3BFF]/50'
+                    }`}
+                  >
+                    {areaName} ({info.tables})
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl border border-slate-200 bg-[#F4F5F9] p-1">
                 <button
-                  key={`filter-${areaName}`}
                   type="button"
-                  onClick={() => setCapacityAreaFilter(areaName)}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-extrabold transition-colors ${
-                    isActive
-                      ? 'border-[#6C3BFF] bg-[#6C3BFF] text-white'
-                      : 'border-slate-200 bg-white text-slate-700 hover:border-[#6C3BFF]/50'
+                  onClick={() => setCapacityViewMode('layout')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-extrabold transition-colors ${
+                    capacityViewMode === 'layout'
+                      ? 'bg-[#1E2A8A] text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {areaName} ({info.tables})
+                  <Move className="h-3.5 w-3.5" />
+                  <span>Denah Geser</span>
                 </button>
-              );
-            })}
+                <button
+                  type="button"
+                  onClick={() => setCapacityViewMode('list')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-extrabold transition-colors ${
+                    capacityViewMode === 'list'
+                      ? 'bg-[#1E2A8A] text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  <span>Daftar Meja</span>
+                </button>
+              </div>
+            </div>
           </div>
 
           {/* Quick Bulk Tools */}
@@ -1146,7 +1247,172 @@ export function RegionalControlView({
             </div>
           </div>
 
-          {/* Grid Inputs for T1..T40, Vip Small, Vip Large with Live Chair Preview */}
+          {/* INTERACTIVE DRAG & DROP FLOOR PLAN MODE */}
+          {capacityViewMode === 'layout' ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-100 bg-[#EEF2FF]/70 px-3 py-2">
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-bold text-[#1E2A8A]">
+                  <input
+                    type="checkbox"
+                    checked={snapToGrid}
+                    onChange={(e) => setSnapToGrid(e.target.checked)}
+                    className="h-4 w-4 rounded accent-[#6C3BFF]"
+                  />
+                  <span>Snap otomatis ke grid agar posisi meja rapi</span>
+                </label>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(capacityAreaFilter === 'ALL'
+                    ? TABLE_AREA_OPTIONS
+                    : [capacityAreaFilter]
+                  ).map((areaName) => (
+                    <button
+                      key={`arrange-${areaName}`}
+                      type="button"
+                      onClick={() => handleAutoArrangeArea(areaName)}
+                      className="rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-bold text-[#1E2A8A] hover:bg-indigo-50"
+                    >
+                      Rapikan {areaName}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Selected Table Quick Inspector */}
+              {activeLayoutTable && capacityDraft[activeLayoutTable] && (
+                <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-[#6C3BFF]/40 bg-[#FAF9FF] p-3">
+                  <div>
+                    <span className="block text-[10px] font-bold tracking-wider text-[#6C3BFF] uppercase">
+                      Meja Aktif
+                    </span>
+                    <strong className="text-base font-black text-[#1E2A8A]">
+                      {activeLayoutTable}
+                    </strong>
+                  </div>
+
+                  <div className="w-24">
+                    <label className="mb-1 block text-[10px] font-bold text-slate-500 uppercase">
+                      Kapasitas (Pax)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      inputMode="numeric"
+                      value={capacityDraft[activeLayoutTable].capacity}
+                      onChange={(e) =>
+                        setCapacityDraft((prev) => ({
+                          ...prev,
+                          [activeLayoutTable]: {
+                            ...prev[activeLayoutTable],
+                            capacity: e.target.value,
+                          },
+                        }))
+                      }
+                      className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-sm font-extrabold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                    />
+                  </div>
+
+                  <div>
+                    <span className="mb-1 block text-[10px] font-bold text-slate-500 uppercase">
+                      Bentuk Meja
+                    </span>
+                    <div className="flex gap-1">
+                      {TABLE_SHAPE_OPTIONS.map((opt) => {
+                        const active =
+                          capacityDraft[activeLayoutTable].shape === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() =>
+                              setCapacityDraft((prev) => ({
+                                ...prev,
+                                [activeLayoutTable]: {
+                                  ...prev[activeLayoutTable],
+                                  shape: opt.value,
+                                },
+                              }))
+                            }
+                            className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-extrabold transition-colors ${
+                              active
+                                ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
+                                : 'border-slate-200 bg-white text-slate-700 hover:border-[#6C3BFF]/50'
+                            }`}
+                          >
+                            {opt.shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="min-w-[140px]">
+                    <label className="mb-1 block text-[10px] font-bold text-slate-500 uppercase">
+                      Area
+                    </label>
+                    <select
+                      value={capacityDraft[activeLayoutTable].area}
+                      onChange={(e) =>
+                        setCapacityDraft((prev) => ({
+                          ...prev,
+                          [activeLayoutTable]: {
+                            ...prev[activeLayoutTable],
+                            area: e.target.value as TableArea,
+                          },
+                        }))
+                      }
+                      className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-800 outline-none focus:border-[#6C3BFF]"
+                    >
+                      {TABLE_AREA_OPTIONS.map((areaName) => (
+                        <option key={areaName} value={areaName}>
+                          {areaName}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {(capacityAreaFilter === 'ALL'
+                ? TABLE_AREA_OPTIONS
+                : [capacityAreaFilter]
+              ).map((areaName) => {
+                const areaTables = VALID_RESERVASI_TABLES.filter(
+                  (t) => (capacityDraft[t]?.area ?? 'Lantai 1') === areaName,
+                ).map((t) => {
+                  const isVip = t.toLowerCase().includes('vip');
+                  const entry = capacityDraft[t];
+                  const cap = Math.max(0, Math.round(Number(entry?.capacity) || 0));
+                  return {
+                    name: t,
+                    capacity: cap,
+                    shape:
+                      entry?.shape ?? (isVip ? ('long' as TableShape) : 'square'),
+                    x: entry?.x,
+                    y: entry?.y,
+                    titleText: `${t} · ${cap} pax · Klik untuk edit, geser untuk pindah posisi`,
+                  };
+                });
+
+                if (capacityAreaFilter === 'ALL' && areaTables.length === 0) {
+                  return null;
+                }
+
+                return (
+                  <TableFloorPlan
+                    key={`edit-plan-${areaName}`}
+                    area={areaName}
+                    tables={areaTables}
+                    editable
+                    snapToGrid={snapToGrid}
+                    activeTableName={activeLayoutTable}
+                    onMoveTable={handleMoveTable}
+                    onActiveTableChange={setActiveLayoutTable}
+                  />
+                );
+              })}
+            </div>
+          ) : (
+          /* Grid Inputs for T1..T40, Vip Small, Vip Large with Live Chair Preview */
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
             {filteredCapacityTables.map((tableName) => {
               const isVip = tableName.toLowerCase().includes('vip');
@@ -1269,7 +1535,8 @@ export function RegionalControlView({
               );
             })}
           </div>
-          {filteredCapacityTables.length === 0 && (
+          )}
+          {capacityViewMode === 'list' && filteredCapacityTables.length === 0 && (
             <div className="mt-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center text-xs font-semibold text-slate-500">
               Belum ada meja yang ditempatkan di area <strong>{capacityAreaFilter}</strong>.
             </div>
