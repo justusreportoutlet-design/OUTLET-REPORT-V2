@@ -352,12 +352,38 @@ export function LoginView({ onLogin }: LoginViewProps) {
 
   const handleGuestLogin = async () => {
     if (submitting || guestSubmitting) return;
+
+    const selectedRole = role.trim();
+    const selectedOutlet = outlet.trim();
+    const trimmedName =
+      isRsmSelected && !manualNameMode
+        ? name.trim() || DEFAULT_REGIONAL_SERVICE_MANAGER_NAME
+        : name.trim();
+
+    if (!selectedRole) {
+      setErrorMsg('Pilih jabatan terlebih dahulu.');
+      roleSelectRef.current?.focus();
+      return;
+    }
+
+    if (!selectedOutlet) {
+      setErrorMsg('Pilih outlet terlebih dahulu.');
+      outletSelectRef.current?.focus();
+      return;
+    }
+
+    if (!trimmedName) {
+      setErrorMsg('Pilih atau isi nama lengkap terlebih dahulu.');
+      if (showOutletStaffDropdown) {
+        nameSelectRef.current?.focus();
+      } else {
+        nameInputRef.current?.focus();
+      }
+      return;
+    }
+
     setErrorMsg('');
     setGuestSubmitting(true);
-
-    const selectedOutlet = outlet.trim() || 'ALL';
-    const guestName =
-      !isRsmSelected && name.trim() ? name.trim() : 'Guest';
 
     if (selectedOutlet === 'ALL') {
       localStorage.removeItem('inputOutlet');
@@ -373,8 +399,8 @@ export function LoginView({ onLogin }: LoginViewProps) {
 
     setGuestSubmitting(false);
     onLogin({
-      name: guestName,
-      role: 'Guest',
+      name: trimmedName,
+      role: selectedRole,
       outlet: selectedOutlet,
       loggedInAt: Date.now(),
       isGuest: true,
@@ -818,7 +844,7 @@ export function LoginView({ onLogin }: LoginViewProps) {
             </span>
           </button>
           <p className="text-center text-[10px] font-medium text-slate-500">
-            Akses cepat tanpa email Google · Pilih outlet opsional (default: Semua Outlet)
+            Gunakan Jabatan, Outlet &amp; Nama di atas tanpa login email Google
           </p>
         </form>
 
