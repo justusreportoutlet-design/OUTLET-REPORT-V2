@@ -1533,3 +1533,736 @@ export function exportReservasiTomorrowHtmlAndShare(params: {
   const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(waText)}`;
   return { fileName, waUrl, waText, htmlContent };
 }
+
+export interface ReservasiTomorrowImageExportResult {
+  dataUrl: string;
+  fileName: string;
+  htmlFileName: string;
+  htmlContent: string;
+  waUrl: string;
+  waText: string;
+}
+
+function renderReservasiTomorrowImageDataUrl(params: {
+  tomorrowISO: string;
+  tomorrowList: SubmissionRecord[];
+  selectedOutlet: string;
+  includePhone?: boolean;
+  senderName?: string;
+  senderRole?: string;
+}): { dataUrl: string; fileName: string; htmlFileName: string; outletLabel: string } {
+  const {
+    tomorrowISO,
+    tomorrowList,
+    selectedOutlet,
+    includePhone = true,
+  } = params;
+  const nowMs = Date.now();
+  const cleanOutlet = (selectedOutlet ?? '').trim();
+  const isAllOutlets = !cleanOutlet || cleanOutlet === 'ALL';
+  const outletLabel = isAllOutlets ? 'Semua Outlet' : cleanOutlet;
+
+  const sessionUser = getActiveSessionUser();
+  const senderName = (params.senderName ?? sessionUser.name).trim();
+  const senderRole = (params.senderRole ?? sessionUser.role).trim();
+
+  const sortedAll = sortRecords(tomorrowList);
+  const overall = summarizeGroup(sortedAll);
+
+  const outletGroups: Array<{ outletName: string; records: SubmissionRecord[] }> = [];
+  if (isAllOutlets) {
+    const map = new Map<string, SubmissionRecord[]>();
+    for (const rec of sortedAll) {
+      const outName = (rec.outlet ?? '').trim() || 'Outlet';
+      const existing = map.get(outName) ?? [];
+      existing.push(rec);
+      map.set(outName, existing);
+    }
+    for (const [outletName, list] of Array.from(map.entries()).sort(([a], [b]) =>
+      a.localeCompare(b),
+    )) {
+      outletGroups.push({ outletName, records: sortRecords(list) });
+    }
+  } else {
+    outletGroups.push({ outletName: outletLabel, records: sortedAll });
+  }
+
+  const width = 1440;
+  const marginX = 32;
+  const innerWidth = width - marginX * 2; // 1376
+  const scale = 2;
+
+  const colDefs = includePhone
+    ? [
+        { label: 'NO', w: 44, align: 'center' as const },
+        { label: 'NAMA TAMU', w: 190, align: 'left' as const },
+        { label: 'KATEGORI', w: 124, align: 'left' as const },
+        { label: 'COVER', w: 78, align: 'center' as const },
+        { label: 'WAKTU / JAM', w: 132, align: 'left' as const },
+        { label: 'TABLE', w: 86, align: 'left' as const },
+        { label: 'AREA', w: 112, align: 'left' as const },
+        { label: 'NO. TELP', w: 126, align: 'left' as const },
+        { label: 'MENU', w: 124, align: 'left' as const },
+        { label: 'REQUEST', w: 188, align: 'left' as const },
+        { label: 'REMARK', w: 172, align: 'left' as const },
+      ]
+    : [
+        { label: 'NO', w: 44, align: 'center' as const },
+        { label: 'NAMA TAMU', w: 220, align: 'left' as const },
+        { label: 'KATEGORI', w: 124, align: 'left' as const },
+        { label: 'COVER', w: 78, align: 'center' as const },
+        { label: 'WAKTU / JAM', w: 132, align: 'left' as const },
+        { label: 'TABLE', w: 86, align: 'left' as const },
+        { label: 'AREA', w: 112, align: 'left' as const },
+        { label: 'MENU', w: 124, align: 'left' as const },
+        { label: 'REQUEST', w: 244, align: 'left' as const },
+        { label: 'REMARK', w: 212, align: 'left' as const },
+      ];
+
+  const measureCanvas = document.createElement('canvas');
+  const mCtx = measureCanvas.getContext('2d');
+  if (!mCtx) {
+    throw new Error('Canvas 2D context tidak tersedia di browser.');
+  }
+  mCtx.font = '600 12px Inter, system-ui, -apple-system, sans-serif';
+
+  type PreparedItem =
+    | {
+        kind: 'groupHeader';
+        label: string;
+        meta: string;
+        bg: string;
+        textColor: string;
+        borderColor: string;
+        rowHeight: number;
+      }
+    | {
+        kind: 'emptySlot';
+        message: string;
+        rowHeight: number;
+      }
+    | {
+        kind: 'data';
+        cells: string[][];
+        isCancelled: boolean;
+        status: string;
+        kategori: string;
+        zebraIndex: number;
+        rowHeight: number;
+      };
+
+  const buildDataRow = (rec: SubmissionRecord, idx: number): PreparedItem => {
+    const vals = rec.vals ?? [];
+    const guestName = vals[0]?.trim() || '-';
+    const kategori = normalizeKategori(vals[13]);
+    const pax = `${parseNumericInput(vals[3])} Pax`;
+    const waktu = formatWaktuReservasiDisplay(vals[2], vals[7]);
+    const tableNo = vals[1]?.trim() || '-';
+    const area = vals[4]?.trim() || '-';
+    const phone = vals[8]?.trim() || '-';
+    const menuChoice = vals[9]?.trim() || '-';
+    const req = vals[5]?.trim() || '-';
+    const remark = formatRemarkText(rec, nowMs);
+    const status = getReservasiStatus(rec);
+
+    const rawCells = [
+      String(idx + 1),
+      guestName,
+      kategori,
+      pax,
+      waktu,
+      tableNo,
+      area,
+      ...(includePhone ? [phone] : []),
+      menuChoice,
+      req,
+      remark,
+    ];
+
+    const wrapped = rawCells.map((val, cIdx) =>
+      wrapText(mCtx, val, colDefs[cIdx].w - 14, 25),
+    );
+    const maxLineCount = Math.max(1, ...wrapped.map((lines) => lines.length));
+    const rowHeight = Math.max(32, maxLineCount * 15 + 14);
+    return {
+      kind: 'data',
+      cells: wrapped,
+      isCancelled: status === 'cancel',
+      status,
+      kategori,
+      zebraIndex: idx,
+      rowHeight,
+    };
+  };
+
+  const preparedGroups = outletGroups.map(({ outletName, records }) => {
+    const st = summarizeGroup(records);
+    const items: PreparedItem[] = [];
+    const lunchList = records.filter(
+      (r) => classifyWaktuReservasi(r.vals?.[2], r.vals?.[7]) === 'lunch',
+    );
+    const dinnerList = records.filter(
+      (r) => classifyWaktuReservasi(r.vals?.[2], r.vals?.[7]) === 'dinner',
+    );
+    const otherList = records.filter(
+      (r) => classifyWaktuReservasi(r.vals?.[2], r.vals?.[7]) === 'other',
+    );
+
+    items.push({
+      kind: 'groupHeader',
+      label: 'LUNCH',
+      meta: `${st.lunchPax} Pax // ${st.lunchCount} Group Aktif`,
+      bg: '#FEF3C7',
+      textColor: '#92400E',
+      borderColor: '#FDE68A',
+      rowHeight: 30,
+    });
+    if (lunchList.length > 0) {
+      lunchList.forEach((rec, idx) => items.push(buildDataRow(rec, idx)));
+    } else {
+      items.push({
+        kind: 'emptySlot',
+        message: 'Belum ada reservasi Lunch.',
+        rowHeight: 34,
+      });
+    }
+
+    items.push({
+      kind: 'groupHeader',
+      label: 'DINNER',
+      meta: `${st.dinnerPax} Pax // ${st.dinnerCount} Group Aktif`,
+      bg: '#E0E7FF',
+      textColor: '#3730A3',
+      borderColor: '#C7D2FE',
+      rowHeight: 30,
+    });
+    if (dinnerList.length > 0) {
+      dinnerList.forEach((rec, idx) => items.push(buildDataRow(rec, idx)));
+    } else {
+      items.push({
+        kind: 'emptySlot',
+        message: 'Belum ada reservasi Dinner.',
+        rowHeight: 34,
+      });
+    }
+
+    if (otherList.length > 0) {
+      items.push({
+        kind: 'groupHeader',
+        label: 'SESI LAINNYA',
+        meta: `${otherList.length} Group`,
+        bg: '#F1F5F9',
+        textColor: '#334155',
+        borderColor: '#CBD5E1',
+        rowHeight: 30,
+      });
+      otherList.forEach((rec, idx) => items.push(buildDataRow(rec, idx)));
+    }
+
+    const bodyH = items.reduce((s, it) => s + it.rowHeight, 0);
+    return {
+      outletName,
+      stats: st,
+      items,
+      cardHeight: 50 + 32 + bodyH,
+    };
+  });
+
+  const bannerHeight = 86;
+  const kpiHeight = 82;
+  const emptyCardHeight = 96;
+  const footerHeight = 46;
+
+  const groupsTotalHeight =
+    preparedGroups.length === 0
+      ? emptyCardHeight + 18
+      : preparedGroups.reduce((s, g) => s + g.cardHeight + 18, 0);
+
+  const totalHeight =
+    24 + bannerHeight + 16 + kpiHeight + 20 + groupsTotalHeight + footerHeight + 12;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width * scale;
+  canvas.height = Math.ceil(totalHeight) * scale;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Gagal membuat canvas export gambar Tomorrow.');
+  }
+  ctx.scale(scale, scale);
+
+  // Page Background
+  ctx.fillStyle = '#F4F5F9';
+  ctx.fillRect(0, 0, width, totalHeight);
+
+  // Header Banner
+  let y = 24;
+  const grad = ctx.createLinearGradient(marginX, y, width - marginX, y + bannerHeight);
+  grad.addColorStop(0, '#1E2A8A');
+  grad.addColorStop(1, '#4338CA');
+  ctx.fillStyle = grad;
+  drawRoundedRect(ctx, marginX, y, innerWidth, bannerHeight, 16);
+  ctx.fill();
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 22px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText('RESERVASI TOMORROW', marginX + 24, y + 36);
+
+  ctx.fillStyle = '#E0E7FF';
+  ctx.font = '600 13px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText(
+    `${outletLabel}   |   ${formatDateHeadlineEN(tomorrowISO)} (${formatDateHeadlineID(tomorrowISO)})`,
+    marginX + 24,
+    y + 62,
+  );
+
+  ctx.textAlign = 'right';
+  ctx.font = '600 12px Inter, system-ui, -apple-system, sans-serif';
+  const printedInfo = `Dicetak: ${formatNow24h()}${
+    senderName ? ` · ${senderName}${senderRole ? ` (${senderRole})` : ''}` : ''
+  }`;
+  ctx.fillText(printedInfo, width - marginX - 24, y + 36);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '800 14px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText(
+    `Total: ${overall.totalPax} Pax // ${overall.activeCount} Group`,
+    width - marginX - 24,
+    y + 62,
+  );
+  ctx.textAlign = 'left';
+
+  y += bannerHeight + 16;
+
+  // 5 KPI Cards
+  const kpiCards = [
+    {
+      title: 'TOTAL RESERVATION',
+      value: `${overall.totalPax} Pax`,
+      sub: `${overall.activeCount} Group Aktif`,
+      bg: '#EEF2FF',
+      border: '#C7D2FE',
+      titleClr: '#1E2A8A',
+      valClr: '#1E2A8A',
+    },
+    {
+      title: 'LUNCH',
+      value: `${overall.lunchPax} Pax`,
+      sub: `${overall.lunchCount} Group Aktif`,
+      bg: '#FFFBEB',
+      border: '#FDE68A',
+      titleClr: '#92400E',
+      valClr: '#78350F',
+    },
+    {
+      title: 'DINNER',
+      value: `${overall.dinnerPax} Pax`,
+      sub: `${overall.dinnerCount} Group Aktif`,
+      bg: '#EEF2FF',
+      border: '#C7D2FE',
+      titleClr: '#3730A3',
+      valClr: '#312E81',
+    },
+    {
+      title: 'SALES MANAGER',
+      value: `${overall.salesPax} Pax`,
+      sub: `${overall.salesCount} Group Aktif`,
+      bg: '#F5F3FF',
+      border: '#DDD6FE',
+      titleClr: '#5B21B6',
+      valClr: '#4C1D95',
+    },
+    {
+      title: 'REGULAR',
+      value: `${overall.regularPax} Pax`,
+      sub: `${overall.regularCount} Group Aktif`,
+      bg: '#F0F9FF',
+      border: '#BAE6FD',
+      titleClr: '#075985',
+      valClr: '#0C4A6E',
+    },
+  ];
+
+  const cardGap = 12;
+  const cardW = (innerWidth - cardGap * (kpiCards.length - 1)) / kpiCards.length;
+  kpiCards.forEach((card, idx) => {
+    const cx = marginX + idx * (cardW + cardGap);
+    ctx.fillStyle = card.bg;
+    drawRoundedRect(ctx, cx, y, cardW, kpiHeight, 12);
+    ctx.fill();
+    ctx.strokeStyle = card.border;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = card.titleClr;
+    ctx.font = '800 10px Inter, system-ui, -apple-system, sans-serif';
+    ctx.fillText(card.title, cx + 16, y + 23);
+
+    ctx.fillStyle = card.valClr;
+    ctx.font = '800 20px Inter, system-ui, -apple-system, sans-serif';
+    ctx.fillText(card.value, cx + 16, y + 49);
+
+    ctx.fillStyle = '#475569';
+    ctx.font = '600 11px Inter, system-ui, -apple-system, sans-serif';
+    ctx.fillText(card.sub, cx + 16, y + 69);
+  });
+
+  y += kpiHeight + 20;
+
+  if (preparedGroups.length === 0) {
+    ctx.fillStyle = '#FFFFFF';
+    drawRoundedRect(ctx, marginX, y, innerWidth, emptyCardHeight, 14);
+    ctx.fill();
+    ctx.strokeStyle = '#E2E8F0';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = '#64748B';
+    ctx.font = '600 14px Inter, system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      `Belum ada data reservasi untuk besok (${formatDateHeadlineID(tomorrowISO)}).`,
+      width / 2,
+      y + emptyCardHeight / 2 + 5,
+    );
+    ctx.textAlign = 'left';
+    y += emptyCardHeight + 18;
+  } else {
+    preparedGroups.forEach((group) => {
+      ctx.save();
+      ctx.fillStyle = '#FFFFFF';
+      drawRoundedRect(ctx, marginX, y, innerWidth, group.cardHeight, 14);
+      ctx.fill();
+      ctx.clip();
+
+      // Section Band
+      ctx.fillStyle = '#EEF2FF';
+      ctx.fillRect(marginX, y, innerWidth, 50);
+
+      ctx.fillStyle = '#1E2A8A';
+      ctx.font = '800 15px Inter, system-ui, -apple-system, sans-serif';
+      ctx.fillText(group.outletName, marginX + 18, y + 23);
+
+      ctx.fillStyle = '#475569';
+      ctx.font = '600 11px Inter, system-ui, -apple-system, sans-serif';
+      ctx.fillText(
+        `LUNCH: ${group.stats.lunchPax} Pax // ${group.stats.lunchCount} Group   ·   DINNER: ${group.stats.dinnerPax} Pax // ${group.stats.dinnerCount} Group   ·   Sales Manager: ${group.stats.salesPax} Pax (${group.stats.salesCount})   ·   Regular: ${group.stats.regularPax} Pax (${group.stats.regularCount})`,
+        marginX + 18,
+        y + 40,
+      );
+
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#1E2A8A';
+      ctx.font = '800 13px Inter, system-ui, -apple-system, sans-serif';
+      ctx.fillText(
+        `${group.stats.totalPax} Pax // ${group.stats.activeCount} Group`,
+        width - marginX - 18,
+        y + 30,
+      );
+      ctx.textAlign = 'left';
+
+      let ty = y + 50;
+
+      // Table Header
+      ctx.fillStyle = '#1E2A8A';
+      ctx.fillRect(marginX, ty, innerWidth, 32);
+      let cx = marginX;
+      colDefs.forEach((col) => {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = '800 10.5px Inter, system-ui, -apple-system, sans-serif';
+        if (col.align === 'center') {
+          ctx.textAlign = 'center';
+          ctx.fillText(col.label, cx + col.w / 2, ty + 20);
+        } else {
+          ctx.textAlign = 'left';
+          ctx.fillText(col.label, cx + 8, ty + 20);
+        }
+        cx += col.w;
+      });
+      ctx.textAlign = 'left';
+      ty += 32;
+
+      group.items.forEach((row) => {
+        if (row.kind === 'groupHeader') {
+          ctx.fillStyle = row.bg;
+          ctx.fillRect(marginX, ty, innerWidth, row.rowHeight);
+          ctx.strokeStyle = row.borderColor;
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(marginX, ty + row.rowHeight);
+          ctx.lineTo(marginX + innerWidth, ty + row.rowHeight);
+          ctx.stroke();
+
+          ctx.fillStyle = row.textColor;
+          ctx.font = '800 11px Inter, system-ui, -apple-system, sans-serif';
+          ctx.textAlign = 'left';
+          ctx.fillText(row.label, marginX + 14, ty + 19);
+          ctx.textAlign = 'right';
+          ctx.font = '700 11px Inter, system-ui, -apple-system, sans-serif';
+          ctx.fillText(row.meta, marginX + innerWidth - 14, ty + 19);
+          ctx.textAlign = 'left';
+          ty += row.rowHeight;
+          return;
+        }
+
+        if (row.kind === 'emptySlot') {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(marginX, ty, innerWidth, row.rowHeight);
+          ctx.strokeStyle = '#E2E8F0';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(marginX, ty + row.rowHeight);
+          ctx.lineTo(marginX + innerWidth, ty + row.rowHeight);
+          ctx.stroke();
+          ctx.fillStyle = '#64748B';
+          ctx.font = 'italic 600 11px Inter, system-ui, -apple-system, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(row.message, width / 2, ty + 21);
+          ctx.textAlign = 'left';
+          ty += row.rowHeight;
+          return;
+        }
+
+        ctx.fillStyle = row.isCancelled
+          ? '#FEF2F2'
+          : row.zebraIndex % 2 === 1
+            ? '#F8FAFC'
+            : '#FFFFFF';
+        ctx.fillRect(marginX, ty, innerWidth, row.rowHeight);
+
+        ctx.strokeStyle = '#E2E8F0';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(marginX, ty + row.rowHeight);
+        ctx.lineTo(marginX + innerWidth, ty + row.rowHeight);
+        ctx.stroke();
+
+        let cellX = marginX;
+        row.cells.forEach((lines, cIdx) => {
+          const col = colDefs[cIdx];
+          let textColor = row.isCancelled ? '#991B1B' : '#0F172A';
+          let fontSpec = '600 11.5px Inter, system-ui, -apple-system, sans-serif';
+
+          if (col.label === 'NAMA TAMU') {
+            textColor = row.isCancelled ? '#B91C1C' : '#1E2A8A';
+            fontSpec = '800 11.5px Inter, system-ui, -apple-system, sans-serif';
+          } else if (col.label === 'KATEGORI') {
+            textColor = row.isCancelled
+              ? '#991B1B'
+              : row.kategori === 'Sales Manager'
+                ? '#6D28D9'
+                : row.kategori === 'Regular'
+                  ? '#0369A1'
+                  : '#64748B';
+            fontSpec = '800 10.5px Inter, system-ui, -apple-system, sans-serif';
+          } else if (col.label === 'COVER' || col.label === 'TABLE') {
+            fontSpec = '800 11.5px Inter, system-ui, -apple-system, sans-serif';
+          } else if (col.label === 'REMARK') {
+            if (row.status === 'checkin') textColor = '#047857';
+            else if (row.status === 'reschedule') textColor = '#B45309';
+            else if (row.status === 'cancel') textColor = '#DC2626';
+            else textColor = '#64748B';
+            fontSpec = '700 11px Inter, system-ui, -apple-system, sans-serif';
+          }
+
+          ctx.fillStyle = textColor;
+          ctx.font = fontSpec;
+          const startTextY = ty + (row.rowHeight - lines.length * 15) / 2 + 11;
+          lines.forEach((line, lIdx) => {
+            const lineY = startTextY + lIdx * 15;
+            if (col.align === 'center') {
+              ctx.textAlign = 'center';
+              ctx.fillText(line, cellX + col.w / 2, lineY);
+            } else {
+              ctx.textAlign = 'left';
+              ctx.fillText(line, cellX + 8, lineY);
+            }
+          });
+          ctx.textAlign = 'left';
+          cellX += col.w;
+        });
+
+        ty += row.rowHeight;
+      });
+
+      ctx.restore();
+
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 1;
+      drawRoundedRect(ctx, marginX, y, innerWidth, group.cardHeight, 14);
+      ctx.stroke();
+
+      y += group.cardHeight + 18;
+    });
+  }
+
+  // Footer
+  ctx.fillStyle = '#64748B';
+  ctx.font = '600 11px Inter, system-ui, -apple-system, sans-serif';
+  ctx.fillText(
+    `OUTLET REPORT V2 · Gambar Reservasi Tomorrow (${outletLabel}) · Digabung dengan Template Copy WA Tomorrow`,
+    marginX,
+    y + 18,
+  );
+
+  const dataUrl = canvas.toDataURL('image/png');
+  const outletSlug = (outletLabel || 'Semua-Outlet')
+    .trim()
+    .replace(/[^a-zA-Z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const fileName = `Reservasi-Tomorrow-${outletSlug}-${tomorrowISO}.png`;
+  const htmlFileName = `Reservasi-Tomorrow-${outletSlug}-${tomorrowISO}.html`;
+  return { dataUrl, fileName, htmlFileName, outletLabel };
+}
+
+function buildReservasiTomorrowImageHtmlContent(params: {
+  tomorrowISO: string;
+  outletLabel: string;
+  imageDataUrl: string;
+  imageFileName: string;
+  waText: string;
+  waUrl: string;
+}): string {
+  const { tomorrowISO, outletLabel, imageDataUrl, imageFileName, waText, waUrl } = params;
+  const waTextJson = JSON.stringify(waText).replace(/</g, '\\u003c');
+  return `<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Reservasi Tomorrow (Gambar) - ${escapeHtml(outletLabel)} (${escapeHtml(tomorrowISO)})</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #F4F5F9; color: #0F172A; padding: 20px; }
+    .container { max-width: 1360px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+    .card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 16px; overflow: hidden; box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05); }
+    .head { background: #ECFDF5; border-bottom: 1px solid #A7F3D0; padding: 14px 18px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .head h2 { margin: 0; font-size: 14px; font-weight: 900; color: #065F46; }
+    .head p { margin: 2px 0 0; font-size: 11px; color: #047857; font-weight: 600; }
+    .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+    .btn { appearance: none; border: 1px solid transparent; border-radius: 10px; padding: 8px 14px; font-size: 12px; font-weight: 800; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+    .btn-wa { background: #059669; color: #FFFFFF; }
+    .btn-copy { background: #FFFFFF; color: #065F46; border-color: #6EE7B7; }
+    .btn-img { background: #EEF2FF; color: #1E2A8A; border-color: #C7D2FE; }
+    .wa-pre { margin: 0; padding: 16px 18px; background: #F8FAFC; color: #0F172A; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12.5px; white-space: pre-wrap; word-break: break-word; line-height: 1.55; }
+    .img-wrap { padding: 14px; background: #F8FAFC; text-align: center; }
+    .img-wrap img { max-width: 100%; height: auto; border-radius: 12px; border: 1px solid #E2E8F0; display: block; margin: 0 auto; }
+    .footer { text-align: center; font-size: 11px; color: #64748B; font-weight: 600; }
+    @media print { body { background: #FFFFFF; padding: 0; } .btns { display: none !important; } .card { box-shadow: none; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <section class="card">
+      <div class="head">
+        <div>
+          <h2>GAMBAR RESERVASI TOMORROW &amp; TEMPLATE WA</h2>
+          <p>${escapeHtml(outletLabel)} &middot; ${escapeHtml(formatDateHeadlineID(tomorrowISO))} &middot; Gambar siap dikirim ke WhatsApp</p>
+        </div>
+        <div class="btns">
+          <a class="btn btn-img" href="${imageDataUrl}" download="${escapeHtml(imageFileName)}">Download Gambar (PNG)</a>
+          <button type="button" class="btn btn-copy" id="copyWaBtn">Copy WA Tomorrow</button>
+          <a class="btn btn-wa" href="${escapeHtml(waUrl)}" target="_blank" rel="noopener noreferrer">Kirim ke WhatsApp</a>
+          <button type="button" class="btn btn-img" onclick="window.print()">Print / Save PDF</button>
+        </div>
+      </div>
+      <div class="img-wrap">
+        <img src="${imageDataUrl}" alt="Gambar Reservasi Tomorrow ${escapeHtml(outletLabel)}" />
+      </div>
+    </section>
+    <section class="card">
+      <div class="head">
+        <div>
+          <h2>TEMPLATE COPY WA TOMORROW</h2>
+          <p>Salin teks di bawah lalu tempel bersama gambar ke grup WhatsApp</p>
+        </div>
+      </div>
+      <pre class="wa-pre">${escapeHtml(waText)}</pre>
+    </section>
+    <p class="footer">OUTLET REPORT V2 &middot; HTML Gambar Reservasi Tomorrow (${escapeHtml(outletLabel)}) &middot; Digabung dengan Template Copy WA Tomorrow</p>
+  </div>
+  <script>
+    (function() {
+      var waText = ${waTextJson};
+      var btn = document.getElementById('copyWaBtn');
+      if (!btn) return;
+      function markCopied() {
+        btn.textContent = 'WA Tomorrow Tersalin!';
+        setTimeout(function() { btn.textContent = 'Copy WA Tomorrow'; }, 2200);
+      }
+      function fallbackCopy(text) {
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.left = '-9999px';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          markCopied();
+        } catch (e) {}
+      }
+      btn.addEventListener('click', function() {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(waText).then(markCopied).catch(function() { fallbackCopy(waText); });
+        } else {
+          fallbackCopy(waText);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>`;
+}
+
+export function exportReservasiTomorrowImageAndShare(params: {
+  tomorrowISO: string;
+  tomorrowList: SubmissionRecord[];
+  selectedOutlet: string;
+  includePhone?: boolean;
+  senderName?: string;
+  senderRole?: string;
+}): ReservasiTomorrowImageExportResult {
+  const sessionUser = getActiveSessionUser();
+  const senderName = (params.senderName ?? sessionUser.name).trim();
+  const senderRole = (params.senderRole ?? sessionUser.role).trim();
+
+  const waText = buildWaReservasiTomorrowText({
+    tomorrowISO: params.tomorrowISO,
+    tomorrowList: params.tomorrowList,
+    selectedOutlet: params.selectedOutlet,
+    senderName,
+    senderRole,
+  });
+  const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(waText)}`;
+
+  const { dataUrl, fileName, htmlFileName, outletLabel } =
+    renderReservasiTomorrowImageDataUrl({
+      ...params,
+      senderName,
+      senderRole,
+    });
+
+  const htmlContent = buildReservasiTomorrowImageHtmlContent({
+    tomorrowISO: params.tomorrowISO,
+    outletLabel,
+    imageDataUrl: dataUrl,
+    imageFileName: fileName,
+    waText,
+    waUrl,
+  });
+
+  // Auto-download crisp PNG image ready to send to WhatsApp
+  const dlLink = document.createElement('a');
+  dlLink.href = dataUrl;
+  dlLink.download = fileName;
+  dlLink.style.display = 'none';
+  document.body.appendChild(dlLink);
+  dlLink.click();
+  document.body.removeChild(dlLink);
+
+  // Copy full WA Tomorrow text synchronously
+  copyPlainTextSyncOrAsync(waText);
+
+  return { dataUrl, fileName, htmlFileName, htmlContent, waUrl, waText };
+}

@@ -1085,6 +1085,150 @@ export function computeRevenueExtraProjection(
   };
 }
 
+export interface DaysRemainingToAchieveResult {
+  hasBudget: boolean;
+  hasAverage: boolean;
+  achieved: boolean;
+  gapToBudget: number;
+  surplus: number;
+  daysNeeded: number | null;
+  weekdayNeeded: number;
+  weekendNeeded: number;
+  sisaHari: number;
+  achievableInMonth: boolean;
+  dailyTargetRemaining: number;
+  avgWeekday: number;
+  avgWeekend: number;
+  cappedOverYear: boolean;
+}
+
+export function computeDaysRemainingToAchieve(params: {
+  mtdRev: number;
+  mtdBudget: number;
+  avgWeekday: number;
+  avgWeekend: number;
+  refDateISO: string;
+  sisaHari: number;
+}): DaysRemainingToAchieveResult {
+  const { mtdRev, mtdBudget, avgWeekday, avgWeekend, refDateISO, sisaHari } = params;
+  const safeAvgWd = Math.max(0, Number.isFinite(avgWeekday) ? avgWeekday : 0);
+  const safeAvgWe = Math.max(0, Number.isFinite(avgWeekend) ? avgWeekend : 0);
+  const hasBudget = mtdBudget > 0;
+  const hasAverage = safeAvgWd > 0 || safeAvgWe > 0;
+  const gapToBudget = Math.max(0, mtdBudget - mtdRev);
+  const surplus = Math.max(0, mtdRev - mtdBudget);
+  const achieved = hasBudget && gapToBudget === 0;
+  const dailyTargetRemaining =
+    sisaHari > 0 && gapToBudget > 0 ? Math.ceil(gapToBudget / sisaHari) : 0;
+
+  if (!hasBudget) {
+    return {
+      hasBudget: false,
+      hasAverage,
+      achieved: false,
+      gapToBudget: 0,
+      surplus: 0,
+      daysNeeded: null,
+      weekdayNeeded: 0,
+      weekendNeeded: 0,
+      sisaHari,
+      achievableInMonth: false,
+      dailyTargetRemaining: 0,
+      avgWeekday: safeAvgWd,
+      avgWeekend: safeAvgWe,
+      cappedOverYear: false,
+    };
+  }
+
+  if (achieved) {
+    return {
+      hasBudget: true,
+      hasAverage,
+      achieved: true,
+      gapToBudget: 0,
+      surplus,
+      daysNeeded: 0,
+      weekdayNeeded: 0,
+      weekendNeeded: 0,
+      sisaHari,
+      achievableInMonth: true,
+      dailyTargetRemaining: 0,
+      avgWeekday: safeAvgWd,
+      avgWeekend: safeAvgWe,
+      cappedOverYear: false,
+    };
+  }
+
+  if (!hasAverage) {
+    return {
+      hasBudget: true,
+      hasAverage: false,
+      achieved: false,
+      gapToBudget,
+      surplus: 0,
+      daysNeeded: null,
+      weekdayNeeded: 0,
+      weekendNeeded: 0,
+      sisaHari,
+      achievableInMonth: false,
+      dailyTargetRemaining,
+      avgWeekday: safeAvgWd,
+      avgWeekend: safeAvgWe,
+      cappedOverYear: false,
+    };
+  }
+
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec((refDateISO ?? '').trim());
+  const baseDate = match
+    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    : new Date();
+
+  let accumulated = 0;
+  let daysNeeded = 0;
+  let weekdayNeeded = 0;
+  let weekendNeeded = 0;
+  const maxDays = 365;
+
+  while (accumulated < gapToBudget && daysNeeded < maxDays) {
+    daysNeeded += 1;
+    const nextDt = new Date(
+      baseDate.getFullYear(),
+      baseDate.getMonth(),
+      baseDate.getDate() + daysNeeded,
+    );
+    const dow = nextDt.getDay();
+    const isWeekend = dow === 0 || dow === 6;
+    const dailyRev = isWeekend
+      ? safeAvgWe > 0
+        ? safeAvgWe
+        : safeAvgWd
+      : safeAvgWd > 0
+        ? safeAvgWd
+        : safeAvgWe;
+    accumulated += dailyRev;
+    if (isWeekend) weekendNeeded += 1;
+    else weekdayNeeded += 1;
+  }
+
+  const cappedOverYear = accumulated < gapToBudget;
+  return {
+    hasBudget: true,
+    hasAverage: true,
+    achieved: false,
+    gapToBudget,
+    surplus: 0,
+    daysNeeded,
+    weekdayNeeded,
+    weekendNeeded,
+    sisaHari,
+    achievableInMonth: !cappedOverYear && daysNeeded <= sisaHari,
+    dailyTargetRemaining,
+    avgWeekday: safeAvgWd,
+    avgWeekend: safeAvgWe,
+    cappedOverYear,
+  };
+}
+
 export function computeAnalytics(
   allRecords: SubmissionRecord[],
   selectedOutlet: string = 'ALL',
@@ -1416,6 +1560,7 @@ export function computeOutletPeriodData(
     totalCover: number;
     discCeo: number;
     discInvestor: number;
+    investorByName: Map<string, number>;
     discMega: number;
     discDBS: number;
     discMember: number;
@@ -1455,6 +1600,7 @@ export function computeOutletPeriodData(
     totalCover: 0,
     discCeo: 0,
     discInvestor: 0,
+    investorByName: new Map<string, number>(),
     discMega: 0,
     discDBS: 0,
     discMember: 0,
@@ -1546,6 +1692,19 @@ export function computeOutletPeriodData(
       acc.totalCover += totCover;
       acc.discCeo += discBreakdown.ceo;
       acc.discInvestor += discBreakdown.investor;
+      for (const invItem of discBreakdown.investorItems) {
+        if (invItem.amount > 0 || invItem.lunch > 0 || invItem.closing > 0) {
+          const normKey = invItem.name.trim().replace(/\s+/g, ' ').toLowerCase();
+          const existingKey = Array.from(acc.investorByName.keys()).find(
+            (k) => k.trim().replace(/\s+/g, ' ').toLowerCase() === normKey,
+          );
+          const mapKey = existingKey ?? invItem.name;
+          acc.investorByName.set(
+            mapKey,
+            (acc.investorByName.get(mapKey) ?? 0) + invItem.amount,
+          );
+        }
+      }
       acc.discMega += discBreakdown.mega;
       acc.discDBS += discBreakdown.dbs;
       acc.discMember += discBreakdown.justusMember;
@@ -1663,6 +1822,9 @@ export function computeOutletPeriodData(
       resolvedSatisfaction +
       acc.discBank +
       acc.discBackup;
+    const investorBreakdown = Array.from(acc.investorByName.entries()).map(
+      ([label, amount]) => ({ name: label, amount }),
+    );
     const bankBreakdown = Array.from(acc.bankByName.entries()).map(
       ([label, info]) => ({ name: label, amount: info.amount, cover: info.cover }),
     );
@@ -1715,6 +1877,7 @@ export function computeOutletPeriodData(
       avgCheck,
       discCeo: acc.discCeo,
       discInvestor: acc.discInvestor,
+      investorBreakdown,
       discMega: acc.discMega,
       discDBS: acc.discDBS,
       discMember: acc.discMember,

@@ -33,6 +33,7 @@ import type { SubmissionRecord } from '../types/report';
 import {
   REPORT_FILTER_EVENT,
   computeAnalytics,
+  computeDaysRemainingToAchieve,
   computeOutletPeriodData,
   formatDateRangeLabelID,
   formatRupiah,
@@ -74,11 +75,11 @@ import {
   copyReservasiImageToClipboard,
   downloadHtmlFile,
   exportReservasiRecapImageAndShare,
-  exportReservasiTomorrowHtmlAndShare,
+  exportReservasiTomorrowImageAndShare,
   loadReservasiShowPhonePref,
   saveReservasiShowPhonePref,
   type ReservasiImageExportResult,
-  type ReservasiTomorrowHtmlExportResult,
+  type ReservasiTomorrowImageExportResult,
 } from '../utils/reservasiImageExport';
 import { ReservasiAiUploadModal } from './ReservasiAiUploadModal';
 import { DashboardMenuAndLostFoundSection } from './DashboardMenuAndLostFoundSection';
@@ -157,13 +158,14 @@ export function AnalyticsDashboard({
   const [copiedWaReservasi, setCopiedWaReservasi] = useState(false);
   const [copiedWaTomorrow, setCopiedWaTomorrow] = useState(false);
   const [copiedHtmlImg, setCopiedHtmlImg] = useState(false);
+  const [copiedTomorrowImg, setCopiedTomorrowImg] = useState(false);
   const [showReservasiPhone, setShowReservasiPhone] = useState<boolean>(() =>
     loadReservasiShowPhonePref(),
   );
   const [htmlImageExport, setHtmlImageExport] =
     useState<ReservasiImageExportResult | null>(null);
   const [tomorrowHtmlExport, setTomorrowHtmlExport] =
-    useState<ReservasiTomorrowHtmlExportResult | null>(null);
+    useState<ReservasiTomorrowImageExportResult | null>(null);
   const [showAiReservasiModal, setShowAiReservasiModal] = useState(false);
   const [resNowMs, setResNowMs] = useState<number>(() => Date.now());
   const [reservasiDayOffset, setReservasiDayOffset] = useState<number>(0);
@@ -299,6 +301,8 @@ export function AnalyticsDashboard({
     let totalMtdCover = 0;
     let totalForecastProjected = 0;
     let totalForecastRemaining = 0;
+    let totalAvgWeekday = 0;
+    let totalAvgWeekend = 0;
     let sisaHari = 0;
     for (const card of outletBudgetCards) {
       totalMtdRev += card.mtdRev;
@@ -306,18 +310,31 @@ export function AnalyticsDashboard({
       totalMtdCover += card.totalCover;
       totalForecastProjected += card.forecastProjected;
       totalForecastRemaining += card.forecastRemaining;
+      totalAvgWeekday += card.avgWeekday;
+      totalAvgWeekend += card.avgWeekend;
       sisaHari = card.sisaHari;
     }
+    const daysRemainingAchieve = computeDaysRemainingToAchieve({
+      mtdRev: totalMtdRev,
+      mtdBudget: totalMtdBudget,
+      avgWeekday: totalAvgWeekday,
+      avgWeekend: totalAvgWeekend,
+      refDateISO: summary.effectiveTodayISO,
+      sisaHari,
+    });
     return {
       totalMtdRev,
       totalMtdBudget,
       totalMtdCover,
       totalForecastProjected,
       totalForecastRemaining,
+      totalAvgWeekday,
+      totalAvgWeekend,
       sisaHari,
       totalVariance: totalMtdRev - totalMtdBudget,
+      daysRemainingAchieve,
     };
-  }, [outletBudgetCards]);
+  }, [outletBudgetCards, summary.effectiveTodayISO]);
 
   const activeOutletLabel =
     selectedOutlet === 'ALL' ? 'Semua Outlet' : selectedOutlet;
@@ -742,7 +759,7 @@ export function AnalyticsDashboard({
         </div>
 
         {/* Summary Total Strip */}
-        <div className="mb-4 grid grid-cols-2 gap-3 border-y border-slate-200/80 py-3 sm:grid-cols-3 lg:grid-cols-5">
+        <div className="mb-4 grid grid-cols-2 gap-3 border-y border-slate-200/80 py-3 sm:grid-cols-3 lg:grid-cols-6">
           <div className="flex flex-col justify-between">
             <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
               Total MTD Revenue
@@ -789,12 +806,47 @@ export function AnalyticsDashboard({
                 : formatVarianceRupiah(cardTotals.totalVariance)}
             </span>
           </div>
-          <div className="col-span-2 flex flex-col justify-between sm:col-span-1">
+          <div className="flex flex-col justify-between">
             <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
               Forecast Revenue ({cardTotals.sisaHari} Hari Sisa)
             </span>
             <span className="mt-0.5 font-mono text-base font-extrabold text-[#D97706] tabular-nums sm:text-lg">
               {formatRupiah(summary.mtdForecastRevenue)}
+            </span>
+          </div>
+          <div className="flex flex-col justify-between">
+            <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+              Day Remaining to Achieved
+            </span>
+            <span
+              className={`mt-0.5 font-mono text-base font-extrabold tabular-nums sm:text-lg ${
+                !cardTotals.daysRemainingAchieve.hasBudget ||
+                cardTotals.daysRemainingAchieve.daysNeeded === null
+                  ? 'text-slate-500'
+                  : cardTotals.daysRemainingAchieve.achieved ||
+                      cardTotals.daysRemainingAchieve.achievableInMonth
+                    ? 'text-[#16A34A]'
+                    : 'text-[#DC2626]'
+              }`}
+            >
+              {!cardTotals.daysRemainingAchieve.hasBudget
+                ? '-'
+                : cardTotals.daysRemainingAchieve.achieved
+                  ? 'Tercapai'
+                  : cardTotals.daysRemainingAchieve.daysNeeded === null
+                    ? '-'
+                    : cardTotals.daysRemainingAchieve.cappedOverYear
+                      ? '>365 Hari'
+                      : `${cardTotals.daysRemainingAchieve.daysNeeded} Hari`}
+            </span>
+            <span className="mt-0.5 font-mono text-[10px] font-medium text-slate-500 tabular-nums">
+              {!cardTotals.daysRemainingAchieve.hasBudget
+                ? 'Budget belum diatur'
+                : cardTotals.daysRemainingAchieve.achieved
+                  ? `Surplus +${formatRupiah(cardTotals.daysRemainingAchieve.surplus)}`
+                  : cardTotals.daysRemainingAchieve.daysNeeded !== null
+                    ? `${cardTotals.daysRemainingAchieve.weekdayNeeded} WD + ${cardTotals.daysRemainingAchieve.weekendNeeded} WE`
+                    : 'Belum ada rata-rata WD/WE'}
             </span>
           </div>
         </div>
@@ -926,6 +978,62 @@ export function AnalyticsDashboard({
                     MTD + sisa {item.sisaHari} hari (+{formatRupiah(item.forecastRemaining)})
                   </div>
                 </div>
+
+                {/* DAY REMAINING TO BE ACHIEVED REVENUE */}
+                {(() => {
+                  const achieve = computeDaysRemainingToAchieve({
+                    mtdRev,
+                    mtdBudget,
+                    avgWeekday: item.avgWeekday,
+                    avgWeekend: item.avgWeekend,
+                    refDateISO: summary.effectiveTodayISO,
+                    sisaHari: item.sisaHari,
+                  });
+                  const valueColor =
+                    !achieve.hasBudget || achieve.daysNeeded === null
+                      ? 'text-slate-500'
+                      : achieve.achieved || achieve.achievableInMonth
+                        ? 'text-[#16A34A]'
+                        : 'text-[#DC2626]';
+                  return (
+                    <div className="mt-3 border-t border-slate-200/80 pt-3">
+                      <div className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+                        DAY REMAINING TO BE ACHIEVED REVENUE
+                      </div>
+                      <div
+                        className={`font-mono text-[22px] leading-tight font-extrabold tabular-nums ${valueColor}`}
+                      >
+                        {!achieve.hasBudget
+                          ? '-'
+                          : achieve.achieved
+                            ? 'Tercapai'
+                            : achieve.daysNeeded === null
+                              ? '-'
+                              : achieve.cappedOverYear
+                                ? '>365 Hari'
+                                : `${achieve.daysNeeded} Hari`}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px] font-medium text-slate-500 tabular-nums">
+                        {!achieve.hasBudget
+                          ? 'MTD Budget belum diatur'
+                          : achieve.achieved
+                            ? `Surplus +${formatRupiah(achieve.surplus)} dari MTD Budget`
+                            : achieve.daysNeeded === null
+                              ? 'Belum ada rata-rata revenue WD/WE'
+                              : `Est. ${achieve.weekdayNeeded} WD + ${achieve.weekendNeeded} WE · Gap ${formatRupiah(achieve.gapToBudget)}`}
+                      </div>
+                      {achieve.hasBudget && !achieve.achieved && (
+                        <div className="mt-0.5 font-mono text-[11px] font-medium text-slate-400 tabular-nums">
+                          {achieve.sisaHari > 0
+                            ? `Target/hari sisa: ${formatRupiah(achieve.dailyTargetRemaining)} · `
+                            : ''}
+                          Avg WD {formatRupiah(achieve.avgWeekday)} / WE{' '}
+                          {formatRupiah(achieve.avgWeekend)}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             );
           })}
@@ -1471,7 +1579,7 @@ export function AnalyticsDashboard({
             <button
               type="button"
               onClick={() => {
-                const res = exportReservasiTomorrowHtmlAndShare({
+                const res = exportReservasiTomorrowImageAndShare({
                   tomorrowISO: reservasiDashboardData.tomorrowISO,
                   tomorrowList: reservasiDashboardData.tomorrowList,
                   selectedOutlet,
@@ -1481,11 +1589,11 @@ export function AnalyticsDashboard({
                 setCopiedWaTomorrow(true);
                 window.setTimeout(() => setCopiedWaTomorrow(false), 2500);
               }}
-              title="Download HTML Reservasi Tomorrow yang digabung dengan Template Copy WA Tomorrow & otomatis menyalin teks WA"
+              title="Download Gambar PNG Reservasi Tomorrow & HTML (berisi gambar + Template Copy WA Tomorrow), serta otomatis menyalin teks WA"
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-extrabold text-amber-900 transition-colors hover:bg-amber-100 whitespace-nowrap shrink-0"
             >
-              <FileCode2 className="h-3.5 w-3.5" />
-              HTML Tomorrow &amp; WA
+              <ImageDown className="h-3.5 w-3.5" />
+              HTML Gambar Tomorrow &amp; WA
             </button>
             <button
               type="button"
@@ -1521,7 +1629,7 @@ export function AnalyticsDashboard({
             <div className="flex items-center gap-2 font-semibold">
               <CheckCircle2 className="h-4 w-4 shrink-0 text-amber-600" />
               <span>
-                HTML Reservasi Tomorrow (<b>{tomorrowHtmlExport.fileName}</b>) berhasil di-download &amp; digabung dengan Template Copy WA Tomorrow (teks WA sudah otomatis tersalin).
+                Gambar Reservasi Tomorrow (<b>{tomorrowHtmlExport.fileName}</b>) berhasil di-download &amp; digabung dengan Template Copy WA Tomorrow (teks WA sudah otomatis tersalin).
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1552,16 +1660,44 @@ export function AnalyticsDashboard({
               </button>
               <button
                 type="button"
+                onClick={async () => {
+                  const ok = await copyReservasiImageToClipboard(
+                    tomorrowHtmlExport.dataUrl,
+                  );
+                  if (ok) {
+                    setCopiedTomorrowImg(true);
+                    window.setTimeout(() => setCopiedTomorrowImg(false), 2500);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-bold text-[#1E2A8A] hover:bg-indigo-50"
+              >
+                {copiedTomorrowImg ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                {copiedTomorrowImg ? 'Gambar Tersalin' : 'Copy Gambar'}
+              </button>
+              <a
+                href={tomorrowHtmlExport.dataUrl}
+                download={tomorrowHtmlExport.fileName}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-bold text-[#1E2A8A] hover:bg-indigo-50"
+              >
+                <ImageDown className="h-3.5 w-3.5" />
+                Download Ulang Gambar
+              </a>
+              <button
+                type="button"
                 onClick={() =>
                   downloadHtmlFile(
                     tomorrowHtmlExport.htmlContent,
-                    tomorrowHtmlExport.fileName,
+                    tomorrowHtmlExport.htmlFileName,
                   )
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1.5 text-xs font-bold text-[#1E2A8A] hover:bg-indigo-50"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
               >
                 <FileCode2 className="h-3.5 w-3.5" />
-                Download Ulang HTML
+                Download HTML (Gambar + WA)
               </button>
               <button
                 type="button"

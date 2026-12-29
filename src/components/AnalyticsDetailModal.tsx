@@ -1026,6 +1026,8 @@ export function AnalyticsDetailModal({
               />
 
               {(() => {
+                const investorDiscountNames: string[] = [];
+                const seenInvestorLower = new Set<string>();
                 const bankDiscountNames: string[] = [];
                 const seenBankLower = new Set<string>();
                 const customDiscountNames: string[] = [];
@@ -1033,6 +1035,13 @@ export function AnalyticsDetailModal({
                 const normalizeKey = (val: string) =>
                   val.trim().replace(/\s+/g, ' ').toLowerCase();
                 for (const card of outletPeriodData.cards) {
+                  for (const invItem of card.investorBreakdown) {
+                    const key = normalizeKey(invItem.name);
+                    if (!seenInvestorLower.has(key)) {
+                      seenInvestorLower.add(key);
+                      investorDiscountNames.push(invItem.name);
+                    }
+                  }
                   for (const bItem of card.bankBreakdown) {
                     const key = normalizeKey(bItem.name);
                     if (!seenBankLower.has(key)) {
@@ -1065,7 +1074,9 @@ export function AnalyticsDetailModal({
                       columns={[
                         'OUTLET',
                         'CEO',
-                        'INVESTOR',
+                        ...(investorDiscountNames.length > 0
+                          ? investorDiscountNames.map((n) => `INVESTOR · ${n.toUpperCase()}`)
+                          : ['INVESTOR']),
                         'BANK MEGA',
                         'DBS',
                         'MEMBERSHIP',
@@ -1079,7 +1090,13 @@ export function AnalyticsDetailModal({
                         cells: [
                           { text: row.name },
                           { text: formatRupiah(row.discCeo) },
-                          { text: formatRupiah(row.discInvestor) },
+                          ...(investorDiscountNames.length > 0
+                            ? investorDiscountNames.map((invName) => ({
+                                text: formatRupiah(
+                                  findCustomAmount(row.investorBreakdown, invName),
+                                ),
+                              }))
+                            : [{ text: formatRupiah(row.discInvestor) }]),
                           { text: formatRupiah(row.discMega) },
                           { text: formatRupiah(row.discDBS) },
                           { text: formatRupiah(row.discMember) },
@@ -1099,7 +1116,17 @@ export function AnalyticsDetailModal({
                       totalRow={[
                         { text: 'TOTAL' },
                         { text: formatRupiah(outletPeriodData.totals.totalDiscCeo) },
-                        { text: formatRupiah(outletPeriodData.totals.totalDiscInvestor) },
+                        ...(investorDiscountNames.length > 0
+                          ? investorDiscountNames.map((invName) => ({
+                              text: formatRupiah(
+                                outletPeriodData.cards.reduce(
+                                  (sum, c) =>
+                                    sum + findCustomAmount(c.investorBreakdown, invName),
+                                  0,
+                                ),
+                              ),
+                            }))
+                          : [{ text: formatRupiah(outletPeriodData.totals.totalDiscInvestor) }]),
                         { text: formatRupiah(outletPeriodData.totals.totalDiscMega) },
                         { text: formatRupiah(outletPeriodData.totals.totalDiscDBS) },
                         { text: formatRupiah(outletPeriodData.totals.totalDiscMember) },
@@ -1126,6 +1153,34 @@ export function AnalyticsDetailModal({
                         },
                       ]}
                     />
+
+                    {investorDiscountNames.length > 0 && (
+                      <ModalCategoryTable
+                        title={`RINCIAN DISCOUNT INVESTOR · ${pTag}`}
+                        columns={['OUTLET', 'NAMA INVESTOR', 'NOMINAL']}
+                        rows={outletPeriodData.cards.flatMap((row) =>
+                          row.investorBreakdown.map((item, iIdx) => ({
+                            key: `disc-inv-${period}-${row.name}-${iIdx}-${item.name}`,
+                            cells: [
+                              { text: row.name },
+                              { text: item.name },
+                              {
+                                text: formatRupiah(item.amount),
+                                className: 'font-bold text-[#DC2626]',
+                              },
+                            ],
+                          })),
+                        )}
+                        totalRow={[
+                          { text: 'TOTAL DISCOUNT INVESTOR' },
+                          { text: '-' },
+                          {
+                            text: formatRupiah(outletPeriodData.totals.totalDiscInvestor),
+                            className: 'text-[#DC2626]',
+                          },
+                        ]}
+                      />
+                    )}
 
                     {bankDiscountNames.length > 0 && (
                       <ModalCategoryTable

@@ -4569,22 +4569,45 @@ export function ReportView({
                       Rp {dailyReportDetail.discCeo.toLocaleString('id-ID')}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200 py-2.5 text-sm text-slate-600">
-                    <span className="flex flex-wrap items-center gap-2">
-                      <Users className="h-3.5 w-3.5 text-[#3B5BDB]" />
-                      <span>Investor</span>
-                      {dailyReportDetail.investorItems.length > 0 && (
-                        <span className="rounded-full bg-[#EEF2FF] px-2 py-0.5 text-[10px] font-bold text-[#1E2A8A]">
-                          {dailyReportDetail.investorItems
-                            .map((inv) => inv.name)
-                            .join(', ')}
-                        </span>
+                  {dailyReportDetail.investorItems.length > 0 ? (
+                    <>
+                      {dailyReportDetail.investorItems.map((inv, invIdx) => (
+                        <div
+                          key={`investor-disc-summary-${invIdx}-${inv.name}`}
+                          className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200 py-2.5 text-sm text-slate-600"
+                        >
+                          <span className="flex flex-wrap items-center gap-2">
+                            <Users className="h-3.5 w-3.5 text-[#3B5BDB]" />
+                            <span>Investor</span>
+                            <span className="rounded-full bg-[#EEF2FF] px-2 py-0.5 text-[10px] font-bold text-[#1E2A8A]">
+                              {inv.name}
+                            </span>
+                          </span>
+                          <span className="font-mono font-bold text-[#DC2626] tabular-nums">
+                            Rp {inv.amount.toLocaleString('id-ID')}
+                          </span>
+                        </div>
+                      ))}
+                      {dailyReportDetail.investorItems.length > 1 && (
+                        <div className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200 bg-slate-50/70 px-2 py-1.5 text-xs font-semibold text-slate-600">
+                          <span>Total Discount Investor</span>
+                          <span className="font-mono font-bold text-[#DC2626] tabular-nums">
+                            Rp {dailyReportDetail.discInvestor.toLocaleString('id-ID')}
+                          </span>
+                        </div>
                       )}
-                    </span>
-                    <span className="font-mono font-bold text-[#DC2626] tabular-nums">
-                      Rp {dailyReportDetail.discInvestor.toLocaleString('id-ID')}
-                    </span>
-                  </div>
+                    </>
+                  ) : (
+                    <div className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200 py-2.5 text-sm text-slate-600">
+                      <span className="flex flex-wrap items-center gap-2">
+                        <Users className="h-3.5 w-3.5 text-[#3B5BDB]" />
+                        <span>Investor</span>
+                      </span>
+                      <span className="font-mono font-bold text-[#DC2626] tabular-nums">
+                        Rp {dailyReportDetail.discInvestor.toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between gap-4 border-b border-dashed border-slate-200 py-2.5 text-sm text-slate-600">
                     <span className="flex items-center gap-2">
                       <Landmark className="h-3.5 w-3.5 text-[#3B5BDB]" />

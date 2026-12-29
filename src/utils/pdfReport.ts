@@ -1083,11 +1083,22 @@ function appendMenuSection(
       val.trim().replace(/\s+/g, ' ').toLowerCase();
     const bankCols: string[] = [];
     const seenBankKeys = new Set<string>();
+    const investorCols: string[] = [];
+    const seenInvestorKeys = new Set<string>();
     const backupCols: string[] = [];
     const seenBackupKeys = new Set<string>();
 
     for (const r of sortedDaily) {
       const bd = extractDailyRevenueDiscountBreakdown(r);
+      for (const inv of bd.investorItems) {
+        if (inv.amount > 0 || inv.lunch > 0 || inv.closing > 0) {
+          const k = normalizeKey(inv.name);
+          if (!seenInvestorKeys.has(k)) {
+            seenInvestorKeys.add(k);
+            investorCols.push(inv.name);
+          }
+        }
+      }
       for (const bk of bd.bankDiscounts) {
         if (
           bk.discClosing > 0 ||
@@ -1115,6 +1126,7 @@ function appendMenuSection(
 
     let totalCeo = 0;
     let totalInvestor = 0;
+    const totalInvestors = investorCols.map(() => 0);
     let totalJustus = 0;
     let totalDbs = 0;
     let totalMega = 0;
@@ -1140,6 +1152,12 @@ function appendMenuSection(
       totalSatisfaction += bd.satisfaction;
       grandTotalDisc += bd.total;
 
+      const investorMap = new Map<string, number>();
+      for (const inv of bd.investorItems) {
+        const k = normalizeKey(inv.name);
+        investorMap.set(k, (investorMap.get(k) ?? 0) + inv.amount);
+      }
+
       const bankMap = new Map<string, { amount: number; cover: number }>();
       for (const bk of bd.bankDiscounts) {
         const k = normalizeKey(bk.bankName);
@@ -1162,25 +1180,21 @@ function appendMenuSection(
             : formatRupiah(bd.ceo)
           : '-';
 
-      let investorCell = '-';
-      if (bd.investor > 0) {
-        if (bd.investorItems.length > 0) {
-          const detailLines = bd.investorItems.map((inv) =>
-            bd.investorItems.length > 1
-              ? `${inv.name}: ${formatRupiah(inv.amount)}`
-              : inv.name,
-          );
-          investorCell = `${formatRupiah(bd.investor)}\n${detailLines.join('\n')}`;
-        } else {
-          investorCell = formatRupiah(bd.investor);
-        }
-      }
-
       const row: Array<string | number> = [idx + 1, r.date || '-'];
       if (includeOutletCol) row.push(r.outlet || '-');
+      row.push(ceoCell);
+
+      if (investorCols.length > 0) {
+        investorCols.forEach((invName, ii) => {
+          const amt = investorMap.get(normalizeKey(invName)) ?? 0;
+          totalInvestors[ii] += amt;
+          row.push(amt > 0 ? formatRupiah(amt) : '-');
+        });
+      } else {
+        row.push(bd.investor > 0 ? formatRupiah(bd.investor) : '-');
+      }
+
       row.push(
-        ceoCell,
-        investorCell,
         bd.justusMember > 0 ? formatRupiah(bd.justusMember) : '-',
         bd.dbs > 0 ? formatRupiah(bd.dbs) : '-',
         bd.mega > 0 ? formatRupiah(bd.mega) : '-',
@@ -1222,7 +1236,13 @@ function appendMenuSection(
 
     const discHead = ['No', 'Tanggal'];
     if (includeOutletCol) discHead.push('Outlet');
-    discHead.push('CEO', 'Investor', 'Justus Member', 'DBS', 'Mega', 'Satisfaction');
+    discHead.push('CEO');
+    if (investorCols.length > 0) {
+      for (const invName of investorCols) discHead.push(`Investor · ${invName}`);
+    } else {
+      discHead.push('Investor');
+    }
+    discHead.push('Justus Member', 'DBS', 'Mega', 'Satisfaction');
     for (const bName of bankCols) discHead.push(bName);
     for (const dName of backupCols) discHead.push(dName);
     discHead.push('Total Discount');
@@ -1232,9 +1252,15 @@ function appendMenuSection(
       `${sortedDaily.length} Data`,
     ];
     if (includeOutletCol) discFoot.push('-');
+    discFoot.push(formatRupiah(totalCeo));
+    if (investorCols.length > 0) {
+      totalInvestors.forEach((amt) => {
+        discFoot.push(formatRupiah(amt));
+      });
+    } else {
+      discFoot.push(formatRupiah(totalInvestor));
+    }
     discFoot.push(
-      formatRupiah(totalCeo),
-      formatRupiah(totalInvestor),
       formatRupiah(totalJustus),
       formatRupiah(totalDbs),
       formatRupiah(totalMega),
