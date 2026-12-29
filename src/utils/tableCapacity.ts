@@ -84,6 +84,8 @@ export interface FloorElement {
   width?: number;
   /** Height/thickness in pixels on canvas */
   height?: number;
+  /** Curve offset in pixels for line elements (-120..120; 0 = straight) */
+  curve?: number;
   /** Rotation in degrees (0-359) */
   rotation?: number;
 }
@@ -100,6 +102,8 @@ export interface TableConfig {
   x?: number;
   /** Vertical position inside area floor plan (0-100%) */
   y?: number;
+  /** Table rotation in degrees (0-359) */
+  rotation?: number;
 }
 
 export interface TableCapacityPayload {
@@ -204,6 +208,11 @@ export function createFloorElement(
     y: clampElementCoord(overrides?.y ?? (type === 'line' ? 50 : 14)),
     width: overrides?.width ?? meta.defaultWidth,
     height: overrides?.height ?? meta.defaultHeight,
+    ...(type === 'line'
+      ? {
+          curve: Math.max(-120, Math.min(120, Math.round(Number(overrides?.curve) || 0))),
+        }
+      : {}),
     rotation: ((Number(overrides?.rotation) || 0) % 360 + 360) % 360,
   };
 }
@@ -227,6 +236,7 @@ function sanitizeFloorElements(raw: unknown): FloorElement[] {
     const widthRaw = Number(obj.width);
     const heightRaw = Number(obj.height);
     const rotRaw = Number(obj.rotation);
+    const curveRaw = Number(obj.curve);
     out.push({
       id,
       type,
@@ -238,11 +248,18 @@ function sanitizeFloorElements(raw: unknown): FloorElement[] {
       x: clampElementCoord(Number(obj.x) || 50),
       y: clampElementCoord(Number(obj.y) || 50),
       width: Number.isFinite(widthRaw)
-        ? Math.max(24, Math.min(480, Math.round(widthRaw)))
+        ? Math.max(24, Math.min(560, Math.round(widthRaw)))
         : meta.defaultWidth,
       height: Number.isFinite(heightRaw)
         ? Math.max(2, Math.min(120, Math.round(heightRaw)))
         : meta.defaultHeight,
+      ...(type === 'line'
+        ? {
+            curve: Number.isFinite(curveRaw)
+              ? Math.max(-120, Math.min(120, Math.round(curveRaw)))
+              : 0,
+          }
+        : {}),
       rotation: Number.isFinite(rotRaw) ? ((Math.round(rotRaw) % 360) + 360) % 360 : 0,
     });
   }
@@ -288,6 +305,13 @@ function normalizeOptionalCoord(raw: unknown): number | undefined {
   return undefined;
 }
 
+function normalizeOptionalRotation(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return undefined;
+  return ((Math.round(n) % 360) + 360) % 360;
+}
+
 export function getTableConfig(
   payload: TableCapacityPayload,
   tableName: string,
@@ -297,6 +321,7 @@ export function getTableConfig(
   const shape = normalizeTableShape(saved?.shape, tableName);
   const x = normalizeOptionalCoord(saved?.x);
   const y = normalizeOptionalCoord(saved?.y);
+  const rotation = normalizeOptionalRotation(saved?.rotation);
   const sofaSeats = normalizeOptionalNonNegativeInt(saved?.sofaSeats);
   const chairSeats = normalizeOptionalNonNegativeInt(saved?.chairSeats);
   return {
@@ -307,6 +332,7 @@ export function getTableConfig(
     ...(chairSeats !== undefined ? { chairSeats } : {}),
     ...(x !== undefined ? { x } : {}),
     ...(y !== undefined ? { y } : {}),
+    ...(rotation !== undefined ? { rotation } : {}),
   };
 }
 
@@ -401,6 +427,7 @@ export function loadTableCapacity(outlet?: string): TableCapacityPayload {
         }
         const x = normalizeOptionalCoord(rawCfg.x);
         const y = normalizeOptionalCoord(rawCfg.y);
+        const rotation = normalizeOptionalRotation(rawCfg.rotation);
         const sofaSeats = normalizeOptionalNonNegativeInt(rawCfg.sofaSeats);
         const chairSeats = normalizeOptionalNonNegativeInt(rawCfg.chairSeats);
         cleanConfigs[k] = {
@@ -411,6 +438,7 @@ export function loadTableCapacity(outlet?: string): TableCapacityPayload {
           ...(chairSeats !== undefined ? { chairSeats } : {}),
           ...(x !== undefined ? { x } : {}),
           ...(y !== undefined ? { y } : {}),
+          ...(rotation !== undefined ? { rotation } : {}),
         };
       }
     }
@@ -465,6 +493,7 @@ export function saveTableCapacity(
     const area = normalizeTableArea(cfg?.area);
     const x = normalizeOptionalCoord(cfg?.x);
     const y = normalizeOptionalCoord(cfg?.y);
+    const rotation = normalizeOptionalRotation(cfg?.rotation);
     const sofaSeats =
       shape === 'sofa' ? normalizeOptionalNonNegativeInt(cfg?.sofaSeats) : undefined;
     const chairSeats =
@@ -481,6 +510,7 @@ export function saveTableCapacity(
         ...(chairSeats !== undefined ? { chairSeats } : {}),
         ...(x !== undefined ? { x } : {}),
         ...(y !== undefined ? { y } : {}),
+        ...(rotation !== undefined ? { rotation } : {}),
       };
     }
   }

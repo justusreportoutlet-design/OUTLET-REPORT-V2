@@ -122,6 +122,7 @@ export function RegionalControlView({
         chairSeats?: number;
         x?: number;
         y?: number;
+        rotation?: number;
       }
     >
   >({});
@@ -211,6 +212,7 @@ export function RegionalControlView({
         chairSeats?: number;
         x?: number;
         y?: number;
+        rotation?: number;
       }
     > = {};
     for (const t of VALID_RESERVASI_TABLES) {
@@ -223,6 +225,7 @@ export function RegionalControlView({
         ...(cfg.chairSeats !== undefined ? { chairSeats: cfg.chairSeats } : {}),
         ...(cfg.x !== undefined ? { x: cfg.x } : {}),
         ...(cfg.y !== undefined ? { y: cfg.y } : {}),
+        ...(cfg.rotation !== undefined ? { rotation: cfg.rotation } : {}),
       };
     }
     setCapacityDraft(next);
@@ -418,6 +421,7 @@ export function RegionalControlView({
           : {}),
         ...(entry?.x !== undefined ? { x: entry.x } : {}),
         ...(entry?.y !== undefined ? { y: entry.y } : {}),
+        ...(entry?.rotation !== undefined ? { rotation: entry.rotation } : {}),
       };
     }
     return { numericMap, configMap };
@@ -435,6 +439,23 @@ export function RegionalControlView({
       return {
         ...prev,
         [tableName]: { ...cur, x, y },
+      };
+    });
+  };
+
+  const handleRotateTable = (tableName: string, rotation: number) => {
+    const normalized = ((Math.round(rotation) % 360) + 360) % 360;
+    setCapacityDraft((prev) => {
+      const cur = prev[tableName] ?? {
+        capacity: '',
+        shape: tableName.toLowerCase().includes('vip')
+          ? ('long' as TableShape)
+          : ('square' as TableShape),
+        area: 'Lantai 1' as TableArea,
+      };
+      return {
+        ...prev,
+        [tableName]: { ...cur, rotation: normalized },
       };
     });
   };
@@ -480,6 +501,7 @@ export function RegionalControlView({
       y: found.y + 4,
       width: found.width,
       height: found.height,
+      curve: found.curve,
       rotation: found.rotation,
     });
     setElementsDraft((prev) => [...prev, copy]);
@@ -1473,7 +1495,7 @@ export function RegionalControlView({
                       <input
                         type="number"
                         min={isLine ? 40 : isPlant ? 26 : 52}
-                        max={isLine ? 480 : isPlant ? 72 : 220}
+                        max={isLine ? 560 : isPlant ? 72 : 220}
                         step={4}
                         value={activeEl.width ?? 80}
                         onChange={(e) =>
@@ -1481,7 +1503,7 @@ export function RegionalControlView({
                             width: Math.max(
                               isLine ? 40 : isPlant ? 26 : 52,
                               Math.min(
-                                isLine ? 480 : isPlant ? 72 : 220,
+                                isLine ? 560 : isPlant ? 72 : 220,
                                 Number(e.target.value) || 60,
                               ),
                             ),
@@ -1492,26 +1514,62 @@ export function RegionalControlView({
                     </div>
 
                     {isLine && (
-                      <div className="w-24">
-                        <label className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
-                          Tebal (px)
-                        </label>
-                        <input
-                          type="number"
-                          min={2}
-                          max={20}
-                          value={activeEl.height ?? 4}
-                          onChange={(e) =>
-                            handleUpdateElement(activeEl.id, {
-                              height: Math.max(
-                                2,
-                                Math.min(20, Number(e.target.value) || 4),
-                              ),
-                            })
-                          }
-                          className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
-                        />
-                      </div>
+                      <>
+                        <div className="w-24">
+                          <label className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                            Tebal (px)
+                          </label>
+                          <input
+                            type="number"
+                            min={2}
+                            max={20}
+                            value={activeEl.height ?? 4}
+                            onChange={(e) =>
+                              handleUpdateElement(activeEl.id, {
+                                height: Math.max(
+                                  2,
+                                  Math.min(20, Number(e.target.value) || 4),
+                                ),
+                              })
+                            }
+                            className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                          />
+                        </div>
+
+                        <div className="min-w-[165px]">
+                          <div className="mb-1 flex items-center justify-between gap-2">
+                            <label className="text-[10px] font-bold text-[#6C3BFF] uppercase">
+                              Lengkung ({activeEl.curve ?? 0}px)
+                            </label>
+                            {(activeEl.curve ?? 0) !== 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateElement(activeEl.id, { curve: 0 })
+                                }
+                                className="text-[10px] font-bold text-slate-500 underline hover:text-slate-800"
+                              >
+                                Lurus
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex min-h-[36px] items-center gap-2 rounded-lg border border-indigo-200 bg-white px-2.5">
+                            <input
+                              type="range"
+                              min={-120}
+                              max={120}
+                              step={5}
+                              value={activeEl.curve ?? 0}
+                              onChange={(e) =>
+                                handleUpdateElement(activeEl.id, {
+                                  curve: Number(e.target.value) || 0,
+                                })
+                              }
+                              className="w-full accent-[#6C3BFF]"
+                            />
+                          </div>
+                        </div>
+                      </>
                     )}
 
                     <div>
@@ -1782,6 +1840,41 @@ export function RegionalControlView({
                       ))}
                     </select>
                   </div>
+
+                  <div>
+                    <span className="mb-1 block text-[10px] font-bold text-slate-500 uppercase">
+                      Rotasi ({activeDraft.rotation ?? 0}°)
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {[0, 45, 90, 135, 180].map((deg) => (
+                        <button
+                          key={`tbl-rot-${deg}`}
+                          type="button"
+                          onClick={() => handleRotateTable(activeLayoutTable, deg)}
+                          className={`min-h-[36px] rounded-lg border px-2 py-1 font-mono text-[11px] font-bold ${
+                            (activeDraft.rotation ?? 0) === deg
+                              ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {deg}°
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        title="Putar meja +15°"
+                        onClick={() =>
+                          handleRotateTable(
+                            activeLayoutTable,
+                            ((activeDraft.rotation ?? 0) + 15) % 360,
+                          )
+                        }
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                      >
+                        <RotateCw className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
                 );
               })()}
@@ -1804,9 +1897,10 @@ export function RegionalControlView({
                     shape,
                     sofaSeats: entry?.sofaSeats,
                     chairSeats: entry?.chairSeats,
+                    rotation: entry?.rotation,
                     x: entry?.x,
                     y: entry?.y,
-                    titleText: `${t} · ${cap} pax${shape === 'sofa' ? ` (Sofa+Kursi)` : ''} · Klik untuk edit, geser untuk pindah posisi`,
+                    titleText: `${t} · ${cap} pax${shape === 'sofa' ? ` (Sofa+Kursi)` : ''} · Klik untuk edit/putar, geser untuk pindah posisi`,
                   };
                 });
                 const areaElements = elementsDraft.filter(
@@ -1832,7 +1926,9 @@ export function RegionalControlView({
                     activeTableName={activeLayoutTable}
                     activeElementId={activeElementId}
                     onMoveTable={handleMoveTable}
+                    onRotateTable={handleRotateTable}
                     onMoveElement={handleMoveElement}
+                    onUpdateElement={handleUpdateElement}
                     onActiveTableChange={setActiveLayoutTable}
                     onActiveElementChange={setActiveElementId}
                   />
