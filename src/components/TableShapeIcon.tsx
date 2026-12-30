@@ -6,7 +6,7 @@ interface TableShapeIconProps {
   capacity: number;
   sofaSeats?: number;
   chairSeats?: number;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg' | 'xl';
   tone?: 'default' | 'selected' | 'blocked' | 'locked' | 'vip';
 }
 
@@ -157,9 +157,11 @@ export function TableShapeIcon({
   const dims =
     size === 'sm'
       ? 'h-9 w-9'
-      : size === 'lg'
-        ? 'h-16 w-22'
-        : 'h-12 w-16';
+      : size === 'xl'
+        ? 'h-20 w-28'
+        : size === 'lg'
+          ? 'h-16 w-22'
+          : 'h-12 w-16';
 
   const renderDefs = () => (
     <defs>

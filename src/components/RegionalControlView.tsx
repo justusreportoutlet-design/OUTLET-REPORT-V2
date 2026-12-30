@@ -20,6 +20,7 @@ import {
   RotateCw,
   Save,
   Shapes,
+  Tag,
   Target,
   Trash2,
   Users,
@@ -46,11 +47,13 @@ import {
   TABLE_AREA_OPTIONS,
   TABLE_CAPACITY_UPDATED_EVENT,
   TABLE_SHAPE_OPTIONS,
+  TABLE_SIZE_OPTIONS,
   clampCanvasHeight,
   createAreaSection,
   createDefaultAreaLayout,
   createFloorElement,
   createSectionPresetABC,
+  createSmokingNonSmokingSections,
   getAreaRoomPolygon,
   getDefaultTablePosition,
   getTableCapacitySummary,
@@ -67,6 +70,7 @@ import {
   type TableArea,
   type TableConfig,
   type TableShape,
+  type TableSize,
 } from '../utils/tableCapacity';
 import { TableFloorPlan } from './TableFloorPlan';
 import { TableShapeIcon } from './TableShapeIcon';
@@ -143,6 +147,7 @@ export function RegionalControlView({
         x?: number;
         y?: number;
         rotation?: number;
+        size?: TableSize;
       }
     >
   >({});
@@ -152,6 +157,7 @@ export function RegionalControlView({
   >({});
   const [activeElementId, setActiveElementId] = useState<string | null>(null);
   const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
+  const [mergeSourceArea, setMergeSourceArea] = useState<TableArea>('Area Smoking');
   const [capacityAreaFilter, setCapacityAreaFilter] = useState<
     'ALL' | TableArea
   >('ALL');
@@ -239,6 +245,7 @@ export function RegionalControlView({
         x?: number;
         y?: number;
         rotation?: number;
+        size?: TableSize;
       }
     > = {};
     for (const t of VALID_RESERVASI_TABLES) {
@@ -254,6 +261,7 @@ export function RegionalControlView({
         ...(cfg.x !== undefined ? { x: cfg.x } : {}),
         ...(cfg.y !== undefined ? { y: cfg.y } : {}),
         ...(cfg.rotation !== undefined ? { rotation: cfg.rotation } : {}),
+        ...(cfg.size !== undefined ? { size: cfg.size } : {}),
       };
     }
     setCapacityDraft(next);
@@ -456,6 +464,7 @@ export function RegionalControlView({
         ...(entry?.x !== undefined ? { x: entry.x } : {}),
         ...(entry?.y !== undefined ? { y: entry.y } : {}),
         ...(entry?.rotation !== undefined ? { rotation: entry.rotation } : {}),
+        ...(entry?.size !== undefined ? { size: entry.size } : {}),
       };
     }
     return { numericMap, configMap };
@@ -490,6 +499,22 @@ export function RegionalControlView({
       return {
         ...prev,
         [tableName]: { ...cur, rotation: normalized },
+      };
+    });
+  };
+
+  const handleSetTableSize = (tableName: string, size: TableSize) => {
+    setCapacityDraft((prev) => {
+      const cur = prev[tableName] ?? {
+        capacity: '',
+        shape: tableName.toLowerCase().includes('vip')
+          ? ('long' as TableShape)
+          : ('square' as TableShape),
+        area: 'Lantai 1' as TableArea,
+      };
+      return {
+        ...prev,
+        [tableName]: { ...cur, size },
       };
     });
   };
@@ -531,6 +556,7 @@ export function RegionalControlView({
     if (!found) return;
     const copy = createFloorElement(found.type, found.area, {
       label: found.label,
+      color: found.color,
       x: found.x + 4,
       y: found.y + 4,
       width: found.width,
@@ -590,6 +616,100 @@ export function RegionalControlView({
     setActiveSectionId(preset[0]?.id ?? null);
     setCapacityViewMode('layout');
     showNotice(`Section A, B, C diterapkan pada ${areaName}. Tarik label atau sudut section untuk menyesuaikan.`);
+  };
+
+  const handlePresetSmokingNonSmoking = (areaName: TableArea) => {
+    const preset = createSmokingNonSmokingSections();
+    updateAreaLayoutDraft(areaName, { sections: preset });
+    setActiveLayoutTable(null);
+    setActiveElementId(null);
+    setActiveSectionId(preset[0]?.id ?? null);
+    setCapacityViewMode('layout');
+    showNotice(
+      `Area Non Smoking & Smoking ditambahkan di ${areaName}. Geser atau ubah ukuran zona & tempel Label Area sesuai kebutuhan.`,
+    );
+  };
+
+  const handleMergeAreaIntoTarget = (
+    sourceArea: TableArea,
+    targetArea: TableArea,
+  ) => {
+    if (sourceArea === targetArea) {
+      showNotice('Pilih area sumber yang berbeda dari area tujuan.');
+      return;
+    }
+    let movedTables = 0;
+    setCapacityDraft((prev) => {
+      const next = { ...prev };
+      for (const t of VALID_RESERVASI_TABLES) {
+        const cur = next[t];
+        if (!cur) continue;
+        if (cur.area === sourceArea && (cur.shapeConfigured || cur.capacity)) {
+          movedTables += 1;
+          next[t] = {
+            ...cur,
+            area: targetArea,
+            x: Math.min(92, Math.max(8, Math.round((50 + ((cur.x ?? 50) - 50) * 0.45 + 22) * 10) / 10)),
+          };
+        }
+      }
+      return next;
+    });
+
+    let movedElements = 0;
+    const isSmokingSource = sourceArea === 'Area Smoking';
+    const ts = Date.now();
+    const labelTarget = createFloorElement('label', targetArea, {
+      id: `el_lbl_target_${ts}`,
+      label: isSmokingSource ? 'NON SMOKING AREA' : `${targetArea.toUpperCase()}`,
+      color: isSmokingSource ? 'emerald' : 'indigo',
+      x: 26,
+      y: 10,
+      width: 185,
+      height: 36,
+    });
+    const labelSource = createFloorElement('label', targetArea, {
+      id: `el_lbl_source_${ts + 1}`,
+      label: isSmokingSource ? 'SMOKING AREA' : `${sourceArea.toUpperCase()}`,
+      color: isSmokingSource ? 'amber' : 'sky',
+      x: 74,
+      y: 10,
+      width: 165,
+      height: 36,
+    });
+
+    setElementsDraft((prev) => {
+      const updated = prev.map((el) => {
+        if (el.area === sourceArea) {
+          movedElements += 1;
+          return { ...el, area: targetArea };
+        }
+        return el;
+      });
+      return [...updated, labelTarget, labelSource];
+    });
+
+    const sourceSections = areaLayoutsDraft[sourceArea]?.sections ?? [];
+    const targetSections = areaLayoutsDraft[targetArea]?.sections ?? [];
+    if (isSmokingSource && targetSections.length === 0) {
+      updateAreaLayoutDraft(targetArea, {
+        sections: createSmokingNonSmokingSections(),
+      });
+    } else if (sourceSections.length > 0) {
+      updateAreaLayoutDraft(targetArea, {
+        sections: [...targetSections, ...sourceSections],
+      });
+    }
+    if (sourceSections.length > 0) {
+      updateAreaLayoutDraft(sourceArea, { sections: [] });
+    }
+
+    setCapacityAreaFilter(targetArea);
+    setCapacityViewMode('layout');
+    setActiveElementId(labelSource.id);
+    showNotice(
+      `${sourceArea} digabung ke ${targetArea} (${movedTables} meja, ${movedElements} elemen dipindahkan) lengkap dengan label nama yang bisa digeser.`,
+    );
   };
 
   const handleAddSection = (areaName: TableArea) => {
@@ -1583,7 +1703,9 @@ export function RegionalControlView({
                             ? ClipboardCheck
                             : opt.type === 'plant'
                               ? Leaf
-                              : Minus;
+                              : opt.type === 'label'
+                                ? Tag
+                                : Minus;
                     const badgeCls =
                       opt.type === 'cashier'
                         ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
@@ -1593,7 +1715,9 @@ export function RegionalControlView({
                             ? 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
                             : opt.type === 'plant'
                               ? 'border-green-200 bg-green-50 text-green-800 hover:bg-green-100'
-                              : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100';
+                              : opt.type === 'label'
+                                ? 'border-indigo-300 bg-indigo-50 text-[#1E2A8A] hover:bg-indigo-100'
+                                : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100';
                     return (
                       <button
                         key={`add-el-${opt.type}`}
@@ -1671,6 +1795,14 @@ export function RegionalControlView({
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
+                          onClick={() => handlePresetSmokingNonSmoking(targetArea)}
+                          className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-extrabold text-white shadow-xs hover:bg-emerald-700"
+                        >
+                          <Tag className="h-3.5 w-3.5" />
+                          <span>Non Smoking + Smoking</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handlePresetSectionsABC(targetArea)}
                           className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#6C3BFF] px-2.5 py-1 text-[11px] font-extrabold text-white shadow-xs hover:bg-[#5B2BE8]"
                         >
@@ -1696,6 +1828,50 @@ export function RegionalControlView({
                           </button>
                         )}
                       </div>
+                    </div>
+
+                    {/* Gabung Area (contoh: gabungkan Area Smoking ke Lantai 1) */}
+                    <div className="flex flex-wrap items-center gap-2 border-t border-indigo-200/70 pt-2">
+                      <span className="text-[10px] font-extrabold tracking-wider text-[#1E2A8A] uppercase">
+                        Gabung Area:
+                      </span>
+                      <select
+                        value={
+                          mergeSourceArea === targetArea
+                            ? TABLE_AREA_OPTIONS.find((a) => a !== targetArea) ??
+                              'Area Smoking'
+                            : mergeSourceArea
+                        }
+                        onChange={(e) =>
+                          setMergeSourceArea(e.target.value as TableArea)
+                        }
+                        className="min-h-[32px] rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-800 outline-none focus:border-[#6C3BFF]"
+                      >
+                        {TABLE_AREA_OPTIONS.filter((a) => a !== targetArea).map(
+                          (a) => (
+                            <option key={`merge-src-${a}`} value={a}>
+                              {a}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const src =
+                            mergeSourceArea === targetArea
+                              ? TABLE_AREA_OPTIONS.find((a) => a !== targetArea) ??
+                                'Area Smoking'
+                              : mergeSourceArea;
+                          handleMergeAreaIntoTarget(src, targetArea);
+                        }}
+                        className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#1E2A8A] bg-white px-2.5 py-1 text-[11px] font-extrabold text-[#1E2A8A] hover:bg-[#1E2A8A] hover:text-white"
+                      >
+                        <span>Gabung ke {targetArea}</span>
+                      </button>
+                      <span className="text-[10px] font-medium text-slate-500">
+                        Meja, elemen &amp; label area otomatis disatukan dan dapat digeser bebas.
+                      </span>
                     </div>
 
                     {isCustomShape && (
@@ -1965,19 +2141,21 @@ export function RegionalControlView({
                           ? 'Tanaman'
                           : activeEl.type === 'line'
                             ? 'Garis'
-                            : activeEl.type === 'pos'
-                              ? 'POS'
-                              : activeEl.type}
+                            : activeEl.type === 'label'
+                              ? 'Label Area'
+                              : activeEl.type === 'pos'
+                                ? 'POS'
+                                : activeEl.type}
                       </strong>
                     </div>
 
-                    <div className="min-w-[140px]">
+                    <div className="min-w-[155px]">
                       <label className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
                         Label
                       </label>
                       <input
                         type="text"
-                        maxLength={32}
+                        maxLength={40}
                         value={activeEl.label ?? ''}
                         onChange={(e) =>
                           handleUpdateElement(activeEl.id, {
@@ -1988,6 +2166,65 @@ export function RegionalControlView({
                         className="min-h-[36px] w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
                       />
                     </div>
+
+                    {activeEl.type === 'label' && (
+                      <>
+                        <div>
+                          <span className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                            Preset Nama Area
+                          </span>
+                          <div className="flex flex-wrap gap-1">
+                            {[
+                              { text: 'NON SMOKING AREA', color: 'emerald' as SectionColor },
+                              { text: 'SMOKING AREA', color: 'amber' as SectionColor },
+                              { text: 'VIP AREA', color: 'violet' as SectionColor },
+                              { text: 'OUTDOOR', color: 'sky' as SectionColor },
+                              { text: 'LANTAI 1', color: 'indigo' as SectionColor },
+                              { text: 'LANTAI 2', color: 'rose' as SectionColor },
+                            ].map((p) => (
+                              <button
+                                key={p.text}
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateElement(activeEl.id, {
+                                    label: p.text,
+                                    color: p.color,
+                                  })
+                                }
+                                className="min-h-[32px] rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] font-extrabold text-slate-700 hover:border-[#6C3BFF] hover:bg-indigo-50"
+                              >
+                                {p.text}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                        <div>
+                          <span className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                            Warna Label
+                          </span>
+                          <div className="flex flex-wrap gap-1">
+                            {SECTION_COLOR_OPTIONS.map((c) => (
+                              <button
+                                key={`lbl-col-${c.value}`}
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateElement(activeEl.id, {
+                                    color: c.value,
+                                  })
+                                }
+                                className={`min-h-[32px] rounded-lg border px-2 py-1 text-[10px] font-bold ${
+                                  (activeEl.color ?? 'emerald') === c.value
+                                    ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                }`}
+                              >
+                                {c.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </>
+                    )}
 
                     <div className="min-w-[130px]">
                       <label className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
@@ -2499,6 +2736,38 @@ export function RegionalControlView({
 
                   <div>
                     <span className="mb-1 block text-[10px] font-bold text-slate-500 uppercase">
+                      Ukuran Meja
+                    </span>
+                    <div className="flex flex-wrap gap-1">
+                      {TABLE_SIZE_OPTIONS.map((sz) => {
+                        const currentSize: TableSize =
+                          activeDraft.size ??
+                          (activeLayoutTable.toLowerCase().includes('vip')
+                            ? 'md'
+                            : 'sm');
+                        return (
+                          <button
+                            key={`tbl-sz-${sz.value}`}
+                            type="button"
+                            title={sz.label}
+                            onClick={() =>
+                              handleSetTableSize(activeLayoutTable, sz.value)
+                            }
+                            className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-[11px] font-extrabold ${
+                              currentSize === sz.value
+                                ? 'border-[#6C3BFF] bg-[#6C3BFF] text-white shadow-xs'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            {sz.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="mb-1 block text-[10px] font-bold text-slate-500 uppercase">
                       Rotasi ({activeDraft.rotation ?? 0}°)
                     </span>
                     <div className="flex flex-wrap gap-1">
@@ -2608,6 +2877,7 @@ export function RegionalControlView({
                     sofaSeats: entry?.sofaSeats,
                     chairSeats: entry?.chairSeats,
                     rotation: entry?.rotation,
+                    size: entry?.size,
                     x: entry?.x,
                     y: entry?.y,
                     titleText: `${t} · ${cap} pax${shape === 'sofa' ? ` (Sofa+Kursi)` : ''} · Klik untuk edit/putar, geser untuk pindah posisi`,

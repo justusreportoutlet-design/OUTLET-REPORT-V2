@@ -22,6 +22,7 @@ import {
   type SectionColor,
   type TableArea,
   type TableShape,
+  type TableSize,
 } from '../utils/tableCapacity';
 import { TableShapeIcon } from './TableShapeIcon';
 
@@ -32,6 +33,7 @@ export interface FloorPlanTableItem {
   sofaSeats?: number;
   chairSeats?: number;
   rotation?: number;
+  size?: TableSize;
   x?: number;
   y?: number;
   isSelected?: boolean;
@@ -1184,6 +1186,105 @@ export function TableFloorPlan({
               const h = el.height ?? meta.defaultHeight;
               const rot = el.rotation ?? 0;
 
+              if (el.type === 'label') {
+                const st = SECTION_STYLE_MAP[el.color ?? 'emerald'];
+                return (
+                  <div
+                    key={el.id}
+                    style={{
+                      left: `${el.x}%`,
+                      top: `${el.y}%`,
+                      width: `${w}px`,
+                      height: `${h}px`,
+                      transform: `translate(-50%, -50%) rotate(${rot}deg)`,
+                    }}
+                    className={`absolute ${
+                      editable
+                        ? isDragging
+                          ? 'z-30'
+                          : isActive
+                            ? 'z-20'
+                            : 'z-[7] hover:z-20'
+                        : 'pointer-events-none z-[4]'
+                    }`}
+                  >
+                    <div
+                      role={editable ? 'button' : undefined}
+                      tabIndex={editable ? 0 : -1}
+                      title={
+                        editable
+                          ? `${el.label || 'Label Area'} — geser untuk tempel di posisi mana saja, klik untuk ubah teks & warna`
+                          : el.label || 'Label Area'
+                      }
+                      onPointerDown={
+                        editable
+                          ? (e) => handlePointerDown(e, 'element', el.id)
+                          : undefined
+                      }
+                      onPointerMove={editable ? handlePointerMove : undefined}
+                      onPointerUp={editable ? handlePointerUp : undefined}
+                      onPointerCancel={editable ? handlePointerUp : undefined}
+                      onClick={
+                        editable
+                          ? () => {
+                              if (!dragMovedRef.current) {
+                                activateElement(el.id);
+                              }
+                            }
+                          : undefined
+                      }
+                      className={`relative flex h-full w-full items-center justify-center rounded-xl border-2 border-white/85 px-3 py-1 shadow-[0_6px_14px_-4px_rgba(15,23,42,0.28)] ${st.badge} ${
+                        editable
+                          ? isDragging
+                            ? 'cursor-grabbing scale-[1.03] shadow-xl touch-none'
+                            : isActive
+                              ? 'cursor-grab ring-2 ring-[#6C3BFF] ring-offset-2 touch-none'
+                              : 'cursor-grab touch-none'
+                          : ''
+                      }`}
+                    >
+                      <span className="truncate text-[11px] leading-none font-black tracking-wider uppercase">
+                        {el.label || 'LABEL AREA'}
+                      </span>
+                    </div>
+
+                    {/* Stretch width handles when active */}
+                    {editable && isActive && (
+                      <>
+                        <button
+                          type="button"
+                          aria-label="Ubah lebar label ke kiri"
+                          title="Tarik untuk melebarkan / memendekkan label"
+                          onPointerDown={(e) =>
+                            handleStationResizePointerDown(e, el, 'width', 'start')
+                          }
+                          onPointerMove={handlePointerMove}
+                          onPointerUp={handlePointerUp}
+                          onPointerCancel={handlePointerUp}
+                          className="pointer-events-auto absolute top-1/2 -left-2 flex h-7 w-4 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full touch-none"
+                        >
+                          <span className="block h-4 w-2 rounded-full border border-white bg-[#6C3BFF] shadow-sm" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Ubah lebar label ke kanan"
+                          title="Tarik untuk melebarkan / memendekkan label"
+                          onPointerDown={(e) =>
+                            handleStationResizePointerDown(e, el, 'width', 'end')
+                          }
+                          onPointerMove={handlePointerMove}
+                          onPointerUp={handlePointerUp}
+                          onPointerCancel={handlePointerUp}
+                          className="pointer-events-auto absolute top-1/2 -right-2 flex h-7 w-4 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full touch-none"
+                        >
+                          <span className="block h-4 w-2 rounded-full border border-white bg-[#6C3BFF] shadow-sm" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                );
+              }
+
               if (el.type === 'plant') {
                 const plantSize = Math.max(26, Math.min(72, w));
                 return (
@@ -1489,7 +1590,15 @@ export function TableFloorPlan({
                       }
                       onSelectTable?.(tbl.name);
                     }}
-                    className={`flex flex-col items-center justify-center rounded-xl border px-1.5 py-1 transition-shadow ${
+                    className={`flex flex-col items-center justify-center rounded-xl border transition-shadow ${
+                      (tbl.size ?? (isVip ? 'md' : 'sm')) === 'xl'
+                        ? 'px-3 py-2.5'
+                        : (tbl.size ?? (isVip ? 'md' : 'sm')) === 'lg'
+                          ? 'px-2.5 py-2'
+                          : (tbl.size ?? (isVip ? 'md' : 'sm')) === 'md'
+                            ? 'px-2 py-1.5'
+                            : 'px-1.5 py-1'
+                    } ${
                       editable
                         ? isDragging
                           ? 'cursor-grabbing scale-105 shadow-xl touch-none'
@@ -1510,15 +1619,29 @@ export function TableFloorPlan({
                         capacity={tbl.capacity > 0 ? tbl.capacity : 2}
                         sofaSeats={tbl.sofaSeats}
                         chairSeats={tbl.chairSeats}
-                        size={isVip ? 'md' : 'sm'}
+                        size={tbl.size ?? (isVip ? 'md' : 'sm')}
                         tone={iconTone}
                       />
                     </div>
-                    <span className="mt-0.5 text-[10px] leading-none font-black whitespace-nowrap">
+                    <span
+                      className={`mt-0.5 leading-none font-black whitespace-nowrap ${
+                        (tbl.size ?? (isVip ? 'md' : 'sm')) === 'xl'
+                          ? 'text-xs'
+                          : (tbl.size ?? (isVip ? 'md' : 'sm')) === 'lg'
+                            ? 'text-[11px]'
+                            : 'text-[10px]'
+                      }`}
+                    >
                       {tbl.name}
                     </span>
                     <span
-                      className={`mt-0.5 text-[8px] leading-none font-bold whitespace-nowrap tabular-nums ${
+                      className={`mt-0.5 leading-none font-bold whitespace-nowrap tabular-nums ${
+                        (tbl.size ?? (isVip ? 'md' : 'sm')) === 'xl'
+                          ? 'text-[10px]'
+                          : (tbl.size ?? (isVip ? 'md' : 'sm')) === 'lg'
+                            ? 'text-[9px]'
+                            : 'text-[8px]'
+                      } ${
                         tbl.isSelected
                           ? 'text-indigo-100'
                           : tbl.isLocked || tbl.isBlocked

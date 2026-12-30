@@ -1840,6 +1840,7 @@ export function ReservasiFormFields({
                     sofaSeats: cfg.sofaSeats,
                     chairSeats: cfg.chairSeats,
                     rotation: cfg.rotation,
+                    size: cfg.size,
                     x: cfg.x,
                     y: cfg.y,
                     isSelected,

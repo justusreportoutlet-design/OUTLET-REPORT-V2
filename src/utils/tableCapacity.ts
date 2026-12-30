@@ -17,6 +17,26 @@ export const TABLE_SHAPE_OPTIONS: ReadonlyArray<{
   { value: 'sofa', label: 'Sofa + Kursi', shortLabel: 'Sofa' },
 ] as const;
 
+export type TableSize = 'sm' | 'md' | 'lg' | 'xl';
+
+export const TABLE_SIZE_OPTIONS: ReadonlyArray<{
+  value: TableSize;
+  label: string;
+  shortLabel: string;
+}> = [
+  { value: 'sm', label: 'Kecil', shortLabel: 'S' },
+  { value: 'md', label: 'Sedang', shortLabel: 'M' },
+  { value: 'lg', label: 'Besar', shortLabel: 'L' },
+  { value: 'xl', label: 'Ekstra Besar', shortLabel: 'XL' },
+] as const;
+
+export function normalizeTableSize(raw: unknown): TableSize | undefined {
+  if (raw === 'sm' || raw === 'md' || raw === 'lg' || raw === 'xl') {
+    return raw;
+  }
+  return undefined;
+}
+
 export type TableArea = 'Lantai 1' | 'Lantai 2' | 'Area Smoking';
 
 export const TABLE_AREA_OPTIONS: readonly TableArea[] = [
@@ -25,7 +45,13 @@ export const TABLE_AREA_OPTIONS: readonly TableArea[] = [
   'Area Smoking',
 ] as const;
 
-export type FloorElementType = 'cashier' | 'pos' | 'plant' | 'line' | 'checker';
+export type FloorElementType =
+  | 'cashier'
+  | 'pos'
+  | 'plant'
+  | 'line'
+  | 'checker'
+  | 'label';
 
 export const FLOOR_ELEMENT_OPTIONS: ReadonlyArray<{
   type: FloorElementType;
@@ -69,6 +95,13 @@ export const FLOOR_ELEMENT_OPTIONS: ReadonlyArray<{
     defaultWidth: 140,
     defaultHeight: 4,
   },
+  {
+    type: 'label',
+    label: 'Label Area',
+    defaultLabel: 'NON SMOKING AREA',
+    defaultWidth: 164,
+    defaultHeight: 34,
+  },
 ] as const;
 
 export interface FloorElement {
@@ -76,6 +109,8 @@ export interface FloorElement {
   type: FloorElementType;
   area: TableArea;
   label?: string;
+  /** Optional color theme (used by draggable area label elements) */
+  color?: SectionColor;
   /** Horizontal center inside area floor plan (3-97%) */
   x: number;
   /** Vertical center inside area floor plan (3-97%) */
@@ -116,6 +151,8 @@ export interface TableConfig {
   y?: number;
   /** Table rotation in degrees (0-359) */
   rotation?: number;
+  /** Visual size preset on floor plan (sm | md | lg | xl) */
+  size?: TableSize;
 }
 
 export type AreaRoomShape =
@@ -268,7 +305,8 @@ export function normalizeFloorElementType(raw: unknown): FloorElementType | null
     raw === 'pos' ||
     raw === 'plant' ||
     raw === 'line' ||
-    raw === 'checker'
+    raw === 'checker' ||
+    raw === 'label'
   ) {
     return raw;
   }
@@ -312,6 +350,9 @@ export function createFloorElement(
     type,
     area,
     label: overrides?.label ?? meta.defaultLabel,
+    ...(type === 'label'
+      ? { color: normalizeSectionColor(overrides?.color ?? 'emerald') }
+      : {}),
     x: clampElementCoord(overrides?.x ?? 50),
     y: clampElementCoord(overrides?.y ?? (type === 'line' ? 50 : 14)),
     width: overrides?.width ?? meta.defaultWidth,
@@ -365,8 +406,11 @@ function sanitizeFloorElements(raw: unknown): FloorElement[] {
       area: normalizeTableArea(obj.area),
       label:
         typeof obj.label === 'string' && obj.label.trim()
-          ? obj.label.trim().slice(0, 32)
+          ? obj.label.trim().slice(0, 40)
           : meta.defaultLabel,
+      ...(type === 'label'
+        ? { color: normalizeSectionColor(obj.color ?? 'emerald') }
+        : {}),
       x: clampElementCoord(Number(obj.x) || 50),
       y: clampElementCoord(Number(obj.y) || 50),
       width: Number.isFinite(widthRaw)
@@ -607,6 +651,30 @@ export function createSectionPresetABC(
   ];
 }
 
+export function createSmokingNonSmokingSections(): AreaSection[] {
+  const ts = Date.now();
+  return [
+    createAreaSection(0, {
+      id: `sec_nonsmoking_${ts}`,
+      label: 'Non Smoking Area',
+      color: 'emerald',
+      x: 2,
+      y: 4,
+      width: 47,
+      height: 92,
+    }),
+    createAreaSection(1, {
+      id: `sec_smoking_${ts}`,
+      label: 'Smoking Area',
+      color: 'amber',
+      x: 51,
+      y: 4,
+      width: 47,
+      height: 92,
+    }),
+  ];
+}
+
 export function sanitizeAreaLayouts(
   raw: unknown,
 ): Partial<Record<TableArea, AreaLayoutConfig>> {
@@ -731,6 +799,7 @@ export function getTableConfig(
   const x = normalizeOptionalCoord(saved?.x);
   const y = normalizeOptionalCoord(saved?.y);
   const rotation = normalizeOptionalRotation(saved?.rotation);
+  const size = normalizeTableSize(saved?.size);
   const sofaSeats = normalizeOptionalNonNegativeInt(saved?.sofaSeats);
   const chairSeats = normalizeOptionalNonNegativeInt(saved?.chairSeats);
   const shapeConfigured = saved?.shapeConfigured === true;
@@ -746,6 +815,7 @@ export function getTableConfig(
     ...(x !== undefined ? { x } : {}),
     ...(y !== undefined ? { y } : {}),
     ...(rotation !== undefined ? { rotation } : {}),
+    ...(size !== undefined ? { size } : {}),
   };
 }
 
@@ -850,6 +920,7 @@ export function loadTableCapacity(outlet?: string): TableCapacityPayload {
         const x = normalizeOptionalCoord(rawCfg.x);
         const y = normalizeOptionalCoord(rawCfg.y);
         const rotation = normalizeOptionalRotation(rawCfg.rotation);
+        const size = normalizeTableSize(rawCfg.size);
         const sofaSeats = normalizeOptionalNonNegativeInt(rawCfg.sofaSeats);
         const chairSeats = normalizeOptionalNonNegativeInt(rawCfg.chairSeats);
         const enabled = rawCfg.enabled !== false;
@@ -868,6 +939,7 @@ export function loadTableCapacity(outlet?: string): TableCapacityPayload {
           ...(x !== undefined ? { x } : {}),
           ...(y !== undefined ? { y } : {}),
           ...(rotation !== undefined ? { rotation } : {}),
+          ...(size !== undefined ? { size } : {}),
         };
       }
     }
@@ -927,6 +999,7 @@ export function saveTableCapacity(
     const x = normalizeOptionalCoord(cfg?.x);
     const y = normalizeOptionalCoord(cfg?.y);
     const rotation = normalizeOptionalRotation(cfg?.rotation);
+    const size = normalizeTableSize(cfg?.size);
     const enabled = cfg?.enabled !== false;
     const shapeConfigured = cfg?.shapeConfigured === true;
     const sofaSeats =
@@ -948,6 +1021,7 @@ export function saveTableCapacity(
         ...(x !== undefined ? { x } : {}),
         ...(y !== undefined ? { y } : {}),
         ...(rotation !== undefined ? { rotation } : {}),
+        ...(size !== undefined ? { size } : {}),
       };
     }
   }
