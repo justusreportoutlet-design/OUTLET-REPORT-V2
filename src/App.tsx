@@ -712,7 +712,8 @@ export default function App() {
           detailMode === 'laporan' ||
           detailMode === 'materi' ||
           activeMenu?.id === 'dailyRevenue' ||
-          activeMenu?.id === 'manPower'
+          activeMenu?.id === 'manPower' ||
+          activeMenu?.id === 'reservasi'
             ? 'max-w-[1600px]'
             : 'max-w-5xl'
         }`}

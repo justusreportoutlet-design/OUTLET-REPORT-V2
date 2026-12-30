@@ -4,6 +4,8 @@ import {
   ClipboardCheck,
   GripHorizontal,
   MapPin,
+  Maximize2,
+  Minimize2,
   Monitor,
   Move,
   RotateCw,
@@ -230,6 +232,7 @@ export function TableFloorPlan({
   const uid = useId().replace(/:/g, '');
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const [draggingTarget, setDraggingTarget] = useState<DragAction | null>(null);
+  const [isExpanded, setIsExpanded] = useState(false);
   const dragMovedRef = useRef(false);
   const startPointerRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -724,60 +727,90 @@ export function TableFloorPlan({
   const totalSeats = tables.reduce((s, t) => s + (t.capacity || 0), 0);
 
   return (
-    <div className="rounded-2xl border border-slate-200/90 bg-white p-2.5 shadow-xs sm:p-3">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold ${areaAccent}`}
-          >
-            <MapPin className="h-3 w-3 shrink-0" />
-            <span>{area}</span>
-          </span>
-          {isCustomRoomShape && (
-            <span className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-extrabold text-slate-700">
-              {shapeMeta.label}
+    <div
+      className={
+        isExpanded
+          ? 'fixed inset-0 z-50 flex flex-col overflow-auto bg-slate-900/60 p-2 backdrop-blur-xs sm:p-4'
+          : ''
+      }
+    >
+      <div
+        className={`rounded-2xl border border-slate-200/90 bg-white p-2.5 shadow-xs sm:p-3 ${
+          isExpanded ? 'mx-auto my-auto flex max-h-[96vh] w-full max-w-[1680px] flex-col overflow-hidden shadow-2xl' : ''
+        }`}
+      >
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-extrabold ${areaAccent}`}
+            >
+              <MapPin className="h-3 w-3 shrink-0" />
+              <span>{area}</span>
             </span>
-          )}
-          <span className="text-[11px] font-semibold text-slate-500">
-            {tables.length} meja ·{' '}
-            <strong className="font-mono text-slate-800">{totalSeats} pax</strong>
-            {elements.length > 0 ? ` · ${elements.length} elemen` : ''}
-            {sections.length > 0 ? ` · ${sections.length} section` : ''}
-          </span>
-          {sections.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1">
-              {sections.map((sec) => {
-                const st = SECTION_STYLE_MAP[sec.color];
-                return (
-                  <span
-                    key={`badge-${sec.id}`}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-bold text-slate-700"
-                  >
-                    <span className={`h-2 w-2 rounded-full ${st.dot}`} />
-                    {sec.label}
-                  </span>
-                );
-              })}
-            </div>
-          )}
+            {isCustomRoomShape && (
+              <span className="rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-extrabold text-slate-700">
+                {shapeMeta.label}
+              </span>
+            )}
+            <span className="text-[11px] font-semibold text-slate-500">
+              {tables.length} meja ·{' '}
+              <strong className="font-mono text-slate-800">{totalSeats} pax</strong>
+              {elements.length > 0 ? ` · ${elements.length} elemen` : ''}
+              {sections.length > 0 ? ` · ${sections.length} section` : ''}
+            </span>
+            {sections.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1">
+                {sections.map((sec) => {
+                  const st = SECTION_STYLE_MAP[sec.color];
+                  return (
+                    <span
+                      key={`badge-${sec.id}`}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-bold text-slate-700"
+                    >
+                      <span className={`h-2 w-2 rounded-full ${st.dot}`} />
+                      {sec.label}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {editable && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#3B5BDB]">
+                <Move className="h-3.5 w-3.5" />
+                <span>Tarik ujung garis, panjangkan Checker &amp; atur section</span>
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsExpanded((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-extrabold text-[#1E2A8A] transition-colors hover:bg-[#1E2A8A] hover:text-white"
+            >
+              {isExpanded ? (
+                <>
+                  <Minimize2 className="h-3.5 w-3.5" />
+                  <span>Tutup Layar Penuh</span>
+                </>
+              ) : (
+                <>
+                  <Maximize2 className="h-3.5 w-3.5" />
+                  <span>Perluas Denah</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
-        {editable && (
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#3B5BDB]">
-            <Move className="h-3.5 w-3.5" />
-            <span>Tarik ujung garis, panjangkan Checker &amp; atur section</span>
-          </span>
-        )}
-      </div>
 
-      {/* Responsive 3D Blueprint Floor Plan Canvas */}
-      <div className="overflow-x-auto pb-1">
-        <div
-          ref={canvasRef}
-          className={`relative mx-auto w-full min-w-[540px] rounded-2xl border-2 select-none ${
-            isCustomRoomShape
-              ? 'border-slate-300 bg-[#DCE3EC]'
-              : 'border-slate-300/90 bg-gradient-to-br from-[#F8FAFC] via-[#F1F5F9] to-[#E2E8F0]/70 shadow-[inset_0_4px_14px_rgba(15,23,42,0.08)]'
-          }`}
+        {/* Responsive 3D Blueprint Floor Plan Canvas (consistent min-w so lines/tables never drift) */}
+        <div className={`overflow-x-auto pb-1 ${isExpanded ? 'flex-1 overflow-y-auto' : ''}`}>
+          <div
+            ref={canvasRef}
+            className={`relative mx-auto w-full min-w-[1040px] rounded-2xl border-2 select-none ${
+              isCustomRoomShape
+                ? 'border-slate-300 bg-[#DCE3EC]'
+                : 'border-slate-300/90 bg-gradient-to-br from-[#F8FAFC] via-[#F1F5F9] to-[#E2E8F0]/70 shadow-[inset_0_4px_14px_rgba(15,23,42,0.08)]'
+            }`}
           style={
             isCustomRoomShape
               ? {
@@ -1714,6 +1747,7 @@ export function TableFloorPlan({
           <span>Tarik untuk atur tinggi denah ({canvasHeight} px)</span>
         </button>
       )}
+      </div>
     </div>
   );
 }

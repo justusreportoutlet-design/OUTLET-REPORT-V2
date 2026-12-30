@@ -1574,7 +1574,7 @@ export function ReservasiFormFields({
         </div>
 
         {/* Table Multi-Select Merge (T1 - T40, Vip Small, Vip Large) */}
-        <div className="sm:col-span-2 rounded-2xl border border-slate-200/80 bg-[#F4F5F9]/60 p-3.5">
+        <div className="sm:col-span-2 rounded-2xl border border-slate-200/80 bg-[#F4F5F9]/60 p-2 sm:p-3">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-slate-700">
               <Utensils className="h-3.5 w-3.5 text-sky-600" />
