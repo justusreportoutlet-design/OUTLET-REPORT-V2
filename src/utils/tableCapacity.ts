@@ -84,12 +84,16 @@ export interface FloorElement {
   width?: number;
   /** Height/thickness in pixels on canvas */
   height?: number;
-  /** Curve offset in pixels for line elements (-120..120; legacy symmetric fallback) */
+  /** Curve offset in pixels for line elements (-300..300; legacy symmetric fallback) */
   curve?: number;
-  /** Independent curve offset near start endpoint (-120..120; 0 = straight) */
+  /** Independent vertical/normal curve offset near start endpoint (-300..300; 0 = straight) */
   curveStart?: number;
-  /** Independent curve offset near end endpoint (-120..120; 0 = straight) */
+  /** Independent vertical/normal curve offset near end endpoint (-300..300; 0 = straight) */
   curveEnd?: number;
+  /** Independent horizontal/tangent curve offset near start endpoint (-360..360; 0 = default anchor) */
+  curveStartX?: number;
+  /** Independent horizontal/tangent curve offset near end endpoint (-360..360; 0 = default anchor) */
+  curveEndX?: number;
   /** Rotation in degrees (0-359) */
   rotation?: number;
 }
@@ -278,10 +282,10 @@ export function getFloorElementMeta(type: FloorElementType) {
   );
 }
 
-function clampLineCurve(raw: unknown, fallback = 0): number {
+function clampLineCurve(raw: unknown, fallback = 0, limit = 300): number {
   const n = Number(raw);
   if (!Number.isFinite(n)) return fallback;
-  return Math.max(-120, Math.min(120, Math.round(n)));
+  return Math.max(-limit, Math.min(limit, Math.round(n)));
 }
 
 export function createFloorElement(
@@ -290,15 +294,17 @@ export function createFloorElement(
   overrides?: Partial<FloorElement>,
 ): FloorElement {
   const meta = getFloorElementMeta(type);
-  const baseCurve = clampLineCurve(overrides?.curve, 0);
+  const baseCurve = clampLineCurve(overrides?.curve, 0, 300);
   const curveStart =
     overrides?.curveStart !== undefined
-      ? clampLineCurve(overrides.curveStart, baseCurve)
+      ? clampLineCurve(overrides.curveStart, baseCurve, 300)
       : baseCurve;
   const curveEnd =
     overrides?.curveEnd !== undefined
-      ? clampLineCurve(overrides.curveEnd, baseCurve)
+      ? clampLineCurve(overrides.curveEnd, baseCurve, 300)
       : baseCurve;
+  const curveStartX = clampLineCurve(overrides?.curveStartX, 0, 360);
+  const curveEndX = clampLineCurve(overrides?.curveEndX, 0, 360);
   return {
     id:
       overrides?.id ??
@@ -315,6 +321,8 @@ export function createFloorElement(
           curve: baseCurve,
           curveStart,
           curveEnd,
+          curveStartX,
+          curveEndX,
         }
       : {}),
     rotation: ((Number(overrides?.rotation) || 0) % 360 + 360) % 360,
@@ -340,15 +348,17 @@ function sanitizeFloorElements(raw: unknown): FloorElement[] {
     const widthRaw = Number(obj.width);
     const heightRaw = Number(obj.height);
     const rotRaw = Number(obj.rotation);
-    const legacyCurve = clampLineCurve(obj.curve, 0);
+    const legacyCurve = clampLineCurve(obj.curve, 0, 300);
     const curveStart =
       obj.curveStart !== undefined
-        ? clampLineCurve(obj.curveStart, legacyCurve)
+        ? clampLineCurve(obj.curveStart, legacyCurve, 300)
         : legacyCurve;
     const curveEnd =
       obj.curveEnd !== undefined
-        ? clampLineCurve(obj.curveEnd, legacyCurve)
+        ? clampLineCurve(obj.curveEnd, legacyCurve, 300)
         : legacyCurve;
+    const curveStartX = clampLineCurve(obj.curveStartX, 0, 360);
+    const curveEndX = clampLineCurve(obj.curveEndX, 0, 360);
     out.push({
       id,
       type,
@@ -360,7 +370,7 @@ function sanitizeFloorElements(raw: unknown): FloorElement[] {
       x: clampElementCoord(Number(obj.x) || 50),
       y: clampElementCoord(Number(obj.y) || 50),
       width: Number.isFinite(widthRaw)
-        ? Math.max(24, Math.min(760, Math.round(widthRaw)))
+        ? Math.max(24, Math.min(1000, Math.round(widthRaw)))
         : meta.defaultWidth,
       height: Number.isFinite(heightRaw)
         ? Math.max(2, Math.min(160, Math.round(heightRaw)))
@@ -370,6 +380,8 @@ function sanitizeFloorElements(raw: unknown): FloorElement[] {
             curve: legacyCurve,
             curveStart,
             curveEnd,
+            curveStartX,
+            curveEndX,
           }
         : {}),
       rotation: Number.isFinite(rotRaw) ? ((Math.round(rotRaw) % 360) + 360) % 360 : 0,

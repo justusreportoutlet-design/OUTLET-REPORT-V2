@@ -529,10 +529,13 @@ export function TableFloorPlan({
         draggingTarget.side === 'end'
           ? e.clientY - draggingTarget.fixedY
           : draggingTarget.fixedY - e.clientY;
-      const len = Math.max(30, Math.min(760, Math.round(Math.hypot(vx, vy))));
+      const len = Math.max(24, Math.min(1000, Math.round(Math.hypot(vx, vy))));
       let deg = ((Math.atan2(vy, vx) * 180) / Math.PI + 360) % 360;
       if (snapToGrid) {
-        deg = (Math.round(deg / 5) * 5) % 360;
+        // Gentle magnetic snap only when very close to cardinal axes; otherwise smooth free angle
+        const cardinals = [0, 90, 180, 270, 360];
+        const near = cardinals.find((c) => Math.abs(deg - c) <= 2.5);
+        deg = near !== undefined ? near % 360 : Math.round(deg) % 360;
       } else {
         deg = Math.round(deg) % 360;
       }
@@ -550,25 +553,40 @@ export function TableFloorPlan({
     }
 
     if (draggingTarget.kind === 'line-curve') {
+      const el = elements.find((item) => item.id === draggingTarget.id);
+      const lineLen = el?.width ?? getFloorElementMeta('line').defaultWidth;
       const dx = e.clientX - draggingTarget.centerX;
       const dy = e.clientY - draggingTarget.centerY;
-      const normalOffset =
-        -dx * Math.sin(draggingTarget.rotationRad) +
-        dy * Math.cos(draggingTarget.rotationRad);
-      let curveVal = Math.max(-120, Math.min(120, Math.round(normalOffset)));
-      if (Math.abs(curveVal) <= 5) curveVal = 0;
-      const el = elements.find((item) => item.id === draggingTarget.id);
+      const cosR = Math.cos(draggingTarget.rotationRad);
+      const sinR = Math.sin(draggingTarget.rotationRad);
+      const localX = dx * cosR + dy * sinR;
+      const localY = -dx * sinR + dy * cosR;
+      let nextY = Math.max(-300, Math.min(300, Math.round(localY)));
+      if (Math.abs(nextY) <= 5) nextY = 0;
+
       const curStart = el?.curveStart ?? el?.curve ?? 0;
       const curEnd = el?.curveEnd ?? el?.curve ?? 0;
       if (draggingTarget.which === 'start') {
+        let nextX = Math.max(
+          -360,
+          Math.min(360, Math.round(localX + lineLen * 0.22)),
+        );
+        if (Math.abs(nextX) <= 5) nextX = 0;
         onUpdateElement?.(draggingTarget.id, {
-          curveStart: curveVal,
-          curve: Math.round((curveVal + curEnd) / 2),
+          curveStart: nextY,
+          curveStartX: nextX,
+          curve: Math.round((nextY + curEnd) / 2),
         });
       } else {
+        let nextX = Math.max(
+          -360,
+          Math.min(360, Math.round(localX - lineLen * 0.22)),
+        );
+        if (Math.abs(nextX) <= 5) nextX = 0;
         onUpdateElement?.(draggingTarget.id, {
-          curveEnd: curveVal,
-          curve: Math.round((curStart + curveVal) / 2),
+          curveEnd: nextY,
+          curveEndX: nextX,
+          curve: Math.round((curStart + nextY) / 2),
         });
       }
       return;
@@ -669,16 +687,22 @@ export function TableFloorPlan({
       if (el) {
         const curStart = el.curveStart ?? el.curve ?? 0;
         const curEnd = el.curveEnd ?? el.curve ?? 0;
+        const curStartX = el.curveStartX ?? 0;
+        const curEndX = el.curveEndX ?? 0;
         if (draggingTarget.which === 'start') {
-          const next = curStart === 0 ? 45 : 0;
+          const isStraight = curStart === 0 && curStartX === 0;
+          const next = isStraight ? 45 : 0;
           onUpdateElement?.(el.id, {
             curveStart: next,
+            curveStartX: 0,
             curve: Math.round((next + curEnd) / 2),
           });
         } else {
-          const next = curEnd === 0 ? 45 : 0;
+          const isStraight = curEnd === 0 && curEndX === 0;
+          const next = isStraight ? 45 : 0;
           onUpdateElement?.(el.id, {
             curveEnd: next,
+            curveEndX: 0,
             curve: Math.round((curStart + next) / 2),
           });
         }
@@ -919,6 +943,8 @@ export function TableFloorPlan({
               const lineThick = el.height ?? meta.defaultHeight;
               const curveStart = el.curveStart ?? el.curve ?? 0;
               const curveEnd = el.curveEnd ?? el.curve ?? 0;
+              const curveStartX = el.curveStartX ?? 0;
+              const curveEndX = el.curveEndX ?? 0;
               const rot = el.rotation ?? 0;
 
               const maxCurve = Math.max(Math.abs(curveStart), Math.abs(curveEnd));
@@ -926,12 +952,18 @@ export function TableFloorPlan({
               const svgW = lineLen;
               const svgH = boxPadY * 2;
               const midY = boxPadY;
-              const c1X = svgW * 0.28;
+              const c1X = svgW * 0.28 + curveStartX;
               const c1Y = midY + curveStart;
-              const c2X = svgW * 0.72;
+              const c2X = svgW * 0.72 + curveEndX;
               const c2Y = midY + curveEnd;
+              const apexX = 0.375 * (c1X + c2X) + 0.125 * svgW;
               const apexY = midY + 0.375 * (curveStart + curveEnd);
               const pathD = `M 0 ${midY} C ${c1X} ${c1Y}, ${c2X} ${c2Y}, ${svgW} ${midY}`;
+              const hasAnyCurve =
+                curveStart !== 0 ||
+                curveEnd !== 0 ||
+                curveStartX !== 0 ||
+                curveEndX !== 0;
 
               return (
                 <div
@@ -953,8 +985,8 @@ export function TableFloorPlan({
                     viewBox={`0 0 ${svgW} ${svgH}`}
                     className="overflow-visible"
                   >
-                    {/* Active tangent guide lines connecting endpoints to both curve handles */}
-                    {editable && isActive && (curveStart !== 0 || curveEnd !== 0) && (
+                    {/* Active tangent guide lines connecting endpoints to both 2D curve handles */}
+                    {editable && isActive && hasAnyCurve && (
                       <>
                         <line
                           x1={0}
@@ -1020,7 +1052,7 @@ export function TableFloorPlan({
                   {el.label && el.label !== 'Garis' && (
                     <span
                       style={{
-                        left: '50%',
+                        left: `${apexX}px`,
                         top: `${apexY - 14}px`,
                         transform: 'translate(-50%, -50%)',
                       }}
@@ -1087,11 +1119,11 @@ export function TableFloorPlan({
                         />
                       </button>
 
-                      {/* Start-side curve handle (Ujung 1) */}
+                      {/* Start-side curve handle (Ujung 1 — free 2D drag) */}
                       <button
                         type="button"
-                        aria-label="Lengkungkan ujung awal garis"
-                        title="Tarik untuk melengkungkan ujung 1 (klik untuk lurus/lengkung)"
+                        aria-label="Tarik titik lengkung ujung 1 ke segala arah"
+                        title="Tarik bebas ke mana saja untuk melengkungkan ujung 1 (klik untuk lurus/lengkung)"
                         onPointerDown={(e) =>
                           handleLineCurvePointerDown(e, el, 'start')
                         }
@@ -1103,18 +1135,18 @@ export function TableFloorPlan({
                           top: `${c1Y}px`,
                           transform: 'translate(-50%, -50%) rotate(45deg)',
                         }}
-                        className={`pointer-events-auto absolute cursor-ns-resize rounded-xs border-2 border-white shadow-md touch-none transition-transform hover:scale-125 ${
+                        className={`pointer-events-auto absolute cursor-move rounded-xs border-2 border-white shadow-md touch-none transition-transform hover:scale-125 ${
                           isActive
                             ? 'h-4 w-4 bg-[#6C3BFF]'
                             : 'h-2.5 w-2.5 bg-indigo-500/85'
                         }`}
                       />
 
-                      {/* End-side curve handle (Ujung 2) */}
+                      {/* End-side curve handle (Ujung 2 — free 2D drag) */}
                       <button
                         type="button"
-                        aria-label="Lengkungkan ujung akhir garis"
-                        title="Tarik untuk melengkungkan ujung 2 (klik untuk lurus/lengkung)"
+                        aria-label="Tarik titik lengkung ujung 2 ke segala arah"
+                        title="Tarik bebas ke mana saja untuk melengkungkan ujung 2 (klik untuk lurus/lengkung)"
                         onPointerDown={(e) =>
                           handleLineCurvePointerDown(e, el, 'end')
                         }
@@ -1126,7 +1158,7 @@ export function TableFloorPlan({
                           top: `${c2Y}px`,
                           transform: 'translate(-50%, -50%) rotate(45deg)',
                         }}
-                        className={`pointer-events-auto absolute cursor-ns-resize rounded-xs border-2 border-white shadow-md touch-none transition-transform hover:scale-125 ${
+                        className={`pointer-events-auto absolute cursor-move rounded-xs border-2 border-white shadow-md touch-none transition-transform hover:scale-125 ${
                           isActive
                             ? 'h-4 w-4 bg-sky-500'
                             : 'h-2.5 w-2.5 bg-sky-500/85'

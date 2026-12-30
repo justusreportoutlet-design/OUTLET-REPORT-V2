@@ -538,6 +538,8 @@ export function RegionalControlView({
       curve: found.curve,
       curveStart: found.curveStart,
       curveEnd: found.curveEnd,
+      curveStartX: found.curveStartX,
+      curveEndX: found.curveEndX,
       rotation: found.rotation,
     });
     setElementsDraft((prev) => [...prev, copy]);
@@ -2124,8 +2126,8 @@ export function RegionalControlView({
                           <div className="flex min-h-[36px] items-center gap-2 rounded-lg border border-indigo-200 bg-white px-2.5">
                             <input
                               type="range"
-                              min={-120}
-                              max={120}
+                              min={-240}
+                              max={240}
                               step={5}
                               value={activeEl.curveStart ?? activeEl.curve ?? 0}
                               onChange={(e) => {
@@ -2150,8 +2152,8 @@ export function RegionalControlView({
                           <div className="flex min-h-[36px] items-center gap-2 rounded-lg border border-sky-200 bg-white px-2.5">
                             <input
                               type="range"
-                              min={-120}
-                              max={120}
+                              min={-240}
+                              max={240}
                               step={5}
                               value={activeEl.curveEnd ?? activeEl.curve ?? 0}
                               onChange={(e) => {
@@ -2179,6 +2181,8 @@ export function RegionalControlView({
                                   curve: 0,
                                   curveStart: 0,
                                   curveEnd: 0,
+                                  curveStartX: 0,
+                                  curveEndX: 0,
                                 })
                               }
                               className="min-h-[36px] rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
@@ -2192,6 +2196,8 @@ export function RegionalControlView({
                                   curve: 50,
                                   curveStart: 50,
                                   curveEnd: 50,
+                                  curveStartX: 0,
+                                  curveEndX: 0,
                                 })
                               }
                               className="min-h-[36px] rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-bold text-[#1E2A8A] hover:bg-indigo-100"
@@ -2205,6 +2211,8 @@ export function RegionalControlView({
                                   curve: 0,
                                   curveStart: 55,
                                   curveEnd: -55,
+                                  curveStartX: 0,
+                                  curveEndX: 0,
                                 })
                               }
                               className="min-h-[36px] rounded-lg border border-sky-200 bg-sky-50 px-2 py-1 text-[11px] font-bold text-sky-900 hover:bg-sky-100"
