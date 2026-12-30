@@ -284,6 +284,28 @@ export function getNextSuggestedTableName(existingTables: string[]): string {
   return `T${maxNum + 1}`;
 }
 
+export function generateTableNumberRange(
+  prefix: string,
+  startNum: number,
+  endNum: number,
+  existingTables: string[],
+): string[] {
+  const cleanPrefix = prefix.trim().slice(0, 12);
+  const s = Math.max(1, Math.round(startNum));
+  const e = Math.max(s, Math.round(endNum));
+  const maxBatch = 30;
+  const existingLower = new Set(existingTables.map((t) => t.toLowerCase()));
+  const out: string[] = [];
+  for (let n = s; n <= e && out.length < maxBatch; n += 1) {
+    const candidate = `${cleanPrefix}${n}`.slice(0, 24);
+    const low = candidate.toLowerCase();
+    if (!candidate || existingLower.has(low)) continue;
+    existingLower.add(low);
+    out.push(candidate);
+  }
+  return out;
+}
+
 export function clampCoord(val: number): number {
   if (!Number.isFinite(val)) return 50;
   return Math.max(7, Math.min(93, Math.round(val * 10) / 10));
@@ -1097,4 +1119,62 @@ export function saveTableCapacity(
     // Ignore storage write errors
   }
   return payload;
+}
+
+export function addCustomTableToOutlet(
+  outlet: string,
+  rawName: string,
+  options?: {
+    capacity?: number;
+    shape?: TableShape;
+    size?: TableSize;
+    area?: TableArea;
+    shapeConfigured?: boolean;
+  },
+): {
+  payload: TableCapacityPayload;
+  addedName: string | null;
+  error?: string;
+} {
+  const cleanOutlet = outlet.trim();
+  const current = loadTableCapacity(cleanOutlet);
+  const allExisting = getAllOutletTables(current);
+  const suggested = getNextSuggestedTableName(allExisting);
+  const trimmed = rawName.trim().slice(0, 24) || suggested;
+  if (allExisting.some((t) => t.toLowerCase() === trimmed.toLowerCase())) {
+    return {
+      payload: current,
+      addedName: null,
+      error: `Nomor meja "${trimmed}" sudah ada.`,
+    };
+  }
+  const existingCustom = sanitizeCustomTables(current.customTables);
+  const nextCustom = [...existingCustom, trimmed];
+  const nextCaps: Record<string, number> = { ...current.capacities };
+  const nextConfigs: Record<string, TableConfig> = { ...(current.configs ?? {}) };
+  const capNum = Math.max(1, Math.round(Number(options?.capacity) || 4));
+  const shape: TableShape = options?.shape ?? 'square';
+  const area: TableArea = options?.area ?? 'Lantai 1';
+  const size: TableSize = options?.size ?? 'sm';
+  const offsetIdx = existingCustom.length % 6;
+  nextCaps[trimmed] = capNum;
+  nextConfigs[trimmed] = {
+    capacity: capNum,
+    shape,
+    area,
+    size,
+    shapeConfigured: options?.shapeConfigured ?? true,
+    enabled: true,
+    x: 42 + offsetIdx * 4,
+    y: 44 + (offsetIdx % 3) * 6,
+  };
+  const saved = saveTableCapacity(
+    cleanOutlet,
+    nextCaps,
+    nextConfigs,
+    current.elements,
+    current.areaLayouts,
+    nextCustom,
+  );
+  return { payload: saved, addedName: trimmed };
 }

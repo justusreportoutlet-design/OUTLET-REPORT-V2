@@ -54,6 +54,7 @@ import {
   createFloorElement,
   createSectionPresetABC,
   createSmokingNonSmokingSections,
+  generateTableNumberRange,
   getAreaRoomPolygon,
   getDefaultTablePosition,
   getNextSuggestedTableName,
@@ -174,11 +175,16 @@ export function RegionalControlView({
   const [bulkArea, setBulkArea] = useState<TableArea>('Lantai 1');
   const [customTablesDraft, setCustomTablesDraft] = useState<string[]>([]);
   const [showAddTableForm, setShowAddTableForm] = useState(false);
+  const [addTableMode, setAddTableMode] = useState<'single' | 'range'>('single');
   const [newTableName, setNewTableName] = useState('');
+  const [rangePrefix, setRangePrefix] = useState('T');
+  const [rangeStart, setRangeStart] = useState('41');
+  const [rangeEnd, setRangeEnd] = useState('45');
   const [newTableCapacity, setNewTableCapacity] = useState('4');
   const [newTableShape, setNewTableShape] = useState<TableShape>('square');
   const [newTableSize, setNewTableSize] = useState<TableSize>('sm');
   const [newTableArea, setNewTableArea] = useState<TableArea>('Lantai 1');
+  const [renameTableDraft, setRenameTableDraft] = useState('');
   const [copyTargetOutlet, setCopyTargetOutlet] = useState('');
   const [capacityRefreshTick, setCapacityRefreshTick] = useState(0);
 
@@ -854,6 +860,57 @@ export function RegionalControlView({
   };
 
   const handleAddCustomTable = () => {
+    const capNum = Math.max(1, Math.round(Number(newTableCapacity) || 4));
+    if (addTableMode === 'range') {
+      const startNum = Math.max(1, Math.round(Number(rangeStart) || 41));
+      const endNum = Math.max(startNum, Math.round(Number(rangeEnd) || startNum));
+      const generated = generateTableNumberRange(
+        rangePrefix,
+        startNum,
+        endNum,
+        allTables,
+      );
+      if (generated.length === 0) {
+        showNotice(
+          'Semua nomor meja pada rentang tersebut sudah ada. Ubah awalan atau rentang nomor.',
+        );
+        return;
+      }
+      setCustomTablesDraft((prev) => [...prev, ...generated]);
+      setCapacityDraft((prev) => {
+        const next = { ...prev };
+        generated.forEach((name, idx) => {
+          const totalIdx = customTablesDraft.length + idx;
+          const col = totalIdx % 6;
+          const row = Math.floor(totalIdx / 6) % 5;
+          next[name] = {
+            capacity: String(capNum),
+            shape: newTableShape,
+            area: newTableArea,
+            size: newTableSize,
+            shapeConfigured: true,
+            enabled: true,
+            x: Math.min(88, 16 + col * 13),
+            y: Math.min(88, 22 + row * 14),
+          };
+        });
+        return next;
+      });
+      setActiveElementId(null);
+      setActiveSectionId(null);
+      setActiveLayoutTable(generated[0]);
+      setRenameTableDraft(generated[0]);
+      setCapacityViewMode('layout');
+      if (capacityAreaFilter !== 'ALL' && capacityAreaFilter !== newTableArea) {
+        setCapacityAreaFilter(newTableArea);
+      }
+      setShowAddTableForm(false);
+      showNotice(
+        `${generated.length} nomor meja (${generated[0]}${generated.length > 1 ? ` s/d ${generated[generated.length - 1]}` : ''}) ditambahkan ke ${newTableArea}. Klik Simpan/Salurkan agar tampil di Reservasi.`,
+      );
+      return;
+    }
+
     const suggested = getNextSuggestedTableName(allTables);
     const trimmed = newTableName.trim().slice(0, 24) || suggested;
     const exists = allTables.some(
@@ -863,7 +920,6 @@ export function RegionalControlView({
       showNotice(`Meja "${trimmed}" sudah ada. Gunakan nama meja lain.`);
       return;
     }
-    const capNum = Math.max(1, Math.round(Number(newTableCapacity) || 4));
     const offsetIdx = customTablesDraft.length % 6;
     const spawnX = 42 + offsetIdx * 4;
     const spawnY = 44 + (offsetIdx % 3) * 6;
@@ -884,6 +940,7 @@ export function RegionalControlView({
     setActiveElementId(null);
     setActiveSectionId(null);
     setActiveLayoutTable(trimmed);
+    setRenameTableDraft(trimmed);
     setCapacityViewMode('layout');
     if (capacityAreaFilter !== 'ALL' && capacityAreaFilter !== newTableArea) {
       setCapacityAreaFilter(newTableArea);
@@ -892,6 +949,37 @@ export function RegionalControlView({
     setShowAddTableForm(false);
     showNotice(
       `Meja "${trimmed}" (${capNum} pax) ditambahkan ke ${newTableArea}. Klik Simpan/Salurkan agar tampil di Reservasi.`,
+    );
+  };
+
+  const handleRenameCustomTable = (oldName: string, rawNewName: string) => {
+    if (!customTablesDraft.includes(oldName)) return;
+    const trimmed = rawNewName.trim().slice(0, 24);
+    if (!trimmed || trimmed === oldName) return;
+    const conflict = allTables.some(
+      (t) => t !== oldName && t.toLowerCase() === trimmed.toLowerCase(),
+    );
+    if (conflict) {
+      showNotice(`Nomor meja "${trimmed}" sudah ada.`);
+      return;
+    }
+    setCustomTablesDraft((prev) =>
+      prev.map((t) => (t === oldName ? trimmed : t)),
+    );
+    setCapacityDraft((prev) => {
+      const entry = prev[oldName];
+      if (!entry) return prev;
+      const next = { ...prev };
+      delete next[oldName];
+      next[trimmed] = entry;
+      return next;
+    });
+    if (activeLayoutTable === oldName) {
+      setActiveLayoutTable(trimmed);
+    }
+    setRenameTableDraft(trimmed);
+    showNotice(
+      `Nomor meja "${oldName}" diubah menjadi "${trimmed}". Klik Simpan/Salurkan untuk memperbarui Reservasi.`,
     );
   };
 
@@ -1632,6 +1720,14 @@ export function RegionalControlView({
                           : capacityAreaFilter,
                       );
                       setNewTableName('');
+                      const nextSug = getNextSuggestedTableName(allTables);
+                      const nextMatch = /^t(\d+)$/i.exec(nextSug);
+                      if (nextMatch) {
+                        const s = Number(nextMatch[1]);
+                        setRangePrefix('T');
+                        setRangeStart(String(s));
+                        setRangeEnd(String(s + 4));
+                      }
                     }
                     return nextOpen;
                   });
@@ -1643,7 +1739,7 @@ export function RegionalControlView({
                 }`}
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>Add Table</span>
+                <span>Add Nomor Table</span>
               </button>
 
               <div className="inline-flex rounded-xl border border-slate-200 bg-[#F4F5F9] p-1">
@@ -1678,33 +1774,113 @@ export function RegionalControlView({
           {showAddTableForm && (
             <div className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5">
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-black text-emerald-900 uppercase">
-                  Tambah Meja Baru — {capacityOutlet}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-black text-emerald-900 uppercase">
+                    Tambah Nomor Table — {capacityOutlet}
+                  </span>
+                  <div className="inline-flex rounded-lg border border-emerald-300 bg-white p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setAddTableMode('single')}
+                      className={`rounded-md px-2.5 py-0.5 text-[11px] font-extrabold transition-colors ${
+                        addTableMode === 'single'
+                          ? 'bg-emerald-700 text-white'
+                          : 'text-emerald-800 hover:bg-emerald-50'
+                      }`}
+                    >
+                      Satuan
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddTableMode('range')}
+                      className={`rounded-md px-2.5 py-0.5 text-[11px] font-extrabold transition-colors ${
+                        addTableMode === 'range'
+                          ? 'bg-emerald-700 text-white'
+                          : 'text-emerald-800 hover:bg-emerald-50'
+                      }`}
+                    >
+                      Banyak Nomor
+                    </button>
+                  </div>
+                </div>
                 <span className="text-[11px] font-medium text-emerald-800">
-                  Kosongkan nama untuk otomatis pakai &ldquo;{getNextSuggestedTableName(allTables)}&rdquo;
+                  {addTableMode === 'single'
+                    ? `Kosongkan nama untuk otomatis pakai "${getNextSuggestedTableName(allTables)}"`
+                    : (() => {
+                        const preview = generateTableNumberRange(
+                          rangePrefix,
+                          Number(rangeStart) || 41,
+                          Number(rangeEnd) || Number(rangeStart) || 41,
+                          allTables,
+                        );
+                        return preview.length > 0
+                          ? `Akan menambahkan ${preview.length} nomor: ${preview[0]}${preview.length > 1 ? ` s/d ${preview[preview.length - 1]}` : ''}`
+                          : 'Tidak ada nomor baru dalam rentang ini';
+                      })()}
                 </span>
               </div>
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
-                <div>
-                  <label className="mb-1 block text-[10px] font-extrabold text-emerald-900 uppercase">
-                    Nama / Nomor Meja
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={24}
-                    value={newTableName}
-                    onChange={(e) => setNewTableName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddCustomTable();
-                      }
-                    }}
-                    placeholder={getNextSuggestedTableName(allTables)}
-                    className="h-9 w-full rounded-lg border border-emerald-300 bg-white px-2.5 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
-                  />
-                </div>
+                {addTableMode === 'single' ? (
+                  <div>
+                    <label className="mb-1 block text-[10px] font-extrabold text-emerald-900 uppercase">
+                      Nomor / Nama Meja
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={24}
+                      value={newTableName}
+                      onChange={(e) => setNewTableName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddCustomTable();
+                        }
+                      }}
+                      placeholder={getNextSuggestedTableName(allTables)}
+                      className="h-9 w-full rounded-lg border border-emerald-300 bg-white px-2.5 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                    />
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <div>
+                      <label className="mb-1 block text-[10px] font-extrabold text-emerald-900 uppercase">
+                        Prefix
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={10}
+                        value={rangePrefix}
+                        onChange={(e) => setRangePrefix(e.target.value)}
+                        placeholder="T"
+                        className="h-9 w-full rounded-lg border border-emerald-300 bg-white px-2 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[10px] font-extrabold text-emerald-900 uppercase">
+                        Dari
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={rangeStart}
+                        onChange={(e) => setRangeStart(e.target.value)}
+                        className="h-9 w-full rounded-lg border border-emerald-300 bg-white px-2 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[10px] font-extrabold text-emerald-900 uppercase">
+                        Sampai
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={rangeEnd}
+                        onChange={(e) => setRangeEnd(e.target.value)}
+                        className="h-9 w-full rounded-lg border border-emerald-300 bg-white px-2 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                      />
+                    </div>
+                  </div>
+                )}
                 <div>
                   <label className="mb-1 block text-[10px] font-extrabold text-emerald-900 uppercase">
                     Kapasitas (Pax)
@@ -2750,9 +2926,44 @@ export function RegionalControlView({
                     <span className="block text-[10px] font-bold tracking-wider text-[#6C3BFF] uppercase">
                       Meja Aktif
                     </span>
-                    <strong className="text-base font-black text-[#1E2A8A]">
-                      {activeLayoutTable}
-                    </strong>
+                    {customTablesDraft.includes(activeLayoutTable) ? (
+                      <div className="mt-0.5 flex items-center gap-1">
+                        <input
+                          type="text"
+                          maxLength={24}
+                          value={renameTableDraft || activeLayoutTable}
+                          onChange={(e) => setRenameTableDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleRenameCustomTable(
+                                activeLayoutTable,
+                                renameTableDraft || activeLayoutTable,
+                              );
+                            }
+                          }}
+                          aria-label="Ubah nomor meja"
+                          className="min-h-[34px] w-28 rounded-lg border border-[#6C3BFF]/40 bg-white px-2 text-xs font-black text-[#1E2A8A] outline-none focus:border-[#6C3BFF]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleRenameCustomTable(
+                              activeLayoutTable,
+                              renameTableDraft || activeLayoutTable,
+                            )
+                          }
+                          title="Simpan nomor meja baru"
+                          className="inline-flex min-h-[34px] items-center rounded-lg bg-[#6C3BFF] px-2 text-[10px] font-extrabold text-white hover:bg-[#5B2BE8]"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <strong className="text-base font-black text-[#1E2A8A]">
+                        {activeLayoutTable}
+                      </strong>
+                    )}
                   </div>
 
                   <div className="w-24">
@@ -3146,7 +3357,10 @@ export function RegionalControlView({
                     onResizeCanvas={(height) =>
                       updateAreaLayoutDraft(areaName, { canvasHeight: height })
                     }
-                    onActiveTableChange={setActiveLayoutTable}
+                    onActiveTableChange={(tbl) => {
+                      setActiveLayoutTable(tbl);
+                      setRenameTableDraft(tbl ?? '');
+                    }}
                     onActiveElementChange={setActiveElementId}
                     onActiveSectionChange={setActiveSectionId}
                   />

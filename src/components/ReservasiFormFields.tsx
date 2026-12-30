@@ -8,6 +8,7 @@ import {
   MapPin,
   MessageSquareText,
   Phone,
+  Plus,
   UserCheck,
   Users,
   Utensils,
@@ -24,12 +25,18 @@ import type { ExtractedReservasiPayload } from '../utils/reservasiJson';
 import {
   TABLE_AREA_OPTIONS,
   TABLE_CAPACITY_UPDATED_EVENT,
+  TABLE_SHAPE_OPTIONS,
+  TABLE_SIZE_OPTIONS,
+  addCustomTableToOutlet,
   getAllOutletTables,
+  getNextSuggestedTableName,
   getTableConfig,
   hasCustomFloorLayout,
   isTableVisibleOnLayout,
   loadTableCapacity,
   type TableArea,
+  type TableShape,
+  type TableSize,
 } from '../utils/tableCapacity';
 import { TableFloorPlan } from './TableFloorPlan';
 import { TableShapeIcon } from './TableShapeIcon';
@@ -418,7 +425,10 @@ export function extractTableTokens(rawTable: string): string[] {
     .filter(Boolean);
 }
 
-export function parseSelectedTables(rawTable: string): string[] {
+export function parseSelectedTables(
+  rawTable: string,
+  availableTables: string[] = RESERVASI_TABLE_OPTIONS,
+): string[] {
   const parts = rawTable
     .split(/[,/&+]+/)
     .map((p) => p.trim())
@@ -431,7 +441,7 @@ export function parseSelectedTables(rawTable: string): string[] {
     const tok = m ? `t${m[1]}` : cleaned;
     if (!tok || seen.has(tok)) continue;
     seen.add(tok);
-    const matchedOpt = RESERVASI_TABLE_OPTIONS.find(
+    const matchedOpt = availableTables.find(
       (opt) => (extractTableTokens(opt)[0] ?? opt.toLowerCase()) === tok,
     );
     result.push(matchedOpt ?? part);
@@ -987,17 +997,18 @@ export function ReservasiFormFields({
   const isSalesManager = kategoriVal.trim().toLowerCase() === 'sales manager';
   const isRegular = kategoriVal.trim().toLowerCase() === 'regular';
 
-  const selectedTables = useMemo(
-    () => parseSelectedTables(tableVal),
-    [tableVal],
-  );
-  const selectedTableTokenSet = useMemo(
-    () => new Set(extractTableTokens(tableVal)),
-    [tableVal],
-  );
-
   const [tableCapTick, setTableCapTick] = useState(0);
   const [tableAreaFilter, setTableAreaFilter] = useState<'ALL' | TableArea>('ALL');
+  const [showAddResTable, setShowAddResTable] = useState(false);
+  const [resNewTableName, setResNewTableName] = useState('');
+  const [resNewTableCap, setResNewTableCap] = useState('4');
+  const [resNewTableShape, setResNewTableShape] = useState<TableShape>('square');
+  const [resNewTableSize, setResNewTableSize] = useState<TableSize>('sm');
+  const [resNewTableArea, setResNewTableArea] = useState<TableArea>('Lantai 1');
+  const [resNewTableMsg, setResNewTableMsg] = useState<{
+    kind: 'ok' | 'err';
+    text: string;
+  } | null>(null);
   useEffect(() => {
     const syncCap = () => setTableCapTick((t) => t + 1);
     window.addEventListener(TABLE_CAPACITY_UPDATED_EVENT, syncCap);
@@ -1018,6 +1029,10 @@ export function ReservasiFormFields({
     () => getAllOutletTables(tableCapacityPayload),
     [tableCapacityPayload],
   );
+  const selectedTables = useMemo(
+    () => parseSelectedTables(tableVal, allTableOptions),
+    [tableVal, allTableOptions],
+  );
   const hasFloorPlan = useMemo(
     () => hasCustomFloorLayout(tableCapacityPayload),
     [tableCapacityPayload],
@@ -1025,6 +1040,41 @@ export function ReservasiFormFields({
   const [tableViewMode, setTableViewMode] = useState<'layout' | 'grid'>(() =>
     hasCustomFloorLayout(loadTableCapacity(outlet)) ? 'layout' : 'grid',
   );
+
+  const selectedTableTokenSet = useMemo(
+    () => new Set(extractTableTokens(tableVal)),
+    [tableVal],
+  );
+
+  const handleAddReservasiTableNumber = () => {
+    const result = addCustomTableToOutlet(outlet, resNewTableName, {
+      capacity: Math.max(1, Math.round(Number(resNewTableCap) || 4)),
+      shape: resNewTableShape,
+      size: resNewTableSize,
+      area: resNewTableArea,
+      shapeConfigured: true,
+    });
+    if (!result.addedName) {
+      setResNewTableMsg({
+        kind: 'err',
+        text: result.error ?? 'Gagal menambahkan nomor meja.',
+      });
+      return;
+    }
+    const added = result.addedName;
+    const tok = extractTableTokens(added)[0] ?? added.toLowerCase();
+    if (!selectedTableTokenSet.has(tok)) {
+      onChange(1, formatMergedTables([...selectedTables, added]));
+    }
+    setResNewTableName('');
+    setResNewTableMsg({
+      kind: 'ok',
+      text: `Nomor meja "${added}" berhasil ditambahkan ke ${resNewTableArea} & dipilih.`,
+    });
+    setTableCapTick((t) => t + 1);
+    setShowAddResTable(false);
+    window.setTimeout(() => setResNewTableMsg(null), 3500);
+  };
 
   useEffect(() => {
     setTableViewMode(hasFloorPlan ? 'layout' : 'grid');
@@ -1765,33 +1815,189 @@ export function ReservasiFormFields({
               })}
             </div>
 
-            <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setTableViewMode('layout')}
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
-                  tableViewMode === 'layout'
-                    ? 'bg-[#1E2A8A] text-white'
-                    : 'text-slate-600 hover:text-slate-900'
+                onClick={() => {
+                  setShowAddResTable((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      setResNewTableArea(
+                        tableAreaFilter === 'ALL' ? 'Lantai 1' : tableAreaFilter,
+                      );
+                      setResNewTableName('');
+                      setResNewTableMsg(null);
+                    }
+                    return next;
+                  });
+                }}
+                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11px] font-extrabold transition-colors ${
+                  showAddResTable
+                    ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
+                    : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:border-emerald-500 hover:bg-emerald-100'
                 }`}
               >
-                <MapIcon className="h-3.5 w-3.5" />
-                <span>Denah Layout</span>
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Nomor Table</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setTableViewMode('grid')}
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
-                  tableViewMode === 'grid'
-                    ? 'bg-[#1E2A8A] text-white'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                <span>Daftar Grid</span>
-              </button>
+
+              <div className="inline-flex rounded-xl border border-slate-200 bg-white p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setTableViewMode('layout')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                    tableViewMode === 'layout'
+                      ? 'bg-[#1E2A8A] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <MapIcon className="h-3.5 w-3.5" />
+                  <span>Denah Layout</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTableViewMode('grid')}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-extrabold transition-colors ${
+                    tableViewMode === 'grid'
+                      ? 'bg-[#1E2A8A] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                  <span>Daftar Grid</span>
+                </button>
+              </div>
             </div>
           </div>
+
+          {resNewTableMsg && !showAddResTable && (
+            <div
+              className={`mb-2.5 rounded-xl border px-3 py-1.5 text-[11px] font-bold ${
+                resNewTableMsg.kind === 'ok'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border-red-200 bg-red-50 text-red-700'
+              }`}
+            >
+              {resNewTableMsg.text}
+            </div>
+          )}
+
+          {showAddResTable && (
+            <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50/80 p-3">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-black text-emerald-900 uppercase">
+                  Tambah Nomor Table Baru — {outlet}
+                </span>
+                <span className="text-[10px] font-semibold text-emerald-800">
+                  Kosongkan untuk otomatis &ldquo;{getNextSuggestedTableName(allTableOptions)}&rdquo;
+                </span>
+              </div>
+              {resNewTableMsg?.kind === 'err' && (
+                <div className="mb-2 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-bold text-red-700">
+                  {resNewTableMsg.text}
+                </div>
+              )}
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-6">
+                <div>
+                  <label className="mb-0.5 block text-[10px] font-extrabold text-emerald-900 uppercase">
+                    Nomor Table
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={24}
+                    value={resNewTableName}
+                    onChange={(e) => setResNewTableName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddReservasiTableNumber();
+                      }
+                    }}
+                    placeholder={getNextSuggestedTableName(allTableOptions)}
+                    className="h-8 w-full rounded-lg border border-emerald-300 bg-white px-2 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-0.5 block text-[10px] font-extrabold text-emerald-900 uppercase">
+                    Kapasitas
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={40}
+                    value={resNewTableCap}
+                    onChange={(e) => setResNewTableCap(e.target.value)}
+                    className="h-8 w-full rounded-lg border border-emerald-300 bg-white px-2 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-0.5 block text-[10px] font-extrabold text-emerald-900 uppercase">
+                    Bentuk
+                  </label>
+                  <select
+                    value={resNewTableShape}
+                    onChange={(e) => setResNewTableShape(e.target.value as TableShape)}
+                    className="h-8 w-full rounded-lg border border-emerald-300 bg-white px-2 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                  >
+                    {TABLE_SHAPE_OPTIONS.map((opt) => (
+                      <option key={`res-ns-${opt.value}`} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-0.5 block text-[10px] font-extrabold text-emerald-900 uppercase">
+                    Ukuran
+                  </label>
+                  <select
+                    value={resNewTableSize}
+                    onChange={(e) => setResNewTableSize(e.target.value as TableSize)}
+                    className="h-8 w-full rounded-lg border border-emerald-300 bg-white px-2 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                  >
+                    {TABLE_SIZE_OPTIONS.map((opt) => (
+                      <option key={`res-nsz-${opt.value}`} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-0.5 block text-[10px] font-extrabold text-emerald-900 uppercase">
+                    Area
+                  </label>
+                  <select
+                    value={resNewTableArea}
+                    onChange={(e) => setResNewTableArea(e.target.value as TableArea)}
+                    className="h-8 w-full rounded-lg border border-emerald-300 bg-white px-2 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                  >
+                    {TABLE_AREA_OPTIONS.map((areaName) => (
+                      <option key={`res-na-${areaName}`} value={areaName}>
+                        {areaName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleAddReservasiTableNumber}
+                    className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-700 px-2.5 text-xs font-extrabold text-white hover:bg-emerald-800"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Tambah</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddResTable(false)}
+                    className="inline-flex h-8 items-center justify-center rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    Batal
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {tableViewMode === 'layout' ? (
             <div className="space-y-3">
