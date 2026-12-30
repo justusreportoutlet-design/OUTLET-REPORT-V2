@@ -24,6 +24,7 @@ import type { ExtractedReservasiPayload } from '../utils/reservasiJson';
 import {
   TABLE_AREA_OPTIONS,
   TABLE_CAPACITY_UPDATED_EVENT,
+  getAllOutletTables,
   getTableConfig,
   hasCustomFloorLayout,
   isTableVisibleOnLayout,
@@ -1013,6 +1014,10 @@ export function ReservasiFormFields({
     [outlet, tableCapTick],
   );
   const tableCapacityMap = tableCapacityPayload.capacities;
+  const allTableOptions = useMemo(
+    () => getAllOutletTables(tableCapacityPayload),
+    [tableCapacityPayload],
+  );
   const hasFloorPlan = useMemo(
     () => hasCustomFloorLayout(tableCapacityPayload),
     [tableCapacityPayload],
@@ -1026,7 +1031,7 @@ export function ReservasiFormFields({
   }, [outlet, hasFloorPlan]);
 
   const visibleTableOptions = useMemo(() => {
-    return RESERVASI_TABLE_OPTIONS.filter((tbl) => {
+    return allTableOptions.filter((tbl) => {
       const cfg = getTableConfig(tableCapacityPayload, tbl);
       const tok = extractTableTokens(tbl)[0] ?? tbl.toLowerCase();
       const isCurrentlySelected = selectedTableTokenSet.has(tok);
@@ -1034,7 +1039,7 @@ export function ReservasiFormFields({
       if (tableAreaFilter === 'ALL') return true;
       return cfg.area === tableAreaFilter;
     });
-  }, [tableAreaFilter, tableCapacityPayload, selectedTableTokenSet]);
+  }, [allTableOptions, tableAreaFilter, tableCapacityPayload, selectedTableTokenSet]);
 
   const selectedCapacityInfo = useMemo(() => {
     let total = 0;
@@ -1098,7 +1103,7 @@ export function ReservasiFormFields({
 
   const dualSlotTables = useMemo(() => {
     const items: Array<{ table: string; summary: TableSlotSummary }> = [];
-    for (const tbl of RESERVASI_TABLE_OPTIONS) {
+    for (const tbl of allTableOptions) {
       const tok = extractTableTokens(tbl)[0] ?? tbl.toLowerCase();
       const s = tableSlotMap.get(tok);
       if (s && s.lunch.length > 0 && s.dinner.length > 0) {
@@ -1106,7 +1111,7 @@ export function ReservasiFormFields({
       }
     }
     return items;
-  }, [tableSlotMap]);
+  }, [allTableOptions, tableSlotMap]);
 
   const tableConflicts = useMemo(
     () =>
@@ -1735,7 +1740,7 @@ export function ReservasiFormFields({
               </button>
               {TABLE_AREA_OPTIONS.map((areaName) => {
                 const active = tableAreaFilter === areaName;
-                const count = RESERVASI_TABLE_OPTIONS.filter((t) => {
+                const count = allTableOptions.filter((t) => {
                   const cfg = getTableConfig(tableCapacityPayload, t);
                   if (cfg.area !== areaName) return false;
                   if (tableViewMode === 'layout') {
@@ -1794,7 +1799,7 @@ export function ReservasiFormFields({
                 ? TABLE_AREA_OPTIONS
                 : [tableAreaFilter]
               ).map((areaName) => {
-                const areaTables = RESERVASI_TABLE_OPTIONS.filter((tbl) => {
+                const areaTables = allTableOptions.filter((tbl) => {
                   const cfg = getTableConfig(tableCapacityPayload, tbl);
                   if (cfg.area !== areaName) return false;
                   return isTableVisibleOnLayout(cfg);

@@ -56,6 +56,7 @@ import {
   createSmokingNonSmokingSections,
   getAreaRoomPolygon,
   getDefaultTablePosition,
+  getNextSuggestedTableName,
   getTableCapacitySummary,
   getTableConfig,
   loadTableCapacity,
@@ -171,8 +172,20 @@ export function RegionalControlView({
   const [bulkRegularSeats, setBulkRegularSeats] = useState('4');
   const [bulkShape, setBulkShape] = useState<TableShape>('square');
   const [bulkArea, setBulkArea] = useState<TableArea>('Lantai 1');
+  const [customTablesDraft, setCustomTablesDraft] = useState<string[]>([]);
+  const [showAddTableForm, setShowAddTableForm] = useState(false);
+  const [newTableName, setNewTableName] = useState('');
+  const [newTableCapacity, setNewTableCapacity] = useState('4');
+  const [newTableShape, setNewTableShape] = useState<TableShape>('square');
+  const [newTableSize, setNewTableSize] = useState<TableSize>('sm');
+  const [newTableArea, setNewTableArea] = useState<TableArea>('Lantai 1');
   const [copyTargetOutlet, setCopyTargetOutlet] = useState('');
   const [capacityRefreshTick, setCapacityRefreshTick] = useState(0);
+
+  const allTables = useMemo(
+    () => [...VALID_RESERVASI_TABLES, ...customTablesDraft],
+    [customTablesDraft],
+  );
 
   const showNotice = (message: string) => {
     setNotice(message);
@@ -248,7 +261,8 @@ export function RegionalControlView({
         size?: TableSize;
       }
     > = {};
-    for (const t of VALID_RESERVASI_TABLES) {
+    const loadedCustom = payload.customTables ?? [];
+    for (const t of [...VALID_RESERVASI_TABLES, ...loadedCustom]) {
       const cfg = getTableConfig(payload, t);
       next[t] = {
         capacity: cfg.capacity > 0 ? String(cfg.capacity) : '',
@@ -264,6 +278,7 @@ export function RegionalControlView({
         ...(cfg.size !== undefined ? { size: cfg.size } : {}),
       };
     }
+    setCustomTablesDraft(loadedCustom);
     setCapacityDraft(next);
     setElementsDraft(payload.elements ?? []);
     setAreaLayoutsDraft(payload.areaLayouts ?? {});
@@ -440,7 +455,7 @@ export function RegionalControlView({
   const buildCapacitySaveMaps = () => {
     const numericMap: Record<string, number> = {};
     const configMap: Record<string, TableConfig> = {};
-    for (const t of VALID_RESERVASI_TABLES) {
+    for (const t of allTables) {
       const entry = capacityDraft[t];
       const num = Math.max(0, Math.round(Number(entry?.capacity) || 0));
       const shape: TableShape =
@@ -641,7 +656,7 @@ export function RegionalControlView({
     let movedTables = 0;
     setCapacityDraft((prev) => {
       const next = { ...prev };
-      for (const t of VALID_RESERVASI_TABLES) {
+      for (const t of allTables) {
         const cur = next[t];
         if (!cur) continue;
         if (cur.area === sourceArea && (cur.shapeConfigured || cur.capacity)) {
@@ -763,7 +778,7 @@ export function RegionalControlView({
   };
 
   const handleAutoArrangeArea = (targetArea: TableArea) => {
-    const areaTables = VALID_RESERVASI_TABLES.filter((t) => {
+    const areaTables = allTables.filter((t) => {
       const e = capacityDraft[t];
       return (
         (e?.area ?? 'Lantai 1') === targetArea &&
@@ -838,8 +853,66 @@ export function RegionalControlView({
     setCapacityViewMode('layout');
   };
 
+  const handleAddCustomTable = () => {
+    const suggested = getNextSuggestedTableName(allTables);
+    const trimmed = newTableName.trim().slice(0, 24) || suggested;
+    const exists = allTables.some(
+      (t) => t.toLowerCase() === trimmed.toLowerCase(),
+    );
+    if (exists) {
+      showNotice(`Meja "${trimmed}" sudah ada. Gunakan nama meja lain.`);
+      return;
+    }
+    const capNum = Math.max(1, Math.round(Number(newTableCapacity) || 4));
+    const offsetIdx = customTablesDraft.length % 6;
+    const spawnX = 42 + offsetIdx * 4;
+    const spawnY = 44 + (offsetIdx % 3) * 6;
+    setCustomTablesDraft((prev) => [...prev, trimmed]);
+    setCapacityDraft((prev) => ({
+      ...prev,
+      [trimmed]: {
+        capacity: String(capNum),
+        shape: newTableShape,
+        area: newTableArea,
+        size: newTableSize,
+        shapeConfigured: true,
+        enabled: true,
+        x: spawnX,
+        y: spawnY,
+      },
+    }));
+    setActiveElementId(null);
+    setActiveSectionId(null);
+    setActiveLayoutTable(trimmed);
+    setCapacityViewMode('layout');
+    if (capacityAreaFilter !== 'ALL' && capacityAreaFilter !== newTableArea) {
+      setCapacityAreaFilter(newTableArea);
+    }
+    setNewTableName('');
+    setShowAddTableForm(false);
+    showNotice(
+      `Meja "${trimmed}" (${capNum} pax) ditambahkan ke ${newTableArea}. Klik Simpan/Salurkan agar tampil di Reservasi.`,
+    );
+  };
+
+  const handleDeleteCustomTable = (tableName: string) => {
+    if (!customTablesDraft.includes(tableName)) return;
+    setCustomTablesDraft((prev) => prev.filter((t) => t !== tableName));
+    setCapacityDraft((prev) => {
+      const next = { ...prev };
+      delete next[tableName];
+      return next;
+    });
+    if (activeLayoutTable === tableName) {
+      setActiveLayoutTable(null);
+    }
+    showNotice(
+      `Meja tambahan "${tableName}" dihapus. Klik Simpan/Salurkan untuk memperbarui Reservasi.`,
+    );
+  };
+
   const getBulkTargetTables = () =>
-    VALID_RESERVASI_TABLES.filter((t) => {
+    allTables.filter((t) => {
       if (capacityAreaFilter !== 'ALL') {
         return (capacityDraft[t]?.area ?? 'Lantai 1') === capacityAreaFilter;
       }
@@ -915,6 +988,7 @@ export function RegionalControlView({
       configMap,
       elementsDraft,
       areaLayoutsDraft,
+      customTablesDraft,
     );
     onDataChange?.();
     const summary = getTableCapacitySummary(loadTableCapacity(targetOutlet));
@@ -933,6 +1007,7 @@ export function RegionalControlView({
       configMap,
       elementsDraft,
       areaLayoutsDraft,
+      customTablesDraft,
     );
     onDataChange?.();
     showNotice(
@@ -951,7 +1026,7 @@ export function RegionalControlView({
       'Lantai 2': { tables: 0, seats: 0 },
       'Area Smoking': { tables: 0, seats: 0 },
     };
-    for (const t of VALID_RESERVASI_TABLES) {
+    for (const t of allTables) {
       const entry = capacityDraft[t];
       if (entry?.enabled === false) {
         disabledTables += 1;
@@ -970,16 +1045,16 @@ export function RegionalControlView({
       }
     }
     return { totalSeats, configuredTables, vipSeats, disabledTables, byArea };
-  }, [capacityDraft]);
+  }, [allTables, capacityDraft]);
 
   const filteredCapacityTables = useMemo(
     () =>
       capacityAreaFilter === 'ALL'
-        ? VALID_RESERVASI_TABLES
-        : VALID_RESERVASI_TABLES.filter(
+        ? allTables
+        : allTables.filter(
             (t) => (capacityDraft[t]?.area ?? 'Lantai 1') === capacityAreaFilter,
           ),
-    [capacityAreaFilter, capacityDraft],
+    [allTables, capacityAreaFilter, capacityDraft],
   );
 
   const outletCapacityOverview = useMemo(() => {
@@ -1475,7 +1550,7 @@ export function RegionalControlView({
                 {currentCapacitySummary.totalSeats} Pax
               </div>
               <div className="text-[10px] font-semibold text-[#3B5BDB]">
-                {currentCapacitySummary.configuredTables}/{VALID_RESERVASI_TABLES.length} meja
+                {currentCapacitySummary.configuredTables}/{allTables.length} meja
               </div>
             </div>
             {TABLE_AREA_OPTIONS.map((areaName) => {
@@ -1522,7 +1597,7 @@ export function RegionalControlView({
                     : 'border-slate-200 bg-white text-slate-700 hover:border-[#6C3BFF]/50'
                 }`}
               >
-                Semua Area ({VALID_RESERVASI_TABLES.length})
+                Semua Area ({allTables.length})
               </button>
               {TABLE_AREA_OPTIONS.map((areaName) => {
                 const isActive = capacityAreaFilter === areaName;
@@ -1545,6 +1620,32 @@ export function RegionalControlView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddTableForm((prev) => {
+                    const nextOpen = !prev;
+                    if (nextOpen) {
+                      setNewTableArea(
+                        capacityAreaFilter === 'ALL'
+                          ? 'Lantai 1'
+                          : capacityAreaFilter,
+                      );
+                      setNewTableName('');
+                    }
+                    return nextOpen;
+                  });
+                }}
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-xs font-extrabold transition-colors ${
+                  showAddTableForm
+                    ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
+                    : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:border-emerald-500 hover:bg-emerald-100'
+                }`}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Table</span>
+              </button>
+
               <div className="inline-flex rounded-xl border border-slate-200 bg-[#F4F5F9] p-1">
                 <button
                   type="button"
@@ -1573,6 +1674,118 @@ export function RegionalControlView({
               </div>
             </div>
           </div>
+
+          {showAddTableForm && (
+            <div className="mb-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-black text-emerald-900 uppercase">
+                  Tambah Meja Baru — {capacityOutlet}
+                </span>
+                <span className="text-[11px] font-medium text-emerald-800">
+                  Kosongkan nama untuk otomatis pakai &ldquo;{getNextSuggestedTableName(allTables)}&rdquo;
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
+                <div>
+                  <label className="mb-1 block text-[10px] font-extrabold text-emerald-900 uppercase">
+                    Nama / Nomor Meja
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={24}
+                    value={newTableName}
+                    onChange={(e) => setNewTableName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddCustomTable();
+                      }
+                    }}
+                    placeholder={getNextSuggestedTableName(allTables)}
+                    className="h-9 w-full rounded-lg border border-emerald-300 bg-white px-2.5 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-extrabold text-emerald-900 uppercase">
+                    Kapasitas (Pax)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={40}
+                    value={newTableCapacity}
+                    onChange={(e) => setNewTableCapacity(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-emerald-300 bg-white px-2.5 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-extrabold text-emerald-900 uppercase">
+                    Bentuk Meja
+                  </label>
+                  <select
+                    value={newTableShape}
+                    onChange={(e) => setNewTableShape(e.target.value as TableShape)}
+                    className="h-9 w-full rounded-lg border border-emerald-300 bg-white px-2 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                  >
+                    {TABLE_SHAPE_OPTIONS.map((opt) => (
+                      <option key={`new-shape-${opt.value}`} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-extrabold text-emerald-900 uppercase">
+                    Ukuran Meja
+                  </label>
+                  <select
+                    value={newTableSize}
+                    onChange={(e) => setNewTableSize(e.target.value as TableSize)}
+                    className="h-9 w-full rounded-lg border border-emerald-300 bg-white px-2 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                  >
+                    {TABLE_SIZE_OPTIONS.map((opt) => (
+                      <option key={`new-size-${opt.value}`} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-[10px] font-extrabold text-emerald-900 uppercase">
+                    Area
+                  </label>
+                  <select
+                    value={newTableArea}
+                    onChange={(e) => setNewTableArea(e.target.value as TableArea)}
+                    className="h-9 w-full rounded-lg border border-emerald-300 bg-white px-2 text-xs font-bold text-slate-900 outline-none focus:border-[#6C3BFF]"
+                  >
+                    {TABLE_AREA_OPTIONS.map((areaName) => (
+                      <option key={`new-area-${areaName}`} value={areaName}>
+                        {areaName}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex items-end gap-2">
+                  <button
+                    type="button"
+                    onClick={handleAddCustomTable}
+                    className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-700 px-3 text-xs font-extrabold text-white hover:bg-emerald-800"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Tambah</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddTableForm(false)}
+                    className="inline-flex h-9 items-center justify-center rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    Batal
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Quick Bulk Tools */}
           <div className="mb-4 grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-4">
@@ -2809,13 +3022,23 @@ export function RegionalControlView({
                     <EyeOff className="h-3.5 w-3.5" />
                     <span>Nonaktifkan</span>
                   </button>
+                  {customTablesDraft.includes(activeLayoutTable) && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteCustomTable(activeLayoutTable)}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3 py-1 text-xs font-extrabold text-red-700 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Hapus Meja</span>
+                    </button>
+                  )}
                 </div>
                 );
               })()}
 
               {/* Hidden / Unconfigured Tables Quick Activation Tray */}
               {(() => {
-                const hiddenTables = VALID_RESERVASI_TABLES.filter((t) => {
+                const hiddenTables = allTables.filter((t) => {
                   const e = capacityDraft[t];
                   return e?.enabled === false || e?.shapeConfigured !== true;
                 });
@@ -2857,7 +3080,7 @@ export function RegionalControlView({
                 ? TABLE_AREA_OPTIONS
                 : [capacityAreaFilter]
               ).map((areaName) => {
-                const areaTables = VALID_RESERVASI_TABLES.filter((t) => {
+                const areaTables = allTables.filter((t) => {
                   const entry = capacityDraft[t];
                   return (
                     (entry?.area ?? 'Lantai 1') === areaName &&
@@ -2976,23 +3199,35 @@ export function RegionalControlView({
                     >
                       {tableName}
                     </label>
-                    <button
-                      type="button"
-                      onClick={() => handleToggleTableEnabled(tableName)}
-                      title={
-                        isDisabled
-                          ? `Aktifkan kembali ${tableName}`
-                          : `Nonaktifkan nomor meja ${tableName}`
-                      }
-                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-extrabold transition-colors ${
-                        isDisabled
-                          ? 'border-red-300 bg-red-100 text-red-800 hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-300'
-                          : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-red-50 hover:text-red-700 hover:border-red-200'
-                      }`}
-                    >
-                      <Power className="h-3 w-3" />
-                      <span>{isDisabled ? 'Nonaktif' : 'Aktif'}</span>
-                    </button>
+                    <div className="flex items-center gap-1">
+                      {customTablesDraft.includes(tableName) && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCustomTable(tableName)}
+                          title={`Hapus meja tambahan ${tableName}`}
+                          className="inline-flex items-center justify-center rounded-md border border-red-200 bg-white p-1 text-red-600 hover:bg-red-50"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleToggleTableEnabled(tableName)}
+                        title={
+                          isDisabled
+                            ? `Aktifkan kembali ${tableName}`
+                            : `Nonaktifkan nomor meja ${tableName}`
+                        }
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-extrabold transition-colors ${
+                          isDisabled
+                            ? 'border-red-300 bg-red-100 text-red-800 hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-300'
+                            : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-red-50 hover:text-red-700 hover:border-red-200'
+                        }`}
+                      >
+                        <Power className="h-3 w-3" />
+                        <span>{isDisabled ? 'Nonaktif' : 'Aktif'}</span>
+                      </button>
+                    </div>
                   </div>
 
                   {/* Live 3D Table + Chair / Sofa Diagram */}

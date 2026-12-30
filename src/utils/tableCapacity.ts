@@ -239,9 +239,49 @@ export interface TableCapacityPayload {
   configs?: Record<string, TableConfig>;
   elements?: FloorElement[];
   areaLayouts?: Partial<Record<TableArea, AreaLayoutConfig>>;
+  /** Custom user-added table names beyond the default T1..T40 / Vip Small / Vip Large */
+  customTables?: string[];
   updatedAt: number;
   updatedByName?: string;
   updatedByRole?: string;
+}
+
+export function sanitizeCustomTables(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const baseLower = new Set(VALID_RESERVASI_TABLES.map((t) => t.toLowerCase()));
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const clean = item.trim().slice(0, 24);
+    if (!clean) continue;
+    const low = clean.toLowerCase();
+    if (baseLower.has(low) || seen.has(low)) continue;
+    seen.add(low);
+    out.push(clean);
+  }
+  return out;
+}
+
+export function getAllOutletTables(
+  payload?: { customTables?: string[] } | null,
+): string[] {
+  const extras = sanitizeCustomTables(payload?.customTables);
+  return extras.length > 0
+    ? [...VALID_RESERVASI_TABLES, ...extras]
+    : [...VALID_RESERVASI_TABLES];
+}
+
+export function getNextSuggestedTableName(existingTables: string[]): string {
+  let maxNum = 40;
+  for (const name of existingTables) {
+    const m = /^t\s*(\d+)$/i.exec(name.trim());
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  return `T${maxNum + 1}`;
 }
 
 export function clampCoord(val: number): number {
@@ -859,7 +899,7 @@ export function getTableCapacitySummary(
     'Area Smoking': { tables: 0, seats: 0 },
   };
 
-  for (const tableName of VALID_RESERVASI_TABLES) {
+  for (const tableName of getAllOutletTables(payload)) {
     const cfg = getTableConfig(payload, tableName);
     if (cfg.enabled === false) continue;
     if (cfg.capacity > 0) {
@@ -886,6 +926,7 @@ export function loadTableCapacity(outlet?: string): TableCapacityPayload {
     configs: {},
     elements: [],
     areaLayouts: {},
+    customTables: [],
     updatedAt: 0,
   };
   if (!cleanOutlet) return empty;
@@ -962,6 +1003,7 @@ export function loadTableCapacity(outlet?: string): TableCapacityPayload {
       configs: cleanConfigs,
       elements: sanitizeFloorElements(parsed.elements),
       areaLayouts: sanitizeAreaLayouts(parsed.areaLayouts),
+      customTables: sanitizeCustomTables(parsed.customTables),
       updatedAt: Number(parsed.updatedAt) || 0,
       updatedByName:
         typeof parsed.updatedByName === 'string'
@@ -983,12 +1025,18 @@ export function saveTableCapacity(
   configs?: Record<string, TableConfig>,
   elements?: FloorElement[],
   areaLayouts?: Partial<Record<TableArea, AreaLayoutConfig>>,
+  customTables?: string[],
 ): TableCapacityPayload {
   const cleanOutlet = outlet.trim();
+  const cleanCustomTables = sanitizeCustomTables(customTables);
+  const allTables =
+    cleanCustomTables.length > 0
+      ? [...VALID_RESERVASI_TABLES, ...cleanCustomTables]
+      : VALID_RESERVASI_TABLES;
   const cleanCaps: Record<string, number> = {};
   const cleanConfigs: Record<string, TableConfig> = {};
 
-  for (const tableName of VALID_RESERVASI_TABLES) {
+  for (const tableName of allTables) {
     const cfg = configs?.[tableName];
     const num = Math.max(
       0,
@@ -1033,6 +1081,7 @@ export function saveTableCapacity(
     configs: cleanConfigs,
     elements: sanitizeFloorElements(elements),
     areaLayouts: sanitizeAreaLayouts(areaLayouts),
+    ...(cleanCustomTables.length > 0 ? { customTables: cleanCustomTables } : {}),
     updatedAt: Date.now(),
     ...(activeUser.name ? { updatedByName: activeUser.name } : {}),
     ...(activeUser.role ? { updatedByRole: activeUser.role } : {}),
