@@ -84,8 +84,12 @@ export interface FloorElement {
   width?: number;
   /** Height/thickness in pixels on canvas */
   height?: number;
-  /** Curve offset in pixels for line elements (-120..120; 0 = straight) */
+  /** Curve offset in pixels for line elements (-120..120; legacy symmetric fallback) */
   curve?: number;
+  /** Independent curve offset near start endpoint (-120..120; 0 = straight) */
+  curveStart?: number;
+  /** Independent curve offset near end endpoint (-120..120; 0 = straight) */
+  curveEnd?: number;
   /** Rotation in degrees (0-359) */
   rotation?: number;
 }
@@ -167,12 +171,24 @@ export interface AreaSection {
   height: number;
 }
 
+export const DEFAULT_CANVAS_HEIGHT = 720;
+export const MIN_CANVAS_HEIGHT = 480;
+export const MAX_CANVAS_HEIGHT = 1400;
+
+export function clampCanvasHeight(raw: unknown): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return DEFAULT_CANVAS_HEIGHT;
+  return Math.max(MIN_CANVAS_HEIGHT, Math.min(MAX_CANVAS_HEIGHT, Math.round(n)));
+}
+
 export interface AreaLayoutConfig {
   shape: AreaRoomShape;
   /** Horizontal notch / wing proportion (30-70%) */
   cutX?: number;
   /** Vertical notch / wing proportion (30-70%) */
   cutY?: number;
+  /** Floor plan canvas height in pixels (480-1400, default 720) */
+  canvasHeight?: number;
   sections: AreaSection[];
 }
 
@@ -262,12 +278,27 @@ export function getFloorElementMeta(type: FloorElementType) {
   );
 }
 
+function clampLineCurve(raw: unknown, fallback = 0): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(-120, Math.min(120, Math.round(n)));
+}
+
 export function createFloorElement(
   type: FloorElementType,
   area: TableArea,
   overrides?: Partial<FloorElement>,
 ): FloorElement {
   const meta = getFloorElementMeta(type);
+  const baseCurve = clampLineCurve(overrides?.curve, 0);
+  const curveStart =
+    overrides?.curveStart !== undefined
+      ? clampLineCurve(overrides.curveStart, baseCurve)
+      : baseCurve;
+  const curveEnd =
+    overrides?.curveEnd !== undefined
+      ? clampLineCurve(overrides.curveEnd, baseCurve)
+      : baseCurve;
   return {
     id:
       overrides?.id ??
@@ -281,7 +312,9 @@ export function createFloorElement(
     height: overrides?.height ?? meta.defaultHeight,
     ...(type === 'line'
       ? {
-          curve: Math.max(-120, Math.min(120, Math.round(Number(overrides?.curve) || 0))),
+          curve: baseCurve,
+          curveStart,
+          curveEnd,
         }
       : {}),
     rotation: ((Number(overrides?.rotation) || 0) % 360 + 360) % 360,
@@ -307,7 +340,15 @@ function sanitizeFloorElements(raw: unknown): FloorElement[] {
     const widthRaw = Number(obj.width);
     const heightRaw = Number(obj.height);
     const rotRaw = Number(obj.rotation);
-    const curveRaw = Number(obj.curve);
+    const legacyCurve = clampLineCurve(obj.curve, 0);
+    const curveStart =
+      obj.curveStart !== undefined
+        ? clampLineCurve(obj.curveStart, legacyCurve)
+        : legacyCurve;
+    const curveEnd =
+      obj.curveEnd !== undefined
+        ? clampLineCurve(obj.curveEnd, legacyCurve)
+        : legacyCurve;
     out.push({
       id,
       type,
@@ -326,9 +367,9 @@ function sanitizeFloorElements(raw: unknown): FloorElement[] {
         : meta.defaultHeight,
       ...(type === 'line'
         ? {
-            curve: Number.isFinite(curveRaw)
-              ? Math.max(-120, Math.min(120, Math.round(curveRaw)))
-              : 0,
+            curve: legacyCurve,
+            curveStart,
+            curveEnd,
           }
         : {}),
       rotation: Number.isFinite(rotRaw) ? ((Math.round(rotRaw) % 360) + 360) % 360 : 0,
@@ -371,6 +412,7 @@ export function createDefaultAreaLayout(): AreaLayoutConfig {
     shape: 'rect',
     cutX: 50,
     cutY: 50,
+    canvasHeight: DEFAULT_CANVAS_HEIGHT,
     sections: [],
   };
 }
@@ -602,7 +644,17 @@ export function sanitizeAreaLayouts(
         });
       });
     }
-    out[areaName] = { shape, cutX, cutY, sections };
+    const canvasHeight =
+      rawLayout.canvasHeight !== undefined
+        ? clampCanvasHeight(rawLayout.canvasHeight)
+        : undefined;
+    out[areaName] = {
+      shape,
+      cutX,
+      cutY,
+      ...(canvasHeight !== undefined ? { canvasHeight } : {}),
+      sections,
+    };
   }
   return out;
 }

@@ -38,11 +38,15 @@ import {
 import { VALID_RESERVASI_TABLES } from '../utils/reservasiJson';
 import {
   AREA_ROOM_SHAPE_OPTIONS,
+  DEFAULT_CANVAS_HEIGHT,
   FLOOR_ELEMENT_OPTIONS,
+  MAX_CANVAS_HEIGHT,
+  MIN_CANVAS_HEIGHT,
   SECTION_COLOR_OPTIONS,
   TABLE_AREA_OPTIONS,
   TABLE_CAPACITY_UPDATED_EVENT,
   TABLE_SHAPE_OPTIONS,
+  clampCanvasHeight,
   createAreaSection,
   createDefaultAreaLayout,
   createFloorElement,
@@ -532,6 +536,8 @@ export function RegionalControlView({
       width: found.width,
       height: found.height,
       curve: found.curve,
+      curveStart: found.curveStart,
+      curveEnd: found.curveEnd,
       rotation: found.rotation,
     });
     setElementsDraft((prev) => [...prev, copy]);
@@ -1730,6 +1736,58 @@ export function RegionalControlView({
                         </label>
                       </div>
                     )}
+
+                    {/* Tinggi Denah ke Bawah */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-indigo-200/70 pt-2">
+                      <div className="flex min-w-[230px] flex-1 items-center gap-2">
+                        <span className="text-[11px] font-bold text-[#1E2A8A] whitespace-nowrap">
+                          Tinggi Denah ({clampCanvasHeight(layoutCfg.canvasHeight)} px):
+                        </span>
+                        <input
+                          type="range"
+                          min={MIN_CANVAS_HEIGHT}
+                          max={MAX_CANVAS_HEIGHT}
+                          step={20}
+                          value={clampCanvasHeight(layoutCfg.canvasHeight)}
+                          onChange={(e) =>
+                            updateAreaLayoutDraft(targetArea, {
+                              canvasHeight: clampCanvasHeight(e.target.value),
+                            })
+                          }
+                          className="w-full max-w-[220px] accent-[#6C3BFF]"
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {[
+                          { label: 'Ringkas', h: 560 },
+                          { label: 'Luas', h: DEFAULT_CANVAS_HEIGHT },
+                          { label: 'Sangat Luas', h: 920 },
+                          { label: 'Ekstra', h: 1120 },
+                          { label: 'Maks', h: 1320 },
+                        ].map((preset) => {
+                          const curH = clampCanvasHeight(layoutCfg.canvasHeight);
+                          const isActiveH = Math.abs(curH - preset.h) <= 10;
+                          return (
+                            <button
+                              key={`h-preset-${preset.h}`}
+                              type="button"
+                              onClick={() =>
+                                updateAreaLayoutDraft(targetArea, {
+                                  canvasHeight: preset.h,
+                                })
+                              }
+                              className={`min-h-[30px] rounded-lg border px-2 py-0.5 text-[10px] font-extrabold transition-colors ${
+                                isActiveH
+                                  ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
+                                  : 'border-indigo-200 bg-white text-slate-700 hover:border-[#6C3BFF]'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 );
               })()}
@@ -2057,22 +2115,11 @@ export function RegionalControlView({
                           />
                         </div>
 
-                        <div className="min-w-[165px]">
+                        <div className="min-w-[150px]">
                           <div className="mb-1 flex items-center justify-between gap-2">
                             <label className="text-[10px] font-bold text-[#6C3BFF] uppercase">
-                              Lengkung ({activeEl.curve ?? 0}px)
+                              Lengkung Ujung 1 ({activeEl.curveStart ?? activeEl.curve ?? 0}px)
                             </label>
-                            {(activeEl.curve ?? 0) !== 0 && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleUpdateElement(activeEl.id, { curve: 0 })
-                                }
-                                className="text-[10px] font-bold text-slate-500 underline hover:text-slate-800"
-                              >
-                                Lurus
-                              </button>
-                            )}
                           </div>
                           <div className="flex min-h-[36px] items-center gap-2 rounded-lg border border-indigo-200 bg-white px-2.5">
                             <input
@@ -2080,14 +2127,90 @@ export function RegionalControlView({
                               min={-120}
                               max={120}
                               step={5}
-                              value={activeEl.curve ?? 0}
-                              onChange={(e) =>
+                              value={activeEl.curveStart ?? activeEl.curve ?? 0}
+                              onChange={(e) => {
+                                const val = Number(e.target.value) || 0;
+                                const endVal = activeEl.curveEnd ?? activeEl.curve ?? 0;
                                 handleUpdateElement(activeEl.id, {
-                                  curve: Number(e.target.value) || 0,
-                                })
-                              }
+                                  curveStart: val,
+                                  curve: Math.round((val + endVal) / 2),
+                                });
+                              }}
                               className="w-full accent-[#6C3BFF]"
                             />
+                          </div>
+                        </div>
+
+                        <div className="min-w-[150px]">
+                          <div className="mb-1 flex items-center justify-between gap-2">
+                            <label className="text-[10px] font-bold text-sky-700 uppercase">
+                              Lengkung Ujung 2 ({activeEl.curveEnd ?? activeEl.curve ?? 0}px)
+                            </label>
+                          </div>
+                          <div className="flex min-h-[36px] items-center gap-2 rounded-lg border border-sky-200 bg-white px-2.5">
+                            <input
+                              type="range"
+                              min={-120}
+                              max={120}
+                              step={5}
+                              value={activeEl.curveEnd ?? activeEl.curve ?? 0}
+                              onChange={(e) => {
+                                const val = Number(e.target.value) || 0;
+                                const startVal = activeEl.curveStart ?? activeEl.curve ?? 0;
+                                handleUpdateElement(activeEl.id, {
+                                  curveEnd: val,
+                                  curve: Math.round((startVal + val) / 2),
+                                });
+                              }}
+                              className="w-full accent-sky-600"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <span className="mb-1 block text-[10px] font-bold text-slate-600 uppercase">
+                            Preset Lengkungan
+                          </span>
+                          <div className="flex flex-wrap gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdateElement(activeEl.id, {
+                                  curve: 0,
+                                  curveStart: 0,
+                                  curveEnd: 0,
+                                })
+                              }
+                              className="min-h-[36px] rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+                            >
+                              Lurus
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdateElement(activeEl.id, {
+                                  curve: 50,
+                                  curveStart: 50,
+                                  curveEnd: 50,
+                                })
+                              }
+                              className="min-h-[36px] rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px] font-bold text-[#1E2A8A] hover:bg-indigo-100"
+                            >
+                              Arch
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleUpdateElement(activeEl.id, {
+                                  curve: 0,
+                                  curveStart: 55,
+                                  curveEnd: -55,
+                                })
+                              }
+                              className="min-h-[36px] rounded-lg border border-sky-200 bg-sky-50 px-2 py-1 text-[11px] font-bold text-sky-900 hover:bg-sky-100"
+                            >
+                              S-Curve
+                            </button>
                           </div>
                         </div>
                       </>
@@ -2518,6 +2641,9 @@ export function RegionalControlView({
                     onUpdateElement={handleUpdateElement}
                     onUpdateSection={(secId, patch) =>
                       handleUpdateSection(areaName, secId, patch)
+                    }
+                    onResizeCanvas={(height) =>
+                      updateAreaLayoutDraft(areaName, { canvasHeight: height })
                     }
                     onActiveTableChange={setActiveLayoutTable}
                     onActiveElementChange={setActiveElementId}

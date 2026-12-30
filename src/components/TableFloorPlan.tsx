@@ -2,6 +2,7 @@ import { useId, useRef, useState } from 'react';
 import {
   Banknote,
   ClipboardCheck,
+  GripHorizontal,
   MapPin,
   Monitor,
   Move,
@@ -9,6 +10,7 @@ import {
 } from 'lucide-react';
 import {
   AREA_ROOM_SHAPE_OPTIONS,
+  clampCanvasHeight,
   clampCoord,
   clampElementCoord,
   getAreaRoomPolygon,
@@ -37,6 +39,14 @@ export interface FloorPlanTableItem {
   isLocked?: boolean;
   statusLabel?: string;
   titleText?: string;
+  /** Optional custom card classes when table is not selected (used for Lunch/Dinner/Merge color distinction) */
+  customCardCls?: string;
+  /** Optional separate badges for Lunch / Dinner / Other reservations on this table */
+  slotBadges?: Array<{
+    slot: 'L' | 'D' | 'O';
+    label: string;
+    isMerged?: boolean;
+  }>;
 }
 
 interface TableFloorPlanProps {
@@ -54,6 +64,7 @@ interface TableFloorPlanProps {
   onMoveElement?: (elementId: string, x: number, y: number) => void;
   onUpdateElement?: (elementId: string, patch: Partial<FloorElement>) => void;
   onUpdateSection?: (sectionId: string, patch: Partial<AreaSection>) => void;
+  onResizeCanvas?: (height: number) => void;
   onSelectTable?: (tableName: string) => void;
   onActiveTableChange?: (tableName: string | null) => void;
   onActiveElementChange?: (elementId: string | null) => void;
@@ -91,6 +102,7 @@ type DragAction =
   | {
       kind: 'line-curve';
       id: string;
+      which: 'start' | 'end';
       centerX: number;
       centerY: number;
       rotationRad: number;
@@ -113,6 +125,11 @@ type DragAction =
       origX: number;
       origY: number;
       origWidth: number;
+      origHeight: number;
+    }
+  | {
+      kind: 'canvas-resize';
+      startClientY: number;
       origHeight: number;
     };
 
@@ -202,6 +219,7 @@ export function TableFloorPlan({
   onMoveElement,
   onUpdateElement,
   onUpdateSection,
+  onResizeCanvas,
   onSelectTable,
   onActiveTableChange,
   onActiveElementChange,
@@ -215,6 +233,7 @@ export function TableFloorPlan({
 
   const roomShape = areaLayout?.shape ?? 'rect';
   const isCustomRoomShape = roomShape !== 'rect';
+  const canvasHeight = clampCanvasHeight(areaLayout?.canvasHeight);
   const sections = areaLayout?.sections ?? [];
   const polygonPoints = getAreaRoomPolygon(areaLayout);
   const polygonStr = polygonPoints.map(([x, y]) => `${x},${y}`).join(' ');
@@ -319,6 +338,7 @@ export function TableFloorPlan({
   const handleLineCurvePointerDown = (
     e: React.PointerEvent<Element>,
     el: FloorElement,
+    which: 'start' | 'end',
   ) => {
     e.stopPropagation();
     const rect = canvasRef.current?.getBoundingClientRect();
@@ -332,6 +352,7 @@ export function TableFloorPlan({
     setDraggingTarget({
       kind: 'line-curve',
       id: el.id,
+      which,
       centerX: cx,
       centerY: cy,
       rotationRad: rad,
@@ -536,7 +557,20 @@ export function TableFloorPlan({
         dy * Math.cos(draggingTarget.rotationRad);
       let curveVal = Math.max(-120, Math.min(120, Math.round(normalOffset)));
       if (Math.abs(curveVal) <= 5) curveVal = 0;
-      onUpdateElement?.(draggingTarget.id, { curve: curveVal });
+      const el = elements.find((item) => item.id === draggingTarget.id);
+      const curStart = el?.curveStart ?? el?.curve ?? 0;
+      const curEnd = el?.curveEnd ?? el?.curve ?? 0;
+      if (draggingTarget.which === 'start') {
+        onUpdateElement?.(draggingTarget.id, {
+          curveStart: curveVal,
+          curve: Math.round((curveVal + curEnd) / 2),
+        });
+      } else {
+        onUpdateElement?.(draggingTarget.id, {
+          curveEnd: curveVal,
+          curve: Math.round((curStart + curveVal) / 2),
+        });
+      }
       return;
     }
 
@@ -613,6 +647,14 @@ export function TableFloorPlan({
       nextW = Math.max(10, Math.min(100 - draggingTarget.origX, Math.round(nextW * 10) / 10));
       nextH = Math.max(10, Math.min(100 - draggingTarget.origY, Math.round(nextH * 10) / 10));
       onUpdateSection?.(draggingTarget.id, { width: nextW, height: nextH });
+      return;
+    }
+
+    if (draggingTarget.kind === 'canvas-resize') {
+      const dy = e.clientY - draggingTarget.startClientY;
+      const rawH = draggingTarget.origHeight + dy;
+      const snappedH = snapToGrid ? Math.round(rawH / 20) * 20 : rawH;
+      onResizeCanvas?.(clampCanvasHeight(snappedH));
     }
   };
 
@@ -625,7 +667,21 @@ export function TableFloorPlan({
     if (draggingTarget?.kind === 'line-curve' && !dragMovedRef.current) {
       const el = elements.find((item) => item.id === draggingTarget.id);
       if (el) {
-        onUpdateElement?.(el.id, { curve: (el.curve ?? 0) === 0 ? 40 : 0 });
+        const curStart = el.curveStart ?? el.curve ?? 0;
+        const curEnd = el.curveEnd ?? el.curve ?? 0;
+        if (draggingTarget.which === 'start') {
+          const next = curStart === 0 ? 45 : 0;
+          onUpdateElement?.(el.id, {
+            curveStart: next,
+            curve: Math.round((next + curEnd) / 2),
+          });
+        } else {
+          const next = curEnd === 0 ? 45 : 0;
+          onUpdateElement?.(el.id, {
+            curveEnd: next,
+            curve: Math.round((curStart + next) / 2),
+          });
+        }
       }
     }
     try {
@@ -691,7 +747,7 @@ export function TableFloorPlan({
       <div className="overflow-x-auto pb-1">
         <div
           ref={canvasRef}
-          className={`relative mx-auto min-h-[380px] w-full min-w-[540px] rounded-2xl border-2 select-none sm:min-h-[440px] lg:min-h-[500px] ${
+          className={`relative mx-auto w-full min-w-[540px] rounded-2xl border-2 select-none ${
             isCustomRoomShape
               ? 'border-slate-300 bg-[#DCE3EC]'
               : 'border-slate-300/90 bg-gradient-to-br from-[#F8FAFC] via-[#F1F5F9] to-[#E2E8F0]/70 shadow-[inset_0_4px_14px_rgba(15,23,42,0.08)]'
@@ -699,10 +755,14 @@ export function TableFloorPlan({
           style={
             isCustomRoomShape
               ? {
+                  height: `${canvasHeight}px`,
+                  minHeight: `${canvasHeight}px`,
                   backgroundImage:
                     'repeating-linear-gradient(-45deg, rgba(148,163,184,0.16) 0px, rgba(148,163,184,0.16) 2px, transparent 2px, transparent 10px)',
                 }
               : {
+                  height: `${canvasHeight}px`,
+                  minHeight: `${canvasHeight}px`,
                   backgroundImage:
                     'linear-gradient(to right, rgba(148,163,184,0.16) 1px, transparent 1px), linear-gradient(to bottom, rgba(148,163,184,0.16) 1px, transparent 1px)',
                   backgroundSize: '36px 36px',
@@ -850,24 +910,28 @@ export function TableFloorPlan({
             .map((el) => {
               const meta = getFloorElementMeta(el.type);
               const isDragging =
-                draggingTarget?.id === el.id &&
-                (draggingTarget.kind === 'element' ||
-                  draggingTarget.kind === 'line-end' ||
-                  draggingTarget.kind === 'line-curve');
+                (draggingTarget?.kind === 'element' ||
+                  draggingTarget?.kind === 'line-end' ||
+                  draggingTarget?.kind === 'line-curve') &&
+                draggingTarget.id === el.id;
               const isActive = activeElementId === el.id;
               const lineLen = el.width ?? meta.defaultWidth;
               const lineThick = el.height ?? meta.defaultHeight;
-              const curve = el.curve ?? 0;
+              const curveStart = el.curveStart ?? el.curve ?? 0;
+              const curveEnd = el.curveEnd ?? el.curve ?? 0;
               const rot = el.rotation ?? 0;
 
-              const boxPadY = Math.max(18, Math.abs(curve) + lineThick + 14);
+              const maxCurve = Math.max(Math.abs(curveStart), Math.abs(curveEnd));
+              const boxPadY = Math.max(22, maxCurve + lineThick + 18);
               const svgW = lineLen;
               const svgH = boxPadY * 2;
               const midY = boxPadY;
-              const ctrlX = svgW / 2;
-              const ctrlY = midY + curve * 2;
-              const apexY = midY + curve;
-              const pathD = `M 0 ${midY} Q ${ctrlX} ${ctrlY} ${svgW} ${midY}`;
+              const c1X = svgW * 0.28;
+              const c1Y = midY + curveStart;
+              const c2X = svgW * 0.72;
+              const c2Y = midY + curveEnd;
+              const apexY = midY + 0.375 * (curveStart + curveEnd);
+              const pathD = `M 0 ${midY} C ${c1X} ${c1Y}, ${c2X} ${c2Y}, ${svgW} ${midY}`;
 
               return (
                 <div
@@ -889,18 +953,31 @@ export function TableFloorPlan({
                     viewBox={`0 0 ${svgW} ${svgH}`}
                     className="overflow-visible"
                   >
-                    {/* Active guide line connecting endpoints to curve knob */}
-                    {editable && isActive && curve !== 0 && (
-                      <path
-                        d={`M 0 ${midY} L ${ctrlX} ${apexY} L ${svgW} ${midY}`}
-                        fill="none"
-                        stroke="#818CF8"
-                        strokeWidth={1.2}
-                        strokeDasharray="4 4"
-                      />
+                    {/* Active tangent guide lines connecting endpoints to both curve handles */}
+                    {editable && isActive && (curveStart !== 0 || curveEnd !== 0) && (
+                      <>
+                        <line
+                          x1={0}
+                          y1={midY}
+                          x2={c1X}
+                          y2={c1Y}
+                          stroke="#818CF8"
+                          strokeWidth={1.2}
+                          strokeDasharray="4 4"
+                        />
+                        <line
+                          x1={svgW}
+                          y1={midY}
+                          x2={c2X}
+                          y2={c2Y}
+                          stroke="#38BDF8"
+                          strokeWidth={1.2}
+                          strokeDasharray="4 4"
+                        />
+                      </>
                     )}
 
-                    {/* Visible straight / curved line */}
+                    {/* Visible straight / dual-end curved line */}
                     <path
                       d={pathD}
                       fill="none"
@@ -1010,24 +1087,49 @@ export function TableFloorPlan({
                         />
                       </button>
 
-                      {/* Center curve bend handle (prominent when active, subtle dot otherwise) */}
+                      {/* Start-side curve handle (Ujung 1) */}
                       <button
                         type="button"
-                        aria-label="Tarik untuk melengkungkan garis"
-                        title="Tarik ke atas/bawah untuk melengkungkan garis (klik untuk lurus/lengkung)"
-                        onPointerDown={(e) => handleLineCurvePointerDown(e, el)}
+                        aria-label="Lengkungkan ujung awal garis"
+                        title="Tarik untuk melengkungkan ujung 1 (klik untuk lurus/lengkung)"
+                        onPointerDown={(e) =>
+                          handleLineCurvePointerDown(e, el, 'start')
+                        }
                         onPointerMove={handlePointerMove}
                         onPointerUp={handlePointerUp}
                         onPointerCancel={handlePointerUp}
                         style={{
-                          left: '50%',
-                          top: `${apexY}px`,
+                          left: `${c1X}px`,
+                          top: `${c1Y}px`,
                           transform: 'translate(-50%, -50%) rotate(45deg)',
                         }}
                         className={`pointer-events-auto absolute cursor-ns-resize rounded-xs border-2 border-white shadow-md touch-none transition-transform hover:scale-125 ${
                           isActive
                             ? 'h-4 w-4 bg-[#6C3BFF]'
-                            : 'h-2.5 w-2.5 bg-indigo-400/80'
+                            : 'h-2.5 w-2.5 bg-indigo-500/85'
+                        }`}
+                      />
+
+                      {/* End-side curve handle (Ujung 2) */}
+                      <button
+                        type="button"
+                        aria-label="Lengkungkan ujung akhir garis"
+                        title="Tarik untuk melengkungkan ujung 2 (klik untuk lurus/lengkung)"
+                        onPointerDown={(e) =>
+                          handleLineCurvePointerDown(e, el, 'end')
+                        }
+                        onPointerMove={handlePointerMove}
+                        onPointerUp={handlePointerUp}
+                        onPointerCancel={handlePointerUp}
+                        style={{
+                          left: `${c2X}px`,
+                          top: `${c2Y}px`,
+                          transform: 'translate(-50%, -50%) rotate(45deg)',
+                        }}
+                        className={`pointer-events-auto absolute cursor-ns-resize rounded-xs border-2 border-white shadow-md touch-none transition-transform hover:scale-125 ${
+                          isActive
+                            ? 'h-4 w-4 bg-sky-500'
+                            : 'h-2.5 w-2.5 bg-sky-500/85'
                         }`}
                       />
                     </>
@@ -1244,7 +1346,7 @@ export function TableFloorPlan({
 
           {/* Layer 3: Tables */}
           {tables.length === 0 && elements.length === 0 && sections.length === 0 ? (
-            <div className="relative z-10 flex h-[380px] flex-col items-center justify-center gap-1 p-6 text-center text-xs font-semibold text-slate-500 sm:h-[440px]">
+            <div className="relative z-10 flex h-full flex-col items-center justify-center gap-1 p-6 text-center text-xs font-semibold text-slate-500">
               <span>Belum ada meja yang diatur bentuknya pada area <strong>{area}</strong>.</span>
               <span className="text-[11px] font-normal text-slate-400">
                 Meja hanya muncul di denah setelah bentuknya dipilih &amp; berstatus Aktif.
@@ -1283,6 +1385,8 @@ export function TableFloorPlan({
               } else if (tbl.isSelected) {
                 cardCls =
                   'border-[#1E2A8A] bg-[#1E2A8A] text-white shadow-[0_8px_18px_-4px_rgba(30,42,138,0.5)] ring-2 ring-indigo-300';
+              } else if (tbl.customCardCls) {
+                cardCls = tbl.customCardCls;
               } else if (tbl.isLocked) {
                 cardCls =
                   'border-amber-300 bg-amber-100/95 text-amber-950 shadow-[0_5px_12px_-4px_rgba(180,83,9,0.25)] opacity-90';
@@ -1396,6 +1500,27 @@ export function TableFloorPlan({
                           ? `${tbl.capacity} pax`
                           : '—'}
                     </span>
+                    {tbl.slotBadges && tbl.slotBadges.length > 0 && (
+                      <div className="mt-0.5 flex max-w-[110px] flex-col gap-0.5">
+                        {tbl.slotBadges.map((b, bIdx) => (
+                          <span
+                            key={`${tbl.name}-${b.slot}-${bIdx}`}
+                            className={`truncate rounded px-1 py-px text-center text-[7.5px] leading-tight font-bold whitespace-nowrap ${
+                              tbl.isSelected
+                                ? 'bg-white/20 text-white'
+                                : b.slot === 'L'
+                                  ? 'bg-amber-200/95 text-amber-950'
+                                  : b.slot === 'D'
+                                    ? 'bg-sky-200/95 text-sky-950'
+                                    : 'bg-slate-200 text-slate-800'
+                            }`}
+                          >
+                            {b.slot}: {b.label}
+                            {b.isMerged ? ' (Mrg)' : ''}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </button>
                 </div>
               );
@@ -1403,6 +1528,37 @@ export function TableFloorPlan({
           )}
         </div>
       </div>
+
+      {/* Bottom Drag Handle to Resize Canvas Downward (editable mode) */}
+      {editable && onResizeCanvas && (
+        <button
+          type="button"
+          aria-label="Tarik ke bawah untuk memperluas tinggi denah"
+          title="Tarik ke atas / bawah untuk menyesuaikan tinggi denah"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            setDraggingTarget({
+              kind: 'canvas-resize',
+              startClientY: e.clientY,
+              origHeight: canvasHeight,
+            });
+            dragMovedRef.current = false;
+            startPointerRef.current = { x: e.clientX, y: e.clientY };
+          }}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          className={`mt-1.5 flex w-full cursor-ns-resize items-center justify-center gap-1.5 rounded-xl border border-dashed py-1.5 text-[11px] font-bold transition-colors touch-none ${
+            draggingTarget?.kind === 'canvas-resize'
+              ? 'border-[#6C3BFF] bg-indigo-50 text-[#1E2A8A]'
+              : 'border-slate-300 bg-slate-50/80 text-slate-500 hover:border-[#6C3BFF]/60 hover:bg-indigo-50/60 hover:text-[#1E2A8A]'
+          }`}
+        >
+          <GripHorizontal className="h-3.5 w-3.5" />
+          <span>Tarik untuk atur tinggi denah ({canvasHeight} px)</span>
+        </button>
+      )}
     </div>
   );
 }

@@ -1,7 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Coins, Pencil } from 'lucide-react';
-import { getManpowerTotalStaff } from './ManpowerTableSection';
 import {
+  CalendarDays,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Coins,
+  Pencil,
+} from 'lucide-react';
+import { getManpowerRegularVsCasualCounts } from './ManpowerTableSection';
+import {
+  MONTH_NAMES_ID,
   computeAnalytics,
   getActiveSessionUser,
   loadAllSubmissions,
@@ -20,9 +28,18 @@ export interface OvertimeWeekEntry {
   updatedByRole?: string;
 }
 
+export interface OvertimeMonthRecord {
+  rate?: number;
+  weeks: OvertimeWeekEntry[];
+  updatedByName?: string;
+  updatedByRole?: string;
+}
+
 export interface OvertimePayload {
   rate: number;
   weeks: OvertimeWeekEntry[];
+  /** Per-month overtime records keyed by cut-off END month 'YYYY-MM' (e.g. '2026-12' = 26 Nov - 25 Des 2026) */
+  byMonth?: Record<string, OvertimeMonthRecord>;
   updatedByName?: string;
   updatedByRole?: string;
 }
@@ -48,13 +65,41 @@ const SHORT_MONTHS_ID = [
   'Des',
 ];
 
+/** Returns 'YYYY-MM' of the cut-off END month (if day >= 26, next month; else current month). */
+export function getOvertimePeriodKey(refDate: Date = new Date()): string {
+  const day = refDate.getDate();
+  const endMonthDate =
+    day >= 26
+      ? new Date(refDate.getFullYear(), refDate.getMonth() + 1, 1)
+      : new Date(refDate.getFullYear(), refDate.getMonth(), 1);
+  return `${endMonthDate.getFullYear()}-${String(endMonthDate.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function buildDateFromPeriodKey(periodKey: string): Date {
+  const m = /^(\d{4})-(\d{2})$/.exec(periodKey);
+  if (!m) return new Date();
+  const yr = Number(m[1]);
+  const moIdx = Number(m[2]) - 1;
+  // Day 15 unambiguously falls inside the cut-off period ending in `periodKey` (26 prev - 25 curr)
+  return new Date(yr, moIdx, 15);
+}
+
+export function shiftOvertimePeriodKey(periodKey: string, deltaMonths: number): string {
+  const dt = buildDateFromPeriodKey(periodKey);
+  const shifted = new Date(dt.getFullYear(), dt.getMonth() + deltaMonths, 15);
+  return `${shifted.getFullYear()}-${String(shifted.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function formatOvertimePeriodMonthLabel(periodKey: string): string {
+  const dt = buildDateFromPeriodKey(periodKey);
+  return `${MONTH_NAMES_ID[dt.getMonth()] ?? ''} ${dt.getFullYear()}`;
+}
+
 function buildCutOffRanges(now: Date = new Date()): Array<{ label: string; range: string }> {
   const day = now.getDate();
   const baseYear = now.getFullYear();
   const baseMonth = now.getMonth();
 
-  // Cut-off 26 - 25: if today >= 26, active period is 26 current month - 25 next month;
-  // otherwise 26 previous month - 25 current month.
   const endMonthDate =
     day >= 26
       ? new Date(baseYear, baseMonth + 1, 1)
@@ -81,6 +126,7 @@ export function getOvertimeCutOffPeriod(now: Date = new Date()): {
   endISO: string;
   label: string;
   shortLabel: string;
+  periodKey: string;
 } {
   const day = now.getDate();
   const baseYear = now.getFullYear();
@@ -111,6 +157,7 @@ export function getOvertimeCutOffPeriod(now: Date = new Date()): {
     endISO,
     label: `26 ${sShort} ${sYr} - 25 ${eShort} ${eYr}`,
     shortLabel: `26 ${sShort} - 25 ${eShort} ${eYr}`,
+    periodKey: `${eYr}-${String(eMo + 1).padStart(2, '0')}`,
   };
 }
 
@@ -125,10 +172,102 @@ function getOvertimeStorageKey(outlet?: string): string {
   }
 }
 
+function createDefaultWeeks(now: Date = new Date()): OvertimeWeekEntry[] {
+  return buildCutOffRanges(now).map((r) => ({
+    label: r.label,
+    range: r.range,
+    service: 0,
+    bar: 0,
+    kitchen: 0,
+    budget: 0,
+    note: '',
+  }));
+}
+
 function createDefaultOvertime(now: Date = new Date()): OvertimePayload {
   return {
     rate: 0,
-    weeks: buildCutOffRanges(now).map((r) => ({
+    weeks: createDefaultWeeks(now),
+  };
+}
+
+function readRawOvertimePayload(outlet?: string): Partial<OvertimePayload> | null {
+  try {
+    const raw = localStorage.getItem(getOvertimeStorageKey(outlet));
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<OvertimePayload>;
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
+}
+
+function normalizeWeeksFromSource(
+  sourceWeeks: OvertimeWeekEntry[] | undefined,
+  defaultRanges: Array<{ label: string; range: string }>,
+): OvertimeWeekEntry[] {
+  return defaultRanges.map((def, idx) => {
+    const w = sourceWeeks?.[idx];
+    return {
+      label: w?.label || def.label,
+      range: def.range,
+      service: Number(w?.service) || 0,
+      bar: Number(w?.bar) || 0,
+      kitchen: Number(w?.kitchen) || 0,
+      budget: Number(w?.budget) || 0,
+      note: w?.note ?? '',
+      updatedByName: w?.updatedByName,
+      updatedByRole: w?.updatedByRole,
+    };
+  });
+}
+
+function extractMonthOvertime(
+  parsed: Partial<OvertimePayload> | null,
+  refDate: Date,
+): OvertimePayload {
+  const defaultRanges = buildCutOffRanges(refDate);
+  const requestedKey = getOvertimePeriodKey(refDate);
+  const currentKey = getOvertimePeriodKey(new Date());
+
+  if (!parsed) {
+    return createDefaultOvertime(refDate);
+  }
+
+  const byMonth =
+    parsed.byMonth && typeof parsed.byMonth === 'object' ? parsed.byMonth : undefined;
+  const monthRec = byMonth?.[requestedKey];
+
+  if (monthRec && Array.isArray(monthRec.weeks)) {
+    return {
+      rate:
+        monthRec.rate !== undefined && monthRec.rate !== null
+          ? Number(monthRec.rate) || 0
+          : Number(parsed.rate) || 0,
+      weeks: normalizeWeeksFromSource(monthRec.weeks, defaultRanges),
+      byMonth,
+      updatedByName: monthRec.updatedByName ?? parsed.updatedByName,
+      updatedByRole: monthRec.updatedByRole ?? parsed.updatedByRole,
+    };
+  }
+
+  // Backward compat: legacy root `weeks` belongs to the current active cut-off period
+  if (requestedKey === currentKey && Array.isArray(parsed.weeks)) {
+    return {
+      rate: Number(parsed.rate) || 0,
+      weeks: normalizeWeeksFromSource(parsed.weeks, defaultRanges),
+      byMonth,
+      updatedByName: parsed.updatedByName,
+      updatedByRole: parsed.updatedByRole,
+    };
+  }
+
+  // For other months with no saved entries yet, keep default rate so user doesn't re-type it
+  return {
+    rate: Number(parsed.rate) || 0,
+    weeks: defaultRanges.map((r) => ({
       label: r.label,
       range: r.range,
       service: 0,
@@ -137,65 +276,29 @@ function createDefaultOvertime(now: Date = new Date()): OvertimePayload {
       budget: 0,
       note: '',
     })),
+    byMonth,
   };
 }
 
 function loadOvertimeData(outlet?: string, now: Date = new Date()): OvertimePayload {
-  const defaultRanges = buildCutOffRanges(now);
-  try {
-    const raw = localStorage.getItem(getOvertimeStorageKey(outlet));
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<OvertimePayload>;
-      if (parsed && Array.isArray(parsed.weeks)) {
-        const normalized: OvertimePayload = {
-          rate: Number(parsed.rate) || 0,
-          updatedByName: parsed.updatedByName,
-          updatedByRole: parsed.updatedByRole,
-          weeks: defaultRanges.map((def, idx) => {
-            const w = parsed.weeks?.[idx];
-            return {
-              label: w?.label || def.label,
-              range: def.range,
-              service: Number(w?.service) || 0,
-              bar: Number(w?.bar) || 0,
-              kitchen: Number(w?.kitchen) || 0,
-              budget: Number(w?.budget) || 0,
-              note: w?.note ?? '',
-              updatedByName: w?.updatedByName,
-              updatedByRole: w?.updatedByRole,
-            };
-          }),
-        };
-        if (typeof window !== 'undefined') {
-          window._overtime = normalized;
-        }
-        return normalized;
-      }
+  const parsed = readRawOvertimePayload(outlet);
+  if (parsed) {
+    const normalized = extractMonthOvertime(parsed, now);
+    if (
+      typeof window !== 'undefined' &&
+      getOvertimePeriodKey(now) === getOvertimePeriodKey(new Date())
+    ) {
+      window._overtime = normalized;
     }
-  } catch {
-    // Ignore storage read errors
+    return normalized;
   }
 
-  if (typeof window !== 'undefined' && window._overtime?.weeks?.length) {
-    return {
-      rate: Number(window._overtime.rate) || 0,
-      updatedByName: window._overtime.updatedByName,
-      updatedByRole: window._overtime.updatedByRole,
-      weeks: defaultRanges.map((def, idx) => {
-        const w = window._overtime?.weeks?.[idx];
-        return {
-          label: w?.label || def.label,
-          range: def.range,
-          service: Number(w?.service) || 0,
-          bar: Number(w?.bar) || 0,
-          kitchen: Number(w?.kitchen) || 0,
-          budget: Number(w?.budget) || 0,
-          note: w?.note ?? '',
-          updatedByName: w?.updatedByName,
-          updatedByRole: w?.updatedByRole,
-        };
-      }),
-    };
+  if (
+    typeof window !== 'undefined' &&
+    window._overtime?.weeks?.length &&
+    getOvertimePeriodKey(now) === getOvertimePeriodKey(new Date())
+  ) {
+    return extractMonthOvertime(window._overtime, now);
   }
 
   return createDefaultOvertime(now);
@@ -216,37 +319,79 @@ export function loadOvertimeSummaryStrict(
   outlet: string,
   now: Date = new Date(),
 ): OvertimePayload {
-  const defaultRanges = buildCutOffRanges(now);
   const normalized = outlet.trim();
   if (!normalized) return createDefaultOvertime(now);
   try {
     const raw = localStorage.getItem(`overtime_${normalized}`);
     if (!raw) return createDefaultOvertime(now);
     const parsed = JSON.parse(raw) as Partial<OvertimePayload>;
-    if (!parsed || !Array.isArray(parsed.weeks)) {
+    if (!parsed || typeof parsed !== 'object') {
       return createDefaultOvertime(now);
     }
-    return {
-      rate: Number(parsed.rate) || 0,
-      updatedByName: parsed.updatedByName,
-      updatedByRole: parsed.updatedByRole,
-      weeks: defaultRanges.map((def, idx) => {
-        const w = parsed.weeks?.[idx];
-        return {
-          label: w?.label || def.label,
-          range: def.range,
-          service: Number(w?.service) || 0,
-          bar: Number(w?.bar) || 0,
-          kitchen: Number(w?.kitchen) || 0,
-          budget: Number(w?.budget) || 0,
-          note: w?.note ?? '',
-          updatedByName: w?.updatedByName,
-          updatedByRole: w?.updatedByRole,
-        };
-      }),
-    };
+    return extractMonthOvertime(parsed, now);
   } catch {
     return createDefaultOvertime(now);
+  }
+}
+
+function persistOvertimeMonthData(
+  monthData: OvertimePayload,
+  outlet: string | undefined,
+  periodKey: string,
+): void {
+  const currentKey = getOvertimePeriodKey(new Date());
+  const existingRaw = readRawOvertimePayload(outlet);
+  const prevByMonth: Record<string, OvertimeMonthRecord> =
+    existingRaw?.byMonth && typeof existingRaw.byMonth === 'object'
+      ? { ...existingRaw.byMonth }
+      : {};
+
+  // Preserve legacy root data into currentKey if migrating for the first time
+  if (!prevByMonth[currentKey] && Array.isArray(existingRaw?.weeks)) {
+    prevByMonth[currentKey] = {
+      rate: Number(existingRaw?.rate) || 0,
+      weeks: existingRaw.weeks,
+      ...(existingRaw?.updatedByName ? { updatedByName: existingRaw.updatedByName } : {}),
+      ...(existingRaw?.updatedByRole ? { updatedByRole: existingRaw.updatedByRole } : {}),
+    };
+  }
+
+  prevByMonth[periodKey] = {
+    rate: monthData.rate,
+    weeks: monthData.weeks,
+    ...(monthData.updatedByName ? { updatedByName: monthData.updatedByName } : {}),
+    ...(monthData.updatedByRole ? { updatedByRole: monthData.updatedByRole } : {}),
+  };
+
+  const isCurrentPeriod = periodKey === currentKey;
+  const fullPayload: OvertimePayload = {
+    rate: isCurrentPeriod
+      ? monthData.rate
+      : Number(existingRaw?.rate ?? monthData.rate) || 0,
+    weeks: isCurrentPeriod
+      ? monthData.weeks
+      : Array.isArray(existingRaw?.weeks)
+        ? existingRaw.weeks
+        : prevByMonth[currentKey]?.weeks ?? monthData.weeks,
+    byMonth: prevByMonth,
+    updatedByName: isCurrentPeriod
+      ? monthData.updatedByName
+      : existingRaw?.updatedByName ?? monthData.updatedByName,
+    updatedByRole: isCurrentPeriod
+      ? monthData.updatedByRole
+      : existingRaw?.updatedByRole ?? monthData.updatedByRole,
+  };
+
+  if (typeof window !== 'undefined' && isCurrentPeriod) {
+    window._overtime = fullPayload;
+  }
+  try {
+    const key = getOvertimeStorageKey(outlet);
+    localStorage.setItem(key, JSON.stringify(fullPayload));
+    window.dispatchEvent(new Event('overtime-updated'));
+    void syncLocalObjectStoreToCloud('overtime', key, outlet);
+  } catch {
+    // Ignore storage write errors
   }
 }
 
@@ -257,6 +402,7 @@ export function saveOvertimeRateAndBudgetForOutlet(
   now: Date = new Date(),
 ): OvertimePayload {
   const cleanOutlet = outlet.trim();
+  const periodKey = getOvertimePeriodKey(now);
   const current = loadOvertimeSummaryStrict(cleanOutlet, now);
   const safeRate =
     Number.isFinite(rate) && rate >= 0 ? Math.round(rate) : current.rate;
@@ -279,23 +425,9 @@ export function saveOvertimeRateAndBudgetForOutlet(
   };
 
   if (cleanOutlet) {
-    persistOvertimeData(payload, cleanOutlet);
+    persistOvertimeMonthData(payload, cleanOutlet, periodKey);
   }
   return payload;
-}
-
-function persistOvertimeData(data: OvertimePayload, outlet?: string): void {
-  if (typeof window !== 'undefined') {
-    window._overtime = data;
-  }
-  try {
-    const key = getOvertimeStorageKey(outlet);
-    localStorage.setItem(key, JSON.stringify(data));
-    window.dispatchEvent(new Event('overtime-updated'));
-    void syncLocalObjectStoreToCloud('overtime', key, outlet);
-  } catch {
-    // Ignore storage write errors
-  }
 }
 
 function formatRp(n: number): string {
@@ -311,13 +443,25 @@ export function WeeklyOvertimeSection({
   outlet,
   editable = false,
 }: WeeklyOvertimeSectionProps) {
-  const now = useMemo(() => new Date(), []);
+  const todayPeriodKey = useMemo(() => getOvertimePeriodKey(new Date()), []);
+  const [selectedPeriodKey, setSelectedPeriodKey] = useState<string>(todayPeriodKey);
+  const selectedRefDate = useMemo(
+    () => buildDateFromPeriodKey(selectedPeriodKey),
+    [selectedPeriodKey],
+  );
+  const cutOffMeta = useMemo(
+    () => getOvertimeCutOffPeriod(selectedRefDate),
+    [selectedRefDate],
+  );
+
   const [data, setData] = useState<OvertimePayload>(() =>
-    loadOvertimeData(outlet, now),
+    loadOvertimeData(outlet, buildDateFromPeriodKey(todayPeriodKey)),
   );
-  const [totalStaff, setTotalStaff] = useState<number>(() =>
-    getManpowerTotalStaff(outlet),
+  const [staffCounts, setStaffCounts] = useState<{ regular: number; casual: number }>(() =>
+    getManpowerRegularVsCasualCounts(outlet),
   );
+  const totalStaff = staffCounts.regular;
+
   const [showRateModal, setShowRateModal] = useState(false);
   const [rateInput, setRateInput] = useState('0');
   const [editingWeekIdx, setEditingWeekIdx] = useState<number | null>(null);
@@ -329,16 +473,16 @@ export function WeeklyOvertimeSection({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    setData(loadOvertimeData(outlet, now));
-    setTotalStaff(getManpowerTotalStaff(outlet));
-  }, [outlet, now]);
+    setData(loadOvertimeData(outlet, selectedRefDate));
+    setStaffCounts(getManpowerRegularVsCasualCounts(outlet));
+  }, [outlet, selectedRefDate]);
 
   useEffect(() => {
     const syncOvertime = () => {
-      setData(loadOvertimeData(outlet, now));
+      setData(loadOvertimeData(outlet, selectedRefDate));
     };
     const syncManpower = () => {
-      setTotalStaff(getManpowerTotalStaff(outlet));
+      setStaffCounts(getManpowerRegularVsCasualCounts(outlet));
     };
     window.addEventListener('overtime-updated', syncOvertime);
     window.addEventListener('manpower-updated', syncManpower);
@@ -350,7 +494,7 @@ export function WeeklyOvertimeSection({
       window.removeEventListener('storage', syncOvertime);
       window.removeEventListener('storage', syncManpower);
     };
-  }, [outlet, now]);
+  }, [outlet, selectedRefDate]);
 
   const showStatus = (msg: string) => {
     setStatusMessage(msg);
@@ -377,11 +521,11 @@ export function WeeklyOvertimeSection({
         outlet && outlet.trim() && outlet.trim() !== 'ALL'
           ? outlet.trim()
           : 'ALL';
-      return computeAnalytics(loadAllSubmissions(), targetOutlet, now).mtdRevenue;
+      return computeAnalytics(loadAllSubmissions(), targetOutlet, selectedRefDate).mtdRevenue;
     } catch {
       return 0;
     }
-  }, [outlet, now, mtdRevTick]);
+  }, [outlet, selectedRefDate, mtdRevTick]);
 
   const weeks = data.weeks ?? [];
   const rate = data.rate || 0;
@@ -411,9 +555,9 @@ export function WeeklyOvertimeSection({
       ...(activeUser.role ? { updatedByRole: activeUser.role } : {}),
     };
     setData(nextPayload);
-    persistOvertimeData(nextPayload, outlet);
+    persistOvertimeMonthData(nextPayload, outlet, selectedPeriodKey);
     setShowRateModal(false);
-    showStatus('Rate overtime disimpan!');
+    showStatus(`Rate overtime (${formatOvertimePeriodMonthLabel(selectedPeriodKey)}) disimpan!`);
   };
 
   const openWeekModal = (idx: number) => {
@@ -457,13 +601,74 @@ export function WeeklyOvertimeSection({
       ...(activeUser.role ? { updatedByRole: activeUser.role } : {}),
     };
     setData(nextPayload);
-    persistOvertimeData(nextPayload, outlet);
+    persistOvertimeMonthData(nextPayload, outlet, selectedPeriodKey);
     setEditingWeekIdx(null);
-    showStatus(`Week ${editingWeekIdx + 1} disimpan!`);
+    showStatus(`Week ${editingWeekIdx + 1} (${formatOvertimePeriodMonthLabel(selectedPeriodKey)}) disimpan!`);
   };
 
   return (
     <div id="weeklyOvertime" className="space-y-3">
+      {/* Month Selector Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-indigo-200/80 bg-[#EEF2FF] px-3.5 py-2.5">
+        <div className="flex items-center gap-2">
+          <CalendarDays className="h-4 w-4 shrink-0 text-[#1E2A8A]" />
+          <div className="leading-tight">
+            <span className="block text-[10px] font-bold tracking-wider text-[#3B5BDB] uppercase">
+              Pilihan Bulan Weekly Overtime
+            </span>
+            <span className="text-xs font-extrabold text-[#1E2A8A]">
+              Cut Off: {cutOffMeta.label}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            aria-label="Bulan sebelumnya"
+            onClick={() =>
+              setSelectedPeriodKey((prev) => shiftOvertimePeriodKey(prev, -1))
+            }
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-200 bg-white text-[#1E2A8A] transition-colors hover:bg-indigo-100"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+
+          <input
+            type="month"
+            aria-label="Pilih bulan overtime"
+            value={selectedPeriodKey}
+            onChange={(e) => {
+              if (/^\d{4}-\d{2}$/.test(e.target.value)) {
+                setSelectedPeriodKey(e.target.value);
+              }
+            }}
+            className="h-9 rounded-xl border border-indigo-200 bg-white px-3 text-xs font-extrabold text-[#1E2A8A] outline-none focus:border-[#6C3BFF]"
+          />
+
+          <button
+            type="button"
+            aria-label="Bulan berikutnya"
+            onClick={() =>
+              setSelectedPeriodKey((prev) => shiftOvertimePeriodKey(prev, 1))
+            }
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-indigo-200 bg-white text-[#1E2A8A] transition-colors hover:bg-indigo-100"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+
+          {selectedPeriodKey !== todayPeriodKey && (
+            <button
+              type="button"
+              onClick={() => setSelectedPeriodKey(todayPeriodKey)}
+              className="h-9 rounded-xl bg-[#1E2A8A] px-3 text-[11px] font-extrabold text-white transition-colors hover:bg-[#16206B]"
+            >
+              Bulan Ini
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Top 5 KPI Cards */}
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <div className="rounded-2xl bg-[#1E2A8A] p-3.5 text-white shadow-xs">
@@ -477,7 +682,10 @@ export function WeeklyOvertimeSection({
             <span className="text-[11px] text-[#C7D2FE]">Orang</span>
           </div>
           <div className="mt-1.5 text-[11px] text-[#C7D2FE]">
-            Sesuai jumlah man power outlet
+            Tanpa Casual
+            {staffCounts.casual > 0
+              ? ` (${staffCounts.casual} Casual tidak dihitung)`
+              : ''}
           </div>
         </div>
 
@@ -507,7 +715,7 @@ export function WeeklyOvertimeSection({
             <span className="text-[11px] text-[#C7D2FE]">Jam/Staff</span>
           </div>
           <div className="mt-1.5 text-[11px] text-[#C7D2FE]">
-            Rasio: Total Jam ÷ Total Staff
+            Rasio: Total Jam ÷ Staff Tetap
           </div>
         </div>
 
@@ -571,12 +779,12 @@ export function WeeklyOvertimeSection({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <b className="block text-xs font-extrabold tracking-wide uppercase sm:text-[13px]">
-              📋 TABEL INPUT &amp; REKAP MINGGUAN OVERTIME (CUT OFF 26 – 25 BULAN BERIKUTNYA)
+              📋 TABEL INPUT &amp; REKAP MINGGUAN OVERTIME —{' '}
+              {formatOvertimePeriodMonthLabel(selectedPeriodKey).toUpperCase()}
             </b>
             {weeks.length >= 4 && (
               <div className="mt-0.5 text-[11px] text-[#C7D2FE]">
-                Periode Cut Off Aktif: {weeks[0].range.split('-')[0].trim()} –{' '}
-                {weeks[3].range.split('-')[1]?.trim()}
+                Periode Cut Off: {cutOffMeta.label}
                 {data.updatedByName ? ` · Terakhir diinput: ${data.updatedByName}` : ''}
               </div>
             )}
@@ -627,7 +835,7 @@ export function WeeklyOvertimeSection({
 
                 return (
                   <tr
-                    key={w.label}
+                    key={`${selectedPeriodKey}-${w.label}`}
                     className="border-t border-white/10 text-white"
                   >
                     <td className="px-2.5 py-2.5 font-mono tabular-nums">
@@ -639,7 +847,9 @@ export function WeeklyOvertimeSection({
                     </td>
                     <td className="px-2.5 py-2.5 font-mono tabular-nums">
                       <b className="block">{totalStaff}</b>
-                      <div className="font-sans text-[11px] text-[#C7D2FE]">Org</div>
+                      <div className="font-sans text-[10px] text-[#C7D2FE]">
+                        Non-Casual
+                      </div>
                     </td>
                     <td className="px-2.5 py-2.5 font-mono font-extrabold text-[#FBBF24] tabular-nums whitespace-nowrap">
                       {tot} Jam
@@ -778,7 +988,7 @@ export function WeeklyOvertimeSection({
               INPUT BIAYA OVERTIME / JAM
             </h3>
             <p className="mb-3 text-xs font-medium text-slate-500">
-              Rate per jam akan otomatis menghitung Estimasi Biaya &amp; Sisa Budget semua minggu.
+              Bulan: <strong>{formatOvertimePeriodMonthLabel(selectedPeriodKey)}</strong> · Rate per jam otomatis menghitung Estimasi Biaya &amp; Sisa Budget.
             </p>
             <label
               htmlFor="otRateInput"
@@ -842,7 +1052,7 @@ export function WeeklyOvertimeSection({
               INPUT OVERTIME - {weeks[editingWeekIdx].label.toUpperCase()}
             </h3>
             <p className="mb-3 text-xs font-semibold text-slate-500">
-              Periode Cut Off: {weeks[editingWeekIdx].range}
+              {formatOvertimePeriodMonthLabel(selectedPeriodKey)} · Cut Off: {weeks[editingWeekIdx].range}
             </p>
 
             <div className="space-y-2.5">

@@ -7,6 +7,7 @@ import {
   fetchRegionalServiceManagerFromSupabase,
   type RegionalServiceManagerProfile,
 } from '../utils/supabaseSync';
+import { isCasualPosition } from '../utils/manpowerSchedule';
 import { ManpowerScheduleSection } from './ManpowerScheduleSection';
 
 export const REGIONAL_SERVICE_MANAGER_ROLE = 'Regional Service Manager';
@@ -201,6 +202,35 @@ export function getManpowerTotalStaff(outlet?: string): number {
     (sum, dep) => sum + countOutletStaff(dep.staff),
     0,
   );
+}
+
+/**
+ * Counts outlet manpower split into regular staff vs Casual/Daily Worker/DW.
+ * Regional Service Manager is always excluded from both counts.
+ */
+export function getManpowerRegularVsCasualCounts(outlet?: string): {
+  regular: number;
+  casual: number;
+} {
+  const payload = loadManpowerData(outlet);
+  let regular = 0;
+  let casual = 0;
+  for (const dep of payload.departments ?? []) {
+    for (const row of dep.staff ?? []) {
+      const role = row[1] ?? '';
+      if (isRegionalServiceManagerRole(role)) continue;
+      if (isCasualPosition(role, dep.name)) {
+        casual += 1;
+      } else {
+        regular += 1;
+      }
+    }
+  }
+  return { regular, casual };
+}
+
+export function getManpowerTotalStaffExcludingCasual(outlet?: string): number {
+  return getManpowerRegularVsCasualCounts(outlet).regular;
 }
 
 export function getManpowerSummary(outlet?: string): {

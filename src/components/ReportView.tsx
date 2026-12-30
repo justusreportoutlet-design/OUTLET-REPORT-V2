@@ -102,6 +102,7 @@ import {
   WeeklyOvertimeSection,
   loadOvertimeSummary,
 } from './WeeklyOvertimeSection';
+import { WeeklyWeekdayWeekendCompareTable } from './WeeklyWeekdayWeekendCompareTable';
 import {
   RESERVASI_CHECKIN_LOCK_MS,
   RESERVASI_WAKTU_DINNER,
@@ -3594,42 +3595,50 @@ export function ReportView({
             )}
 
             {yearlySummaryData && (
-              <ReportPeriodTable
-                title={`REKAP DAILY REVENUE TAHUNAN (JANUARI – DESEMBER ${now.getFullYear()})`}
-                headers={[
-                  { label: 'BULAN', align: 'left' },
-                  { label: 'HARI', align: 'center' },
-                  { label: 'LUNCH REV' },
-                  { label: 'DINNER REV' },
-                  { label: 'TOTAL COVER' },
-                  { label: 'TOTAL REVENUE' },
-                  { label: 'AVG CHECK' },
-                  { label: 'DISCOUNT' },
-                ]}
-                rows={yearlySummaryData.map((mo) => ({
-                  key: `dr-yr-${mo.monthName}`,
-                  cells: [
-                    mo.monthName,
-                    mo.count,
-                    formatRupiah(mo.lr),
-                    formatRupiah(mo.dr),
-                    mo.tc.toLocaleString('id-ID'),
-                    formatRupiah(mo.tr),
-                    formatRupiah(mo.tac),
-                    formatRupiah(mo.td),
-                  ],
-                }))}
-                footer={[
-                  `TOTAL ${now.getFullYear()}`,
-                  yearlySummaryData.reduce((s, m) => s + m.count, 0),
-                  formatRupiah(yearlySummaryData.reduce((s, m) => s + m.lr, 0)),
-                  formatRupiah(yearlySummaryData.reduce((s, m) => s + m.dr, 0)),
-                  yearlySummaryData.reduce((s, m) => s + m.tc, 0).toLocaleString('id-ID'),
-                  formatRupiah(yearlySummaryData.reduce((s, m) => s + m.tr, 0)),
-                  '-',
-                  formatRupiah(yearlySummaryData.reduce((s, m) => s + m.td, 0)),
-                ]}
-              />
+              <>
+                <ReportPeriodTable
+                  title={`REKAP DAILY REVENUE TAHUNAN (JANUARI – DESEMBER ${now.getFullYear()})`}
+                  headers={[
+                    { label: 'BULAN', align: 'left' },
+                    { label: 'HARI', align: 'center' },
+                    { label: 'LUNCH REV' },
+                    { label: 'DINNER REV' },
+                    { label: 'TOTAL COVER' },
+                    { label: 'TOTAL REVENUE' },
+                    { label: 'AVG CHECK' },
+                    { label: 'DISCOUNT' },
+                  ]}
+                  rows={yearlySummaryData.map((mo) => ({
+                    key: `dr-yr-${mo.monthName}`,
+                    cells: [
+                      mo.monthName,
+                      mo.count,
+                      formatRupiah(mo.lr),
+                      formatRupiah(mo.dr),
+                      mo.tc.toLocaleString('id-ID'),
+                      formatRupiah(mo.tr),
+                      formatRupiah(mo.tac),
+                      formatRupiah(mo.td),
+                    ],
+                  }))}
+                  footer={[
+                    `TOTAL ${now.getFullYear()}`,
+                    yearlySummaryData.reduce((s, m) => s + m.count, 0),
+                    formatRupiah(yearlySummaryData.reduce((s, m) => s + m.lr, 0)),
+                    formatRupiah(yearlySummaryData.reduce((s, m) => s + m.dr, 0)),
+                    yearlySummaryData.reduce((s, m) => s + m.tc, 0).toLocaleString('id-ID'),
+                    formatRupiah(yearlySummaryData.reduce((s, m) => s + m.tr, 0)),
+                    '-',
+                    formatRupiah(yearlySummaryData.reduce((s, m) => s + m.td, 0)),
+                  ]}
+                />
+                <WeeklyWeekdayWeekendCompareTable
+                  mode="yearly"
+                  records={scopedMenuRecords}
+                  refDate={now}
+                  outletLabel={outletFilter || 'Semua Outlet'}
+                />
+              </>
             )}
 
             {discountRecapTable && (
@@ -4283,6 +4292,17 @@ export function ReportView({
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {period !== 'tahunan' && (
+                <div className="mt-4">
+                  <WeeklyWeekdayWeekendCompareTable
+                    mode="monthly"
+                    records={scopedMenuRecords}
+                    refDate={effectiveToday}
+                    outletLabel={outletFilter || 'Semua Outlet'}
+                  />
                 </div>
               )}
 

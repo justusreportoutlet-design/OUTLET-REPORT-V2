@@ -644,6 +644,194 @@ export function getReservedTableBlockMap(params: {
   return map;
 }
 
+export interface TableSlotBooking {
+  record: SubmissionRecord;
+  slot: 'lunch' | 'dinner' | 'other';
+  guestName: string;
+  table: string;
+  waktuDisplay: string;
+  pax: number;
+  isMerged: boolean;
+  isCheckinLock: boolean;
+  unlockTimeLabel?: string;
+}
+
+export interface TableSlotSummary {
+  lunch: TableSlotBooking[];
+  dinner: TableSlotBooking[];
+  other: TableSlotBooking[];
+}
+
+export function getTableSlotReservationsMap(params: {
+  records: SubmissionRecord[];
+  outlet: string;
+  date: string;
+  nowMs?: number;
+  excludeTs?: number;
+  excludeId?: string;
+}): Map<string, TableSlotSummary> {
+  const map = new Map<string, TableSlotSummary>();
+  const targetOutlet = params.outlet.trim().toLowerCase();
+  const targetDate = params.date.trim();
+  const nowMs = params.nowMs ?? Date.now();
+  if (!targetOutlet || !targetDate) return map;
+
+  for (const r of params.records) {
+    if (r.menu !== 'reservasi') continue;
+    if (params.excludeId && r.id && r.id === params.excludeId) continue;
+    if (params.excludeTs && r.ts === params.excludeTs) continue;
+    if ((r.outlet ?? '').trim().toLowerCase() !== targetOutlet) continue;
+    if ((r.date ?? '').trim() !== targetDate) continue;
+
+    const status = getReservasiStatus(r);
+    if (status === 'cancel') continue;
+
+    const vals = r.vals ?? [];
+    const recTable = (vals[1] ?? '').trim();
+    const recTokens = extractTableTokens(recTable);
+    if (recTokens.length === 0) continue;
+
+    const recWaktu = (vals[2] ?? '').trim();
+    const recJam = (vals[7] ?? '').trim();
+    const slot = classifyWaktuReservasi(recWaktu, recJam);
+    const checkedInAtMs = Number(vals[11] ?? 0);
+    const isCheckinLocked =
+      status === 'checkin' &&
+      Number.isFinite(checkedInAtMs) &&
+      checkedInAtMs > 0 &&
+      nowMs < checkedInAtMs + RESERVASI_CHECKIN_LOCK_MS;
+    const unlockAtMs = checkedInAtMs + RESERVASI_CHECKIN_LOCK_MS;
+
+    const booking: TableSlotBooking = {
+      record: r,
+      slot,
+      guestName: (vals[0] ?? '').trim() || 'Tamu',
+      table: recTable,
+      waktuDisplay: formatWaktuReservasiDisplay(recWaktu, recJam),
+      pax: parseNumericInput(vals[3]),
+      isMerged: recTokens.length > 1,
+      isCheckinLock: isCheckinLocked,
+      ...(isCheckinLocked
+        ? { unlockTimeLabel: format24hFromEpoch(unlockAtMs) }
+        : {}),
+    };
+
+    for (const tok of recTokens) {
+      let summary = map.get(tok);
+      if (!summary) {
+        summary = { lunch: [], dinner: [], other: [] };
+        map.set(tok, summary);
+      }
+      if (slot === 'lunch') summary.lunch.push(booking);
+      else if (slot === 'dinner') summary.dinner.push(booking);
+      else summary.other.push(booking);
+    }
+  }
+  return map;
+}
+
+function formatSlotBookingShortName(name: string): string {
+  const clean = name.trim() || 'Tamu';
+  return clean.length > 10 ? `${clean.slice(0, 9)}…` : clean;
+}
+
+function buildTableSlotVisuals(
+  summary: TableSlotSummary | undefined,
+  blockInfo: TableBlockInfo | undefined,
+  isLocked: boolean,
+): {
+  customCardCls?: string;
+  slotBadges?: Array<{ slot: 'L' | 'D' | 'O'; label: string; isMerged?: boolean }>;
+  statusLabel?: string;
+  tooltipLines: string[];
+} {
+  if (!summary) {
+    return { tooltipLines: [] };
+  }
+  const hasLunch = summary.lunch.length > 0;
+  const hasDinner = summary.dinner.length > 0;
+  const hasOther = summary.other.length > 0;
+  const lunchMerged = summary.lunch.some((b) => b.isMerged);
+  const dinnerMerged = summary.dinner.some((b) => b.isMerged);
+
+  const slotBadges: Array<{ slot: 'L' | 'D' | 'O'; label: string; isMerged?: boolean }> = [];
+  for (const b of summary.lunch.slice(0, 2)) {
+    slotBadges.push({
+      slot: 'L',
+      label: formatSlotBookingShortName(b.guestName),
+      isMerged: b.isMerged,
+    });
+  }
+  for (const b of summary.dinner.slice(0, 2)) {
+    slotBadges.push({
+      slot: 'D',
+      label: formatSlotBookingShortName(b.guestName),
+      isMerged: b.isMerged,
+    });
+  }
+  for (const b of summary.other.slice(0, 1)) {
+    slotBadges.push({
+      slot: 'O',
+      label: formatSlotBookingShortName(b.guestName),
+      isMerged: b.isMerged,
+    });
+  }
+
+  const tooltipLines: string[] = [];
+  for (const b of summary.lunch) {
+    tooltipLines.push(
+      `Lunch: ${b.guestName} (${b.isMerged ? `Merge: ${b.table}` : 'Single'}) · ${b.pax} pax`,
+    );
+  }
+  for (const b of summary.dinner) {
+    tooltipLines.push(
+      `Dinner: ${b.guestName} (${b.isMerged ? `Merge: ${b.table}` : 'Single'}) · ${b.pax} pax`,
+    );
+  }
+  for (const b of summary.other) {
+    tooltipLines.push(
+      `${b.waktuDisplay || 'Lainnya'}: ${b.guestName} (${b.isMerged ? `Merge: ${b.table}` : 'Single'}) · ${b.pax} pax`,
+    );
+  }
+
+  let customCardCls: string | undefined;
+  let statusLabel: string | undefined;
+
+  if (isLocked && blockInfo?.isCheckinLock) {
+    statusLabel = `Lock ${blockInfo.unlockTimeLabel}`;
+    // Keep distinct amber-strong locked color when check-in locked, unless both L+D exist
+    if (hasLunch && hasDinner) {
+      customCardCls =
+        'border-purple-500 bg-purple-100 text-purple-950 ring-2 ring-amber-400/80 shadow-[0_5px_12px_-4px_rgba(126,34,206,0.3)]';
+    }
+  } else if (hasLunch && hasDinner) {
+    customCardCls =
+      'border-purple-500 bg-purple-100/95 text-purple-950 ring-1 ring-purple-300 shadow-[0_5px_12px_-4px_rgba(126,34,206,0.3)]';
+    statusLabel = 'L + D';
+  } else if (hasLunch) {
+    customCardCls = lunchMerged
+      ? 'border-orange-500 bg-orange-100/95 text-orange-950 shadow-[0_5px_12px_-4px_rgba(234,88,12,0.28)]'
+      : 'border-amber-400 bg-amber-50/95 text-amber-950 shadow-[0_5px_12px_-4px_rgba(217,119,6,0.24)]';
+    statusLabel = lunchMerged ? 'L · Merge' : 'Lunch';
+  } else if (hasDinner) {
+    customCardCls = dinnerMerged
+      ? 'border-blue-500 bg-blue-100/95 text-blue-950 shadow-[0_5px_12px_-4px_rgba(37,99,235,0.28)]'
+      : 'border-sky-400 bg-sky-50/95 text-sky-950 shadow-[0_5px_12px_-4px_rgba(2,132,199,0.24)]';
+    statusLabel = dinnerMerged ? 'D · Merge' : 'Dinner';
+  } else if (hasOther) {
+    customCardCls =
+      'border-rose-300 bg-rose-50/95 text-rose-900 shadow-[0_5px_12px_-4px_rgba(225,29,72,0.22)]';
+    statusLabel = 'Terisi';
+  }
+
+  return {
+    customCardCls,
+    slotBadges: slotBadges.length > 0 ? slotBadges : undefined,
+    statusLabel,
+    tooltipLines,
+  };
+}
+
 export function findReservasiConflicts(params: {
   records: SubmissionRecord[];
   outlet: string;
@@ -894,6 +1082,31 @@ export function ReservasiFormFields({
       }),
     [allRecords, outlet, date, waktuVal, jamVal, nowMs, editingRecord],
   );
+
+  const tableSlotMap = useMemo(
+    () =>
+      getTableSlotReservationsMap({
+        records: allRecords,
+        outlet,
+        date,
+        nowMs,
+        excludeTs: editingRecord?.ts,
+        excludeId: editingRecord?.id,
+      }),
+    [allRecords, outlet, date, nowMs, editingRecord],
+  );
+
+  const dualSlotTables = useMemo(() => {
+    const items: Array<{ table: string; summary: TableSlotSummary }> = [];
+    for (const tbl of RESERVASI_TABLE_OPTIONS) {
+      const tok = extractTableTokens(tbl)[0] ?? tbl.toLowerCase();
+      const s = tableSlotMap.get(tok);
+      if (s && s.lunch.length > 0 && s.dinner.length > 0) {
+        items.push({ table: tbl, summary: s });
+      }
+    }
+    return items;
+  }, [tableSlotMap]);
 
   const tableConflicts = useMemo(
     () =>
@@ -1445,7 +1658,7 @@ export function ReservasiFormFields({
           </div>
 
           {/* Legend */}
-          <div className="mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] font-semibold text-slate-500">
+          <div className="mb-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[10px] font-semibold text-slate-600">
             <span className="inline-flex items-center gap-1">
               <span className="inline-block h-2.5 w-2.5 rounded-sm border border-slate-300 bg-white" />
               Tersedia
@@ -1455,14 +1668,56 @@ export function ReservasiFormFields({
               Dipilih / Merge
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="inline-block h-2.5 w-2.5 rounded-sm border border-red-300 bg-red-100" />
-              Di-merge / Terpakai (jam/sesi sama)
+              <span className="inline-block h-2.5 w-2.5 rounded-sm border border-amber-400 bg-amber-100" />
+              Lunch (Oranye = Merge)
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="inline-block h-2.5 w-2.5 rounded-sm border border-amber-300 bg-amber-100" />
+              <span className="inline-block h-2.5 w-2.5 rounded-sm border border-sky-400 bg-sky-100" />
+              Dinner (Biru = Merge)
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block h-2.5 w-2.5 rounded-sm border border-purple-500 bg-purple-100" />
+              Lunch + Dinner (Meja Sama)
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="inline-block h-2.5 w-2.5 rounded-sm border border-amber-500 bg-amber-200" />
               Terkunci Check-in (3 jam)
             </span>
           </div>
+
+          {dualSlotTables.length > 0 && (
+            <div className="mb-2.5 rounded-xl border border-purple-200 bg-purple-50/75 px-3 py-2 text-[11px] text-purple-950">
+              <p className="mb-1 font-extrabold text-purple-900">
+                Meja dengan Reservasi Lunch &amp; Dinner (Nama &amp; Status Terpisah)
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {dualSlotTables.map(({ table, summary }) => (
+                  <div
+                    key={`dual-${table}`}
+                    className="flex flex-wrap items-center gap-1 rounded-lg border border-purple-300 bg-white px-2 py-1 text-[10px]"
+                  >
+                    <span className="font-black text-purple-900">{table}:</span>
+                    {summary.lunch.map((b, i) => (
+                      <span
+                        key={`dl-${table}-${i}`}
+                        className="rounded bg-amber-100 px-1.5 py-0.5 font-bold text-amber-950"
+                      >
+                        L: {b.guestName} ({b.isMerged ? `Merge ${b.table}` : 'Single'})
+                      </span>
+                    ))}
+                    {summary.dinner.map((b, i) => (
+                      <span
+                        key={`dd-${table}-${i}`}
+                        className="rounded bg-sky-100 px-1.5 py-0.5 font-bold text-sky-950"
+                      >
+                        D: {b.guestName} ({b.isMerged ? `Merge ${b.table}` : 'Single'})
+                      </span>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Area Filter Bar + Layout/Grid Mode Toggle */}
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -1548,26 +1803,35 @@ export function ReservasiFormFields({
                   const isSelected = selectedTableTokenSet.has(tok);
                   const blockInfo = reservedBlockMap.get(tok);
                   const activeLock = lockedTableMap.get(tok);
+                  const slotSummary = tableSlotMap.get(tok);
                   const isBlocked = Boolean(blockInfo) && !isSelected;
                   const isLocked = Boolean(blockInfo?.isCheckinLock || activeLock);
                   const cfg = getTableConfig(tableCapacityPayload, tbl);
+                  const slotVis = buildTableSlotVisuals(slotSummary, blockInfo, isLocked);
                   const statusLabel =
-                    blockInfo && !isSelected
-                      ? blockInfo.isCheckinLock
-                        ? `Lock ${blockInfo.unlockTimeLabel}`
-                        : blockInfo.isMerged
-                          ? 'Merged'
-                          : 'Terisi'
+                    !isSelected
+                      ? slotVis.statusLabel ??
+                        (blockInfo
+                          ? blockInfo.isCheckinLock
+                            ? `Lock ${blockInfo.unlockTimeLabel}`
+                            : blockInfo.isMerged
+                              ? 'Merged'
+                              : 'Terisi'
+                          : undefined)
                       : undefined;
+                  const slotDetailText =
+                    slotVis.tooltipLines.length > 0
+                      ? ` | ${slotVis.tooltipLines.join(' · ')}`
+                      : '';
                   const titleText = blockInfo?.isCheckinLock
-                    ? `${tbl} (${cfg.area}) — Terkunci Check-in s/d ${blockInfo.unlockTimeLabel} (${blockInfo.remainingText} · ${blockInfo.guestName})`
+                    ? `${tbl} (${cfg.area}) — Terkunci Check-in s/d ${blockInfo.unlockTimeLabel} (${blockInfo.remainingText} · ${blockInfo.guestName})${slotDetailText}`
                     : blockInfo?.isMerged
-                      ? `${tbl} (${cfg.area}) — Sudah di-merge (${blockInfo.table}) oleh ${blockInfo.guestName} · ${blockInfo.waktuDisplay}`
+                      ? `${tbl} (${cfg.area}) — Terpakai di sesi ini (${blockInfo.table}) oleh ${blockInfo.guestName} · ${blockInfo.waktuDisplay}${slotDetailText}`
                       : blockInfo
-                        ? `${tbl} (${cfg.area}) — Sudah dipakai oleh ${blockInfo.guestName} · ${blockInfo.waktuDisplay}`
+                        ? `${tbl} (${cfg.area}) — Sudah dipakai oleh ${blockInfo.guestName} · ${blockInfo.waktuDisplay}${slotDetailText}`
                         : isSelected
-                          ? `${tbl} (${cfg.area}) — Dipilih (klik untuk lepas)`
-                          : `Klik untuk memilih / merge ${tbl} · ${cfg.area}${cfg.capacity > 0 ? ` · ${cfg.capacity} pax` : ''}`;
+                          ? `${tbl} (${cfg.area}) — Dipilih (klik untuk lepas)${slotDetailText}`
+                          : `Klik untuk memilih / merge ${tbl} · ${cfg.area}${cfg.capacity > 0 ? ` · ${cfg.capacity} pax` : ''}${slotDetailText}`;
 
                   return {
                     name: tbl,
@@ -1583,6 +1847,8 @@ export function ReservasiFormFields({
                     isLocked,
                     statusLabel,
                     titleText,
+                    customCardCls: !isSelected ? slotVis.customCardCls : undefined,
+                    slotBadges: slotVis.slotBadges,
                   };
                 });
                 const areaElements = (tableCapacityPayload.elements ?? []).filter(
@@ -1623,7 +1889,10 @@ export function ReservasiFormFields({
               const isSelected = selectedTableTokenSet.has(tok);
               const blockInfo = reservedBlockMap.get(tok);
               const activeLock = lockedTableMap.get(tok);
+              const slotSummary = tableSlotMap.get(tok);
               const isBlocked = Boolean(blockInfo) && !isSelected;
+              const isLocked = Boolean(blockInfo?.isCheckinLock || activeLock);
+              const slotVis = buildTableSlotVisuals(slotSummary, blockInfo, isLocked);
               const isVip = tbl.toLowerCase().includes('vip');
               const tblConfig = getTableConfig(tableCapacityPayload, tbl);
               const areaShort =
@@ -1636,7 +1905,7 @@ export function ReservasiFormFields({
                 ? blockInfo
                   ? 'blocked'
                   : 'selected'
-                : blockInfo?.isCheckinLock || activeLock
+                : isLocked
                   ? 'locked'
                   : blockInfo
                     ? 'blocked'
@@ -1652,7 +1921,9 @@ export function ReservasiFormFields({
               } else if (isSelected) {
                 btnClass =
                   'border-[#1E2A8A] bg-[#1E2A8A] text-white shadow-xs ring-2 ring-indigo-300';
-              } else if (blockInfo?.isCheckinLock || activeLock) {
+              } else if (slotVis.customCardCls) {
+                btnClass = `${slotVis.customCardCls} ${isBlocked ? 'cursor-not-allowed opacity-90' : 'hover:ring-2 hover:ring-[#6C3BFF]/40'}`;
+              } else if (isLocked) {
                 btnClass =
                   'cursor-not-allowed border-amber-300 bg-amber-100 text-amber-900 opacity-85';
               } else if (blockInfo) {
@@ -1660,15 +1931,19 @@ export function ReservasiFormFields({
                   'cursor-not-allowed border-red-200 bg-red-100 text-red-800 opacity-85';
               }
 
+              const slotDetailText =
+                slotVis.tooltipLines.length > 0
+                  ? ` | ${slotVis.tooltipLines.join(' · ')}`
+                  : '';
               const titleText = blockInfo?.isCheckinLock
-                ? `${tbl} (${tblConfig.area}) — Terkunci Check-in s/d ${blockInfo.unlockTimeLabel} (${blockInfo.remainingText} · ${blockInfo.guestName})`
+                ? `${tbl} (${tblConfig.area}) — Terkunci Check-in s/d ${blockInfo.unlockTimeLabel} (${blockInfo.remainingText} · ${blockInfo.guestName})${slotDetailText}`
                 : blockInfo?.isMerged
-                  ? `${tbl} (${tblConfig.area}) — Sudah di-merge (${blockInfo.table}) oleh ${blockInfo.guestName} · ${blockInfo.waktuDisplay}`
+                  ? `${tbl} (${tblConfig.area}) — Terpakai di sesi ini (${blockInfo.table}) oleh ${blockInfo.guestName} · ${blockInfo.waktuDisplay}${slotDetailText}`
                   : blockInfo
-                    ? `${tbl} (${tblConfig.area}) — Sudah dipakai oleh ${blockInfo.guestName} · ${blockInfo.waktuDisplay}`
+                    ? `${tbl} (${tblConfig.area}) — Sudah dipakai oleh ${blockInfo.guestName} · ${blockInfo.waktuDisplay}${slotDetailText}`
                     : isSelected
-                      ? `${tbl} (${tblConfig.area}) — Dipilih (klik untuk lepas)`
-                      : `Klik untuk memilih / merge ${tbl} · ${tblConfig.area}${tblConfig.capacity > 0 ? ` · ${tblConfig.capacity} pax` : ''}`;
+                      ? `${tbl} (${tblConfig.area}) — Dipilih (klik untuk lepas)${slotDetailText}`
+                      : `Klik untuk memilih / merge ${tbl} · ${tblConfig.area}${tblConfig.capacity > 0 ? ` · ${tblConfig.capacity} pax` : ''}${slotDetailText}`;
 
               return (
                 <button
@@ -1678,7 +1953,7 @@ export function ReservasiFormFields({
                   aria-pressed={isSelected}
                   title={titleText}
                   onClick={() => handleToggleTableOption(tbl)}
-                  className={`flex min-h-[72px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1.5 py-1.5 text-[11px] font-extrabold transition-colors ${
+                  className={`flex min-h-[76px] flex-col items-center justify-center gap-0.5 rounded-xl border px-1.5 py-1.5 text-[11px] font-extrabold transition-colors ${
                     isVip ? 'col-span-2 sm:col-span-2' : ''
                   } ${btnClass}`}
                 >
@@ -1693,7 +1968,11 @@ export function ReservasiFormFields({
                     />
                   )}
                   <span className="leading-tight whitespace-nowrap">{tbl}</span>
-                  {blockInfo && !isSelected ? (
+                  {slotVis.statusLabel && !isSelected ? (
+                    <span className="max-w-full truncate text-[8px] font-bold opacity-90">
+                      {slotVis.statusLabel}
+                    </span>
+                  ) : blockInfo && !isSelected ? (
                     <span className="max-w-full truncate text-[8px] font-bold opacity-90">
                       {blockInfo.isCheckinLock
                         ? `Lock ${blockInfo.unlockTimeLabel}`
@@ -1714,6 +1993,27 @@ export function ReservasiFormFields({
                           : areaShort
                         : ''}
                     </span>
+                  )}
+                  {slotVis.slotBadges && slotVis.slotBadges.length > 0 && (
+                    <div className="mt-0.5 flex w-full flex-col gap-0.5">
+                      {slotVis.slotBadges.map((b, bIdx) => (
+                        <span
+                          key={`grid-${tbl}-${b.slot}-${bIdx}`}
+                          className={`truncate rounded px-1 py-px text-center text-[7.5px] leading-tight font-bold whitespace-nowrap ${
+                            isSelected
+                              ? 'bg-white/20 text-white'
+                              : b.slot === 'L'
+                                ? 'bg-amber-200/95 text-amber-950'
+                                : b.slot === 'D'
+                                  ? 'bg-sky-200/95 text-sky-950'
+                                  : 'bg-slate-200 text-slate-800'
+                          }`}
+                        >
+                          {b.slot}: {b.label}
+                          {b.isMerged ? ' (Mrg)' : ''}
+                        </span>
+                      ))}
+                    </div>
                   )}
                 </button>
               );
