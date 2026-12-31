@@ -129,6 +129,9 @@ export function ManagerTableVisitSection({
   const [bypassDateRange, setBypassDateRange] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [copiedDateKey, setCopiedDateKey] = useState<string | null>(null);
+  const [actionPlanTarget, setActionPlanTarget] =
+    useState<ManagerTableVisitItem | null>(null);
+  const [actionPlanDraft, setActionPlanDraft] = useState('');
 
   const reload = useCallback(() => setRevision((n) => n + 1), []);
 
@@ -510,6 +513,46 @@ export function ManagerTableVisitSection({
     }
     reload();
     onDataChange?.();
+  };
+
+  const handleOpenActionPlan = (item: ManagerTableVisitItem) => {
+    setActionPlanTarget(item);
+    setActionPlanDraft(item.actionPlan ?? '');
+  };
+
+  const handleSaveActionPlan = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!actionPlanTarget) return;
+    const trimmed = actionPlanDraft.trim();
+    const ok = updateManagerTableVisitItem(
+      actionPlanTarget.outlet,
+      actionPlanTarget.id,
+      {
+        tanggal: actionPlanTarget.tanggal,
+        waktu: actionPlanTarget.waktu,
+        nomorTable: actionPlanTarget.nomorTable,
+        jenis: actionPlanTarget.jenis,
+        detailKeluhan: actionPlanTarget.detailKeluhan,
+        handleBy: actionPlanTarget.handleBy,
+        staffOrder: actionPlanTarget.staffOrder,
+        picLeader: actionPlanTarget.picLeader,
+        actionPlan: trimmed,
+        statusTamu: actionPlanTarget.statusTamu,
+        validated: actionPlanTarget.validated,
+      },
+    );
+    if (ok) {
+      setLastSavedId(actionPlanTarget.id);
+      setReportNotice(
+        trimmed
+          ? `Action Plan untuk Table ${actionPlanTarget.nomorTable} berhasil disimpan.`
+          : `Action Plan untuk Table ${actionPlanTarget.nomorTable} dikosongkan.`,
+      );
+      reload();
+      onDataChange?.();
+    }
+    setActionPlanTarget(null);
+    setActionPlanDraft('');
   };
 
   // --- LOGIN-STYLE INPUT VIEW ---
@@ -1359,8 +1402,37 @@ export function ManagerTableVisitSection({
                         <td className="max-w-[280px] px-3 py-2.5 whitespace-pre-wrap text-slate-800">
                           {item.detailKeluhan || '-'}
                         </td>
-                        <td className="max-w-[220px] px-3 py-2.5 whitespace-pre-wrap text-slate-700">
-                          {item.actionPlan || '-'}
+                        <td className="max-w-[240px] px-3 py-2.5 text-slate-700">
+                          {item.actionPlan ? (
+                            <div className="space-y-1.5">
+                              <p className="whitespace-pre-wrap">{item.actionPlan}</p>
+                              {editable && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenActionPlan(item)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-[#EEF2FF] px-2 py-0.5 text-[10px] font-extrabold text-[#1E2A8A] transition-colors hover:bg-indigo-100"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  Edit Action Plan
+                                </button>
+                              )}
+                            </div>
+                          ) : editable ? (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenActionPlan(item)}
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[10px] font-extrabold whitespace-nowrap transition-colors ${
+                                item.jenis === 'Complaint'
+                                  ? 'border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                                  : 'border-indigo-200 bg-[#EEF2FF] text-[#1E2A8A] hover:bg-indigo-100'
+                              }`}
+                            >
+                              <Plus className="h-3 w-3" />
+                              Isi Action Plan
+                            </button>
+                          ) : (
+                            '-'
+                          )}
                         </td>
                         <td className="px-3 py-2.5 text-center whitespace-nowrap">
                           {item.validated ? (
@@ -1435,6 +1507,109 @@ export function ManagerTableVisitSection({
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Modal Pengisian Action Plan Langsung dari Laporan */}
+      {actionPlanTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="mtv-action-plan-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]"
+          onClick={() => {
+            setActionPlanTarget(null);
+            setActionPlanDraft('');
+          }}
+        >
+          <form
+            onSubmit={handleSaveActionPlan}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
+          >
+            <div className="mb-3 flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3
+                  id="mtv-action-plan-modal-title"
+                  className="text-sm font-black tracking-wide text-[#1E2A8A] uppercase"
+                >
+                  {actionPlanTarget.actionPlan ? 'Edit Action Plan' : 'Isi Action Plan'}
+                </h3>
+                <p className="mt-0.5 text-[11px] font-medium text-slate-500">
+                  Table <b className="text-[#1E2A8A]">{actionPlanTarget.nomorTable}</b> ·{' '}
+                  {actionPlanTarget.outlet}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Tutup modal Action Plan"
+                onClick={() => {
+                  setActionPlanTarget(null);
+                  setActionPlanDraft('');
+                }}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mb-3.5 space-y-1.5 rounded-xl border border-slate-200 bg-[#F8F9FC] p-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono text-[11px] font-bold text-slate-600 tabular-nums">
+                  {formatTableVisitDateID(actionPlanTarget.tanggal)}
+                  {actionPlanTarget.waktu ? ` · ${actionPlanTarget.waktu}` : ''}
+                </span>
+                <span
+                  className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${getTableVisitJenisBadgeClasses(
+                    actionPlanTarget.jenis,
+                  )}`}
+                >
+                  {getTableVisitJenisDisplayLabel(actionPlanTarget.jenis)}
+                </span>
+              </div>
+              <p className="whitespace-pre-wrap text-slate-800">
+                {actionPlanTarget.detailKeluhan || '-'}
+              </p>
+            </div>
+
+            <div className="mb-4">
+              <label
+                htmlFor="mtv-modal-action-plan"
+                className="mb-1.5 block text-[11px] font-semibold tracking-wider text-slate-600 uppercase"
+              >
+                Action Plan / Tindak Lanjut
+              </label>
+              <textarea
+                id="mtv-modal-action-plan"
+                rows={4}
+                autoFocus
+                value={actionPlanDraft}
+                onChange={(e) => setActionPlanDraft(e.target.value)}
+                placeholder="Tuliskan tindakan perbaikan, recovery tamu, atau follow-up leader..."
+                className="w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-3 text-sm font-medium text-slate-900 placeholder-slate-400 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActionPlanTarget(null);
+                  setActionPlanDraft('');
+                }}
+                className="inline-flex min-h-[40px] items-center justify-center rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#1E2A8A] px-4 text-xs font-extrabold text-white shadow-xs hover:bg-[#17206B]"
+              >
+                <Save className="h-3.5 w-3.5" />
+                Simpan Action Plan
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
