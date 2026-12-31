@@ -72,6 +72,8 @@ function getDefaultStatusForJenis(jenis: TableVisitJenis): string {
   return 'Puas';
 }
 
+const OTHER_TABLE_OPTION_VALUE = '__OTHER__';
+
 export function ManagerTableVisitSection({
   outlet,
   date,
@@ -86,6 +88,7 @@ export function ManagerTableVisitSection({
 
   const inputDateRef = useRef<HTMLInputElement>(null);
   const reportDateRef = useRef<HTMLInputElement>(null);
+  const customTableInputRef = useRef<HTMLInputElement>(null);
 
   const [revision, setRevision] = useState(0);
   const [innerTab, setInnerTab] = useState<'input' | 'report'>(
@@ -613,56 +616,84 @@ export function ManagerTableVisitSection({
               </label>
               <button
                 type="button"
-                onClick={() => setManualTableMode((v) => !v)}
+                onClick={() => {
+                  setManualTableMode((v) => {
+                    const next = !v;
+                    if (next) {
+                      setNomorTable('');
+                      window.setTimeout(() => customTableInputRef.current?.focus(), 0);
+                    }
+                    return next;
+                  });
+                }}
                 className="text-[10px] font-bold text-[#3B5BDB] hover:underline"
               >
-                {manualTableMode ? 'Pilih dari daftar' : 'Ketik manual'}
+                {manualTableMode ? 'Pilih dari daftar' : '+ Other Number Table'}
               </button>
             </div>
 
-            {manualTableMode ? (
-              <input
-                id="mtv-table"
-                type="text"
-                value={nomorTable}
-                onChange={(e) => {
-                  setNomorTable(e.target.value);
-                  if (formNotice?.tone === 'error') setFormNotice(null);
-                }}
-                placeholder="Contoh: T12 / VIP 2 / T1 + T2"
-                className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-bold text-slate-900 placeholder-slate-400 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
-              />
-            ) : (
-              <select
-                id="mtv-table"
-                value={nomorTable}
-                onChange={(e) => {
-                  setNomorTable(e.target.value);
-                  if (formNotice?.tone === 'error') setFormNotice(null);
-                }}
-                className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-bold text-slate-900 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
-              >
-                <option value="">-- Pilih Nomor Table --</option>
-                {selectableTableOptions.map((tbl) => {
-                  const info = submittedTableCounts.get(tbl.toLowerCase());
-                  const suffix =
-                    info && info.count > 0
-                      ? ` (Sudah visit ${info.count}× — bisa dipilih kembali)`
-                      : info && info.totalCount > 0
-                        ? ` (Pernah visit ${info.totalCount}×)`
-                        : '';
-                  return (
-                    <option key={`tbl-${tbl}`} value={tbl}>
-                      {tbl}
-                      {suffix}
-                    </option>
-                  );
-                })}
-                {nomorTable &&
-                  !selectableTableOptions.some(
-                    (t) => t.toLowerCase() === nomorTable.trim().toLowerCase(),
-                  ) && <option value={nomorTable}>{nomorTable}</option>}
-              </select>
+            <select
+              id="mtv-table"
+              value={manualTableMode ? OTHER_TABLE_OPTION_VALUE : nomorTable}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === OTHER_TABLE_OPTION_VALUE) {
+                  setManualTableMode(true);
+                  setNomorTable('');
+                  window.setTimeout(() => customTableInputRef.current?.focus(), 0);
+                } else {
+                  setManualTableMode(false);
+                  setNomorTable(val);
+                }
+                if (formNotice?.tone === 'error') setFormNotice(null);
+              }}
+              className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-bold text-slate-900 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+            >
+              <option value="">-- Pilih Nomor Table --</option>
+              {selectableTableOptions.map((tbl) => {
+                const info = submittedTableCounts.get(tbl.toLowerCase());
+                const suffix =
+                  info && info.count > 0
+                    ? ` (Sudah visit ${info.count}× — bisa dipilih kembali)`
+                    : info && info.totalCount > 0
+                      ? ` (Pernah visit ${info.totalCount}×)`
+                      : '';
+                return (
+                  <option key={`tbl-${tbl}`} value={tbl}>
+                    {tbl}
+                    {suffix}
+                  </option>
+                );
+              })}
+              {!manualTableMode &&
+                nomorTable &&
+                !selectableTableOptions.some(
+                  (t) => t.toLowerCase() === nomorTable.trim().toLowerCase(),
+                ) && <option value={nomorTable}>{nomorTable}</option>}
+              <option value={OTHER_TABLE_OPTION_VALUE}>
+                Other Number Table (Ketik Nomor Lain)
+              </option>
+            </select>
+
+            {manualTableMode && (
+              <div className="mt-2">
+                <input
+                  ref={customTableInputRef}
+                  id="mtv-table-other"
+                  type="text"
+                  maxLength={32}
+                  value={nomorTable}
+                  onChange={(e) => {
+                    setNomorTable(e.target.value);
+                    if (formNotice?.tone === 'error') setFormNotice(null);
+                  }}
+                  placeholder="Ketik nomor table lain (contoh: T45 / VIP 3 / Outdoor 1)"
+                  className="min-h-[48px] w-full rounded-xl border border-[#3B5BDB]/50 bg-[#EEF2FF]/60 p-[13px] text-sm font-bold text-slate-900 placeholder-slate-400 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+                />
+                <p className="mt-1 text-[10px] font-medium text-slate-500">
+                  Nomor meja baru ini otomatis tersimpan &amp; muncul di pilihan setelah disubmit.
+                </p>
+              </div>
             )}
 
             {/* Quick re-select chips for tables already submitted */}
