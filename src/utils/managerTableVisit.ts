@@ -171,6 +171,7 @@ export function getManagerTableVisitMissingFields(input: {
   jenis?: string;
   detailKeluhan?: string;
   handleBy?: string;
+  staffOrder?: string;
   picLeader?: string;
   actionPlan?: string;
   statusTamu?: string;
@@ -178,16 +179,11 @@ export function getManagerTableVisitMissingFields(input: {
   const missing: string[] = [];
   if (!normalizeOutlet(input.outlet)) missing.push('Nama Outlet');
   if (!/^\d{4}-\d{2}-\d{2}$/.test((input.tanggal ?? '').trim())) missing.push('Tanggal Kunjungan');
-  if (!(input.waktu ?? '').trim()) missing.push('Jam Visit');
   if (!(input.nomorTable ?? '').trim()) missing.push('Nomor Table');
-  if (!(input.handleBy ?? '').trim()) missing.push('Nama Staff');
-  if (!(input.detailKeluhan ?? '').trim()) missing.push('Feedback Tamu');
-  const normalizedJenis = normalizeTableVisitJenis(input.jenis);
-  if (normalizedJenis === 'Complaint' && !(input.actionPlan ?? '').trim()) {
-    missing.push('Action Plan (wajib untuk Bad Comment)');
-  }
-  if (!(input.statusTamu ?? '').trim()) missing.push('Status Tamu');
-  if (!(input.picLeader ?? '').trim()) missing.push('PIC');
+  if (!(input.handleBy ?? '').trim()) missing.push('Nama Staff (Leader)');
+  if (!(input.staffOrder ?? '').trim()) missing.push('Nama Staff Order');
+  if (!(input.waktu ?? '').trim()) missing.push('Jam Order');
+  if (!(input.detailKeluhan ?? '').trim()) missing.push('Hasil Visit');
   return missing;
 }
 
@@ -451,13 +447,11 @@ export function buildManagerTableVisitWaText(
   ];
   group.items.forEach((it, idx) => {
     lines.push(
-      `${idx + 1}. *[${getTableVisitJenisDisplayLabel(it.jenis)}]* Table *${it.nomorTable || '-'}*${it.waktu ? ` (${it.waktu})` : ''} — ${it.validated ? 'Tervalidasi' : 'Draft'}`,
-      `   • Nama Staff: ${it.handleBy || '-'}`,
-      `   • Staff Order: ${it.staffOrder || '-'}`,
-      `   • Feedback Tamu: ${it.detailKeluhan || '-'}`,
-      `   • Action Plan: ${it.actionPlan || '-'}`,
-      `   • Status Tamu: ${it.statusTamu || '-'}`,
-      `   • PIC: ${it.picLeader || '-'}`,
+      `${idx + 1}. *[${getTableVisitJenisDisplayLabel(it.jenis)}]* Table *${it.nomorTable || '-'}*${it.waktu ? ` (Jam Order: ${it.waktu})` : ''}`,
+      `   • Nama Staff (Leader): ${it.handleBy || it.picLeader || '-'}`,
+      `   • Nama Staff Order: ${it.staffOrder || '-'}`,
+      `   • Hasil Visit: ${it.detailKeluhan || '-'}`,
+      ...(it.actionPlan ? [`   • Action Plan: ${it.actionPlan}`] : []),
       '',
     );
   });

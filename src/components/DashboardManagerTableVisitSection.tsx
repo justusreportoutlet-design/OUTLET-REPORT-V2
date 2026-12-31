@@ -275,13 +275,13 @@ export function DashboardManagerTableVisitSection({
           <table className="w-full min-w-[780px] border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-[10px] font-extrabold tracking-wide text-slate-600 uppercase">
-                <th className="px-3 py-2 text-left">Tanggal & Jam Visit</th>
+                <th className="px-3 py-2 text-left">Tanggal & Jam Order</th>
                 {isAllOutlets && <th className="px-3 py-2 text-left">Outlet</th>}
                 <th className="px-3 py-2 text-left">Nomor Table</th>
-                <th className="px-3 py-2 text-left">Nama Staff</th>
+                <th className="px-3 py-2 text-left">Nama Staff (Leader)</th>
                 <th className="px-3 py-2 text-left">Staff Order</th>
                 <th className="px-3 py-2 text-center">Kategori</th>
-                <th className="px-3 py-2 text-left">Feedback Tamu</th>
+                <th className="px-3 py-2 text-left">Hasil Visit</th>
                 <th className="px-3 py-2 text-left">Action Plan</th>
                 <th className="px-3 py-2 text-center">Status Tamu</th>
                 <th className="px-3 py-2 text-left">PIC</th>

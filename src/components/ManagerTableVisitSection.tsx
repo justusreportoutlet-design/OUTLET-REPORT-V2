@@ -5,17 +5,15 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ClipboardCheck,
   Clock,
   Copy,
   FileText,
-  MessageSquare,
   Pencil,
   Plus,
   Save,
   Search,
   Trash2,
-  UserCheck,
-  Users,
   X,
 } from 'lucide-react';
 import { OUTLETS } from '../data/menus';
@@ -30,7 +28,6 @@ import { getManpowerLeaderOptions } from '../utils/lostFound';
 import {
   MANAGER_TABLE_VISIT_UPDATED_EVENT,
   TABLE_VISIT_JENIS_OPTIONS,
-  TABLE_VISIT_STATUS_TAMU_OPTIONS,
   addManagerTableVisitItem,
   buildManagerTableVisitWaText,
   deleteManagerTableVisitItem,
@@ -39,7 +36,6 @@ import {
   getTableVisitJenisBadgeClasses,
   getTableVisitJenisButtonActiveClasses,
   getTableVisitJenisDisplayLabel,
-  getTableVisitStatusTamuBadgeClasses,
   groupManagerTableVisitsByDate,
   loadManagerTableVisitItems,
   loadManagerTableVisitItemsForOutlets,
@@ -49,6 +45,11 @@ import {
   type TableVisitJenis,
 } from '../utils/managerTableVisit';
 import { copyPlainTextSyncOrAsync } from '../utils/reservasiImageExport';
+import {
+  TABLE_CAPACITY_UPDATED_EVENT,
+  getAllOutletTables,
+  loadTableCapacity,
+} from '../utils/tableCapacity';
 import { getManpowerStaffOptions } from './ManpowerTableSection';
 
 interface ManagerTableVisitSectionProps {
@@ -65,13 +66,10 @@ function getCurrentTimeHHMM(): string {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
 
-function getOffsetDateISO(offsetDays: number): string {
-  const dt = new Date();
-  dt.setDate(dt.getDate() + offsetDays);
-  const y = dt.getFullYear();
-  const m = String(dt.getMonth() + 1).padStart(2, '0');
-  const d = String(dt.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
+function getDefaultStatusForJenis(jenis: TableVisitJenis): string {
+  if (jenis === 'Complaint') return 'Perlu Follow-Up';
+  if (jenis === 'Masukan') return 'Biasa / Netral';
+  return 'Puas';
 }
 
 export function ManagerTableVisitSection({
@@ -88,28 +86,28 @@ export function ManagerTableVisitSection({
 
   const inputDateRef = useRef<HTMLInputElement>(null);
   const reportDateRef = useRef<HTMLInputElement>(null);
-  const activeDraftRef = useRef<{ id: string; outlet: string } | null>(null);
 
   const [revision, setRevision] = useState(0);
   const [innerTab, setInnerTab] = useState<'input' | 'report'>(
     mode === 'input' && editable ? 'input' : 'report',
   );
 
-  // Input form state
+  // Input form state (5 fields matching Login-style card)
   const [selectedFormOutlet, setSelectedFormOutlet] = useState<string>(
     isAllOutlets ? '' : normalizedOutlet,
   );
   const [tanggal, setTanggal] = useState(defaultDate);
-  const [waktu, setWaktu] = useState<string>(() => getCurrentTimeHHMM());
   const [nomorTable, setNomorTable] = useState('');
-  const [jenis, setJenis] = useState<TableVisitJenis>('Complaint');
-  const [detailKeluhan, setDetailKeluhan] = useState('');
+  const [manualTableMode, setManualTableMode] = useState(false);
   const [handleBy, setHandleBy] = useState('');
   const [staffOrder, setStaffOrder] = useState('');
-  const [picLeader, setPicLeader] = useState('');
+  const [manualStaffOrderMode, setManualStaffOrderMode] = useState(false);
+  const [waktu, setWaktu] = useState<string>(() => getCurrentTimeHHMM());
+  const [jenis, setJenis] = useState<TableVisitJenis>('Comment');
+  const [detailKeluhan, setDetailKeluhan] = useState('');
   const [actionPlan, setActionPlan] = useState('');
   const [statusTamu, setStatusTamu] = useState('');
-  const [autoSavedAt, setAutoSavedAt] = useState<number | null>(null);
+
   const [editingItem, setEditingItem] = useState<{
     id: string;
     outlet: string;
@@ -156,10 +154,14 @@ export function ManagerTableVisitSection({
     window.addEventListener(MANAGER_TABLE_VISIT_UPDATED_EVENT, bump);
     window.addEventListener(CLOUD_DATA_UPDATED_EVENT, bump);
     window.addEventListener('manpower-updated', bump);
+    window.addEventListener(TABLE_CAPACITY_UPDATED_EVENT, bump);
+    window.addEventListener('storage', bump);
     return () => {
       window.removeEventListener(MANAGER_TABLE_VISIT_UPDATED_EVENT, bump);
       window.removeEventListener(CLOUD_DATA_UPDATED_EVENT, bump);
       window.removeEventListener('manpower-updated', bump);
+      window.removeEventListener(TABLE_CAPACITY_UPDATED_EVENT, bump);
+      window.removeEventListener('storage', bump);
     };
   }, [reload]);
 
@@ -171,11 +173,10 @@ export function ManagerTableVisitSection({
     return activeFormOutlet ? getManpowerStaffOptions(activeFormOutlet) : [];
   }, [activeFormOutlet, revision]);
 
-  const leaderOptions = useMemo(() => {
+  // STRICTLY ONLY role Leader (Leader / SPV / Captain / Manager / etc.)
+  const onlyLeaderOptions = useMemo(() => {
     void revision;
-    return activeFormOutlet
-      ? getManpowerLeaderOptions(activeFormOutlet)
-      : { leaders: [], others: [] };
+    return activeFormOutlet ? getManpowerLeaderOptions(activeFormOutlet).leaders : [];
   }, [activeFormOutlet, revision]);
 
   const targetOutlets = useMemo(
@@ -189,6 +190,70 @@ export function ManagerTableVisitSection({
       ? loadManagerTableVisitItemsForOutlets(targetOutlets)
       : loadManagerTableVisitItems(normalizedOutlet);
   }, [isAllOutlets, targetOutlets, normalizedOutlet, revision]);
+
+  // Submitted items specifically for the active form outlet (used to count & offer re-selectable table chips)
+  const formOutletItems = useMemo(() => {
+    void revision;
+    return activeFormOutlet ? loadManagerTableVisitItems(activeFormOutlet) : [];
+  }, [activeFormOutlet, revision]);
+
+  const submittedTableCounts = useMemo(() => {
+    const map = new Map<string, { label: string; count: number; totalCount: number }>();
+    for (const it of formOutletItems) {
+      const clean = (it.nomorTable || '').trim();
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      const prev = map.get(key);
+      const isSameDate = it.tanggal === tanggal;
+      if (prev) {
+        prev.totalCount += 1;
+        if (isSameDate) prev.count += 1;
+      } else {
+        map.set(key, {
+          label: clean,
+          count: isSameDate ? 1 : 0,
+          totalCount: 1,
+        });
+      }
+    }
+    return map;
+  }, [formOutletItems, tanggal]);
+
+  // Always include EVERY outlet table + any previously submitted custom table (never locked or removed)
+  const selectableTableOptions = useMemo(() => {
+    void revision;
+    const baseTables = activeFormOutlet
+      ? getAllOutletTables(loadTableCapacity(activeFormOutlet))
+      : getAllOutletTables(null);
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const t of baseTables) {
+      const low = t.trim().toLowerCase();
+      if (!low || seen.has(low)) continue;
+      seen.add(low);
+      out.push(t.trim());
+    }
+    for (const info of submittedTableCounts.values()) {
+      const low = info.label.toLowerCase();
+      if (seen.has(low)) continue;
+      seen.add(low);
+      out.push(info.label);
+    }
+    return out;
+  }, [activeFormOutlet, submittedTableCounts, revision]);
+
+  // Previously submitted table numbers shown as 1-tap re-selectable chips
+  const previouslySubmittedTables = useMemo(() => {
+    const list = Array.from(submittedTableCounts.values());
+    list.sort((a, b) => b.count - a.count || b.totalCount - a.totalCount || a.label.localeCompare(b.label));
+    return list.slice(0, 12);
+  }, [submittedTableCounts]);
+
+  const selectedTableHistory = useMemo(() => {
+    const key = nomorTable.trim().toLowerCase();
+    if (!key) return null;
+    return submittedTableCounts.get(key) ?? null;
+  }, [nomorTable, submittedTableCounts]);
 
   const otherOutletsWithData = useMemo(() => {
     void revision;
@@ -253,83 +318,6 @@ export function ManagerTableVisitSection({
     };
   }, [filteredItems, dayGroups.length]);
 
-  // Auto-save draft to Laporan whenever a new entry has outlet + content so data is never lost
-  // and the Submit button strictly acts as final completeness validation.
-  useEffect(() => {
-    if (!editable || editingItem) return;
-    const targetOutlet = isAllOutlets ? selectedFormOutlet.trim() : normalizedOutlet;
-    if (!targetOutlet) return;
-    const hasContent = Boolean(
-      nomorTable.trim() || detailKeluhan.trim() || actionPlan.trim(),
-    );
-    if (!hasContent) return;
-
-    const timer = window.setTimeout(() => {
-      const cleanTanggal = tanggal.trim() || getTodayDateISO();
-      const draft = activeDraftRef.current;
-      if (draft && draft.outlet === targetOutlet) {
-        const ok = updateManagerTableVisitItem(draft.outlet, draft.id, {
-          tanggal: cleanTanggal,
-          waktu,
-          nomorTable,
-          jenis,
-          detailKeluhan,
-          handleBy,
-          staffOrder,
-          picLeader,
-          actionPlan,
-          statusTamu,
-          validated: false,
-        });
-        if (ok) {
-          setAutoSavedAt(Date.now());
-          reload();
-          onDataChange?.();
-          return;
-        }
-      }
-      const created = addManagerTableVisitItem(targetOutlet, {
-        tanggal: cleanTanggal,
-        waktu,
-        nomorTable,
-        jenis,
-        detailKeluhan,
-        handleBy,
-        staffOrder,
-        picLeader,
-        actionPlan,
-        statusTamu,
-        validated: false,
-      });
-      if (created) {
-        activeDraftRef.current = { id: created.id, outlet: created.outlet };
-        setAutoSavedAt(Date.now());
-        reload();
-        onDataChange?.();
-      }
-    }, 500);
-
-    return () => window.clearTimeout(timer);
-  }, [
-    editable,
-    editingItem,
-    isAllOutlets,
-    selectedFormOutlet,
-    normalizedOutlet,
-    tanggal,
-    waktu,
-    nomorTable,
-    jenis,
-    detailKeluhan,
-    handleBy,
-    staffOrder,
-    picLeader,
-    actionPlan,
-    statusTamu,
-    reload,
-    onDataChange,
-  ]);
-
   const openDatePicker = (ref: React.RefObject<HTMLInputElement | null>) => {
     const el = ref.current;
     if (!el) return;
@@ -346,48 +334,34 @@ export function ManagerTableVisitSection({
   };
 
   const resetForm = (keepDate?: string) => {
-    activeDraftRef.current = null;
-    setAutoSavedAt(null);
     setTanggal(keepDate || (date || '').trim() || getTodayDateISO());
-    setWaktu(getCurrentTimeHHMM());
     setNomorTable('');
-    setJenis('Complaint');
-    setDetailKeluhan('');
+    setManualTableMode(false);
     setHandleBy('');
     setStaffOrder('');
-    setPicLeader('');
+    setManualStaffOrderMode(false);
+    setWaktu(getCurrentTimeHHMM());
+    setJenis('Comment');
+    setDetailKeluhan('');
     setActionPlan('');
     setStatusTamu('');
     setEditingItem(null);
   };
 
-  const handleStartEdit = (item: ManagerTableVisitItem, showMissingNotice = false) => {
-    activeDraftRef.current = null;
-    setAutoSavedAt(null);
+  const handleStartEdit = (item: ManagerTableVisitItem) => {
     setEditingItem({ id: item.id, outlet: item.outlet });
     setTanggal(item.tanggal);
-    setWaktu(item.waktu || getCurrentTimeHHMM());
     setNomorTable(item.nomorTable);
+    setManualTableMode(false);
+    setHandleBy(item.handleBy || item.picLeader || '');
+    setStaffOrder(item.staffOrder ?? '');
+    setManualStaffOrderMode(false);
+    setWaktu(item.waktu || getCurrentTimeHHMM());
     setJenis(item.jenis);
     setDetailKeluhan(item.detailKeluhan);
-    setHandleBy(item.handleBy);
-    setStaffOrder(item.staffOrder ?? '');
-    setPicLeader(item.picLeader);
     setActionPlan(item.actionPlan);
     setStatusTamu(item.statusTamu ?? '');
-    if (showMissingNotice) {
-      const missing = getManagerTableVisitMissingFields(item);
-      setFormNotice(
-        missing.length > 0
-          ? {
-              tone: 'error',
-              text: `Lengkapi field berikut untuk validasi selesai: ${missing.join(', ')}.`,
-            }
-          : null,
-      );
-    } else {
-      setFormNotice(null);
-    }
+    setFormNotice(null);
     setReportNotice(null);
     setInnerTab('input');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -396,14 +370,18 @@ export function ManagerTableVisitSection({
   const handleQuickValidateRow = (item: ManagerTableVisitItem) => {
     const missing = getManagerTableVisitMissingFields(item);
     if (missing.length > 0) {
-      handleStartEdit(item, true);
+      handleStartEdit(item);
+      setFormNotice({
+        tone: 'error',
+        text: `Lengkapi field berikut: ${missing.join(', ')}.`,
+      });
       return;
     }
     const ok = validateManagerTableVisitItem(item.outlet, item.id);
     if (ok) {
       setLastSavedId(item.id);
       setReportNotice(
-        `Validasi selesai — Table ${item.nomorTable} (${item.jenis}) sudah lengkap dan tervalidasi.`,
+        `Validasi selesai — Table ${item.nomorTable} (${getTableVisitJenisDisplayLabel(item.jenis)}) tervalidasi.`,
       );
       reload();
       onDataChange?.();
@@ -424,78 +402,28 @@ export function ManagerTableVisitSection({
     const targetOutlet =
       editingItem?.outlet || (isAllOutlets ? selectedFormOutlet.trim() : normalizedOutlet);
     const cleanTanggal = tanggal.trim() || getTodayDateISO();
+    const cleanTable = nomorTable.trim();
+    const cleanLeader = handleBy.trim();
+    const cleanStaffOrder = staffOrder.trim();
+    const cleanWaktu = waktu.trim();
+    const cleanHasil = detailKeluhan.trim();
+    const resolvedStatus = statusTamu.trim() || getDefaultStatusForJenis(jenis);
 
-    // Submit strictly validates that every field is completely filled in.
     const missing = getManagerTableVisitMissingFields({
       outlet: targetOutlet,
       tanggal: cleanTanggal,
-      waktu,
-      nomorTable,
+      nomorTable: cleanTable,
+      handleBy: cleanLeader,
+      staffOrder: cleanStaffOrder,
+      waktu: cleanWaktu,
+      detailKeluhan: cleanHasil,
       jenis,
-      detailKeluhan,
-      handleBy,
-      picLeader,
-      actionPlan,
-      statusTamu,
     });
 
     if (missing.length > 0) {
-      // Save progress as Draft in Laporan so data is never lost while completing fields.
-      if (targetOutlet && (nomorTable.trim() || detailKeluhan.trim() || actionPlan.trim())) {
-        const draft = activeDraftRef.current;
-        if (editingItem) {
-          updateManagerTableVisitItem(editingItem.outlet, editingItem.id, {
-            tanggal: cleanTanggal,
-            waktu,
-            nomorTable,
-            jenis,
-            detailKeluhan,
-            handleBy,
-            staffOrder,
-            picLeader,
-            actionPlan,
-            statusTamu,
-            validated: false,
-          });
-        } else if (draft && draft.outlet === targetOutlet) {
-          updateManagerTableVisitItem(draft.outlet, draft.id, {
-            tanggal: cleanTanggal,
-            waktu,
-            nomorTable,
-            jenis,
-            detailKeluhan,
-            handleBy,
-            staffOrder,
-            picLeader,
-            actionPlan,
-            statusTamu,
-            validated: false,
-          });
-        } else {
-          const created = addManagerTableVisitItem(targetOutlet, {
-            tanggal: cleanTanggal,
-            waktu,
-            nomorTable,
-            jenis,
-            detailKeluhan,
-            handleBy,
-            staffOrder,
-            picLeader,
-            actionPlan,
-            statusTamu,
-            validated: false,
-          });
-          if (created) {
-            activeDraftRef.current = { id: created.id, outlet: created.outlet };
-          }
-        }
-        setAutoSavedAt(Date.now());
-        reload();
-        onDataChange?.();
-      }
       setFormNotice({
         tone: 'error',
-        text: `Validasi belum selesai — lengkapi data berikut: ${missing.join(', ')}. (Progres sudah tersimpan sebagai Draft di Laporan.)`,
+        text: `Lengkapi data berikut: ${missing.join(', ')}.`,
       });
       return;
     }
@@ -503,26 +431,24 @@ export function ManagerTableVisitSection({
     if (editingItem) {
       const ok = updateManagerTableVisitItem(editingItem.outlet, editingItem.id, {
         tanggal: cleanTanggal,
-        waktu,
-        nomorTable,
+        waktu: cleanWaktu,
+        nomorTable: cleanTable,
         jenis,
-        detailKeluhan,
-        handleBy,
-        staffOrder,
-        picLeader,
-        actionPlan,
-        statusTamu,
+        detailKeluhan: cleanHasil,
+        handleBy: cleanLeader,
+        staffOrder: cleanStaffOrder,
+        picLeader: cleanLeader,
+        actionPlan: actionPlan.trim(),
+        statusTamu: resolvedStatus,
         validated: true,
       });
       if (ok) {
         setLastSavedId(editingItem.id);
         setFormNotice(null);
         setReportNotice(
-          `Validasi selesai — Table ${nomorTable.trim()} (${formatTableVisitDateID(cleanTanggal)}) sudah lengkap dan tervalidasi di Laporan.`,
+          `Perubahan disimpan — Table ${cleanTable} (${formatTableVisitDateID(cleanTanggal)}).`,
         );
         ensureDateVisibleInReport(cleanTanggal);
-        setSearchQuery('');
-        setJenisFilter('ALL');
         resetForm(cleanTanggal);
         reload();
         setInnerTab('report');
@@ -531,84 +457,49 @@ export function ManagerTableVisitSection({
       } else {
         setFormNotice({
           tone: 'error',
-          text: 'Gagal memvalidasi data Table Visit.',
+          text: 'Gagal memperbarui data Table Visit.',
         });
       }
       return;
     }
 
-    const draft = activeDraftRef.current;
-    if (draft && draft.outlet === targetOutlet) {
-      const ok = updateManagerTableVisitItem(draft.outlet, draft.id, {
-        tanggal: cleanTanggal,
-        waktu,
-        nomorTable,
-        jenis,
-        detailKeluhan,
-        handleBy,
-        staffOrder,
-        picLeader,
-        actionPlan,
-        statusTamu,
-        validated: true,
-      });
-      if (ok) {
-        setLastSavedId(draft.id);
-        setFormNotice(null);
-        setReportNotice(
-          `Validasi selesai — Table ${nomorTable.trim()} (${getTableVisitJenisDisplayLabel(jenis)} · ${targetOutlet}) sudah lengkap dan tervalidasi di Laporan.`,
-        );
-        ensureDateVisibleInReport(cleanTanggal);
-        setSearchQuery('');
-        setJenisFilter('ALL');
-        resetForm(cleanTanggal);
-        reload();
-        setInnerTab('report');
-        onDataChange?.();
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-        return;
-      }
-    }
-
     const saved = addManagerTableVisitItem(targetOutlet, {
       tanggal: cleanTanggal,
-      waktu,
-      nomorTable,
+      waktu: cleanWaktu,
+      nomorTable: cleanTable,
       jenis,
-      detailKeluhan,
-      handleBy,
-      staffOrder,
-      picLeader,
-      actionPlan,
-      statusTamu,
+      detailKeluhan: cleanHasil,
+      handleBy: cleanLeader,
+      staffOrder: cleanStaffOrder,
+      picLeader: cleanLeader,
+      actionPlan: actionPlan.trim(),
+      statusTamu: resolvedStatus,
       validated: true,
     });
+
     if (!saved) {
       setFormNotice({
         tone: 'error',
-        text: 'Gagal memvalidasi data Table Visit. Pastikan Nama Outlet sudah dipilih.',
+        text: 'Gagal menyimpan data Table Visit. Pastikan Nama Outlet sudah dipilih.',
       });
       return;
     }
+
     setLastSavedId(saved.id);
-    setFormNotice(null);
-    setReportNotice(
-      `Validasi selesai — Table ${saved.nomorTable} (${saved.jenis} · ${saved.outlet}) sudah lengkap dan tervalidasi di Laporan.`,
-    );
     ensureDateVisibleInReport(saved.tanggal);
-    setSearchQuery('');
-    setJenisFilter('ALL');
     resetForm(saved.tanggal);
     reload();
-    setInnerTab('report');
     onDataChange?.();
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setFormNotice({
+      tone: 'success',
+      text: `Table ${saved.nomorTable} berhasil disubmit! Nomor meja ${saved.nomorTable} tetap bisa dipilih kembali.`,
+    });
   };
 
   const handleDelete = (item: ManagerTableVisitItem) => {
     deleteManagerTableVisitItem(item.outlet, item.id);
     setConfirmDeleteId(null);
-    if (editingItem?.id === item.id || activeDraftRef.current?.id === item.id) {
+    if (editingItem?.id === item.id) {
       resetForm();
     }
     if (lastSavedId === item.id) {
@@ -618,481 +509,473 @@ export function ManagerTableVisitSection({
     onDataChange?.();
   };
 
+  // --- LOGIN-STYLE INPUT VIEW ---
   const renderInputView = () => (
-    <form
-      onSubmit={handleSubmit}
-      className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#F5F2FF] text-[#6C3BFF]">
-            <MessageSquare className="h-4 w-4" />
-          </span>
-          <div>
-            <h2 className="text-sm font-black uppercase tracking-wide text-[#1E2A8A] sm:text-base">
-              {editingItem ? 'Edit Manager Table Visit' : 'Input Manager Table Visit'}
-            </h2>
-            <p className="text-[11px] font-medium text-slate-500">
-              Outlet: <b className="text-[#1E2A8A]">{activeFormOutlet || 'Pilih Outlet di atas'}</b>
-              {editingItem ? ` · Mode Edit (${formatTableVisitDateID(tanggal)})` : ''}
-            </p>
-          </div>
+    <div className="flex min-h-[640px] items-center justify-center rounded-[26px] bg-gradient-to-b from-[#1E2A8A] to-[#3B5BDB] p-4 shadow-[0_12px_36px_rgba(30,42,138,0.22)] sm:p-8">
+      <div className="w-full max-w-[440px] rounded-[22px] bg-white px-6 py-7 text-center shadow-[0_10px_30px_rgba(0,0,0,0.2)] sm:px-7">
+        {/* Centered Badge Icon (matches LoginView) */}
+        <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#EEF2FF] text-[#1E2A8A]">
+          <ClipboardCheck className="h-6 w-6 text-[#3B5BDB]" />
         </div>
-        {editingItem && (
+
+        {/* Title & Subtitle (matches LoginView) */}
+        <h1 className="text-[26px] font-black leading-tight tracking-tight text-[#1E2A8A]">
+          TABLE <span className="text-[#3B5BDB]">VISIT</span>
+        </h1>
+        <p className="mt-1 text-[13px] font-medium text-slate-500">
+          {editingItem
+            ? `Mode Edit · ${editingItem.outlet}`
+            : activeFormOutlet
+              ? `Manager Table Visit · ${activeFormOutlet}`
+              : 'Pilih outlet & lengkapi form kunjungan meja'}
+        </p>
+
+        {/* Compact Date Switcher Pill */}
+        <div className="relative mt-3 mb-5 flex justify-center">
           <button
             type="button"
-            onClick={() => {
-              resetForm();
-              setFormNotice(null);
-            }}
-            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+            onClick={() => openDatePicker(inputDateRef)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-[#EEF2FF] px-3 py-1.5 text-[11px] font-extrabold text-[#1E2A8A] transition-colors hover:bg-indigo-100"
           >
-            <X className="h-3.5 w-3.5" />
-            Batal Edit
+            <CalendarDays className="h-3.5 w-3.5 text-[#3B5BDB]" />
+            <span>{tanggal ? formatTableVisitDateID(tanggal) : 'Pilih Tanggal'}</span>
           </button>
+          <input
+            ref={inputDateRef}
+            id="mtv-tanggal"
+            type="date"
+            value={tanggal}
+            onChange={(e) => setTanggal(e.target.value)}
+            tabIndex={-1}
+            aria-label="Tanggal kunjungan table visit"
+            className="pointer-events-none absolute top-0 left-1/2 h-8 w-44 -translate-x-1/2 opacity-0"
+          />
+        </div>
+
+        {/* Notice Banner */}
+        {formNotice && (
+          <div
+            role={formNotice.tone === 'error' ? 'alert' : 'status'}
+            className={`mb-4 flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold ${
+              formNotice.tone === 'success'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-red-200 bg-red-50 text-red-700'
+            }`}
+          >
+            {formNotice.tone === 'success' ? (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+            ) : (
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
+            )}
+            <span>{formNotice.text}</span>
+          </div>
         )}
-      </div>
 
-      {formNotice && (
-        <div
-          role="alert"
-          className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-bold ${
-            formNotice.tone === 'success'
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-rose-200 bg-rose-50 text-rose-700'
-          }`}
-        >
-          {formNotice.tone === 'success' ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-          ) : (
-            <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+        <form onSubmit={handleSubmit} noValidate className="space-y-3.5 text-left">
+          {/* Optional Outlet selector when in Semua Outlet mode */}
+          {isAllOutlets && !editingItem && (
+            <div>
+              <label
+                htmlFor="mtv-outlet-select"
+                className="mb-1 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
+              >
+                0. Nama Outlet <span className="text-[#FF4D2E]">*</span>
+              </label>
+              <select
+                id="mtv-outlet-select"
+                value={selectedFormOutlet}
+                onChange={(e) => {
+                  setSelectedFormOutlet(e.target.value);
+                  setHandleBy('');
+                  setStaffOrder('');
+                  setNomorTable('');
+                }}
+                className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-bold text-slate-900 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+              >
+                <option value="">-- Pilih Outlet Terlebih Dahulu --</option>
+                {OUTLETS.map((outName) => (
+                  <option key={outName} value={outName}>
+                    {outName}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
-          <span>{formNotice.text}</span>
-        </div>
-      )}
 
-      {/* Outlet selector when currently in Semua Outlet mode */}
-      {isAllOutlets && !editingItem && (
-        <div>
-          <label
-            htmlFor="mtv-outlet-select"
-            className="mb-1.5 block text-xs font-bold text-slate-700"
-          >
-            Nama Outlet <span className="text-rose-500">*</span>
-          </label>
-          <select
-            id="mtv-outlet-select"
-            value={selectedFormOutlet}
-            onChange={(e) => {
-              setSelectedFormOutlet(e.target.value);
-              setHandleBy('');
-              setPicLeader('');
-            }}
-            className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2 text-xs font-bold text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
-          >
-            <option value="">-- Pilih Nama Outlet --</option>
-            {OUTLETS.map((outName) => (
-              <option key={outName} value={outName}>
-                {outName}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-
-      {/* Tanggal Kunjungan, Jam Visit, Nomor Table */}
-      <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
-        <div className="lg:col-span-5">
-          <label
-            htmlFor="mtv-tanggal"
-            className="mb-1.5 block text-xs font-bold text-slate-700"
-          >
-            Tanggal Kunjungan <span className="text-rose-500">*</span>
-          </label>
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1">
+          {/* 1. NOMOR TABLE YANG DI VISIT (always re-selectable even after submit) */}
+          <div>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label
+                htmlFor="mtv-table"
+                className="block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
+              >
+                1. Nomor Table Yang Di Visit <span className="text-[#FF4D2E]">*</span>
+              </label>
               <button
                 type="button"
-                onClick={() => openDatePicker(inputDateRef)}
-                className="flex min-h-[44px] w-full items-center gap-2 rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3.5 py-2 text-left text-xs font-extrabold text-[#1E2A8A] transition-colors hover:bg-indigo-100"
+                onClick={() => setManualTableMode((v) => !v)}
+                className="text-[10px] font-bold text-[#3B5BDB] hover:underline"
               >
-                <CalendarDays className="h-4 w-4 shrink-0 text-[#6C3BFF]" />
-                <span className="min-w-0 flex-1 truncate">
-                  {tanggal ? formatTableVisitDateID(tanggal) : 'Pilih Tanggal'}
-                </span>
-                <span className="rounded-md bg-white px-2 py-0.5 text-[10px] font-black text-[#6C3BFF] border border-indigo-200 whitespace-nowrap">
-                  Pilih Tanggal
-                </span>
+                {manualTableMode ? 'Pilih dari daftar' : 'Ketik manual'}
               </button>
-              <input
-                ref={inputDateRef}
-                id="mtv-tanggal"
-                type="date"
-                value={tanggal}
-                onChange={(e) => setTanggal(e.target.value)}
-                tabIndex={-1}
-                aria-label="Input tanggal kunjungan table visit"
-                className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
-              />
             </div>
-          </div>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {[
-              { label: 'Kemarin', offset: -1 },
-              { label: 'Hari Ini', offset: 0 },
-              { label: 'Besok', offset: 1 },
-            ].map((q) => {
-              const iso = getOffsetDateISO(q.offset);
-              const active = tanggal === iso;
-              return (
-                <button
-                  key={q.label}
-                  type="button"
-                  onClick={() => setTanggal(iso)}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                    active
-                      ? 'border-[#6C3BFF] bg-[#6C3BFF] text-white shadow-xs'
-                      : 'border-slate-200 bg-[#F4F5F9] text-slate-600 hover:border-indigo-200 hover:bg-[#EEF2FF] hover:text-[#1E2A8A]'
-                  }`}
-                >
-                  {q.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
 
-        <div className="lg:col-span-4">
-          <label
-            htmlFor="mtv-waktu"
-            className="mb-1.5 block text-xs font-bold text-slate-700"
-          >
-            Jam Visit <span className="text-rose-500">*</span>
-          </label>
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <Clock className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            {manualTableMode ? (
               <input
-                id="mtv-waktu"
-                type="time"
-                value={waktu}
-                onChange={(e) => setWaktu(e.target.value)}
-                className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] py-2 pr-3 pl-9 font-mono text-xs font-bold text-slate-900 tabular-nums focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
+                id="mtv-table"
+                type="text"
+                value={nomorTable}
+                onChange={(e) => {
+                  setNomorTable(e.target.value);
+                  if (formNotice?.tone === 'error') setFormNotice(null);
+                }}
+                placeholder="Contoh: T12 / VIP 2 / T1 + T2"
+                className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-bold text-slate-900 placeholder-slate-400 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
               />
+            ) : (
+              <select
+                id="mtv-table"
+                value={nomorTable}
+                onChange={(e) => {
+                  setNomorTable(e.target.value);
+                  if (formNotice?.tone === 'error') setFormNotice(null);
+                }}
+                className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-bold text-slate-900 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+              >
+                <option value="">-- Pilih Nomor Table --</option>
+                {selectableTableOptions.map((tbl) => {
+                  const info = submittedTableCounts.get(tbl.toLowerCase());
+                  const suffix =
+                    info && info.count > 0
+                      ? ` (Sudah visit ${info.count}× — bisa dipilih kembali)`
+                      : info && info.totalCount > 0
+                        ? ` (Pernah visit ${info.totalCount}×)`
+                        : '';
+                  return (
+                    <option key={`tbl-${tbl}`} value={tbl}>
+                      {tbl}
+                      {suffix}
+                    </option>
+                  );
+                })}
+                {nomorTable &&
+                  !selectableTableOptions.some(
+                    (t) => t.toLowerCase() === nomorTable.trim().toLowerCase(),
+                  ) && <option value={nomorTable}>{nomorTable}</option>}
+              </select>
+            )}
+
+            {/* Quick re-select chips for tables already submitted */}
+            {previouslySubmittedTables.length > 0 && (
+              <div className="mt-1.5">
+                <span className="mb-1 block text-[10px] font-semibold text-slate-500">
+                  Pilih kembali meja yang sudah disubmit:
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {previouslySubmittedTables.map((info) => {
+                    const active =
+                      nomorTable.trim().toLowerCase() === info.label.toLowerCase();
+                    return (
+                      <button
+                        key={`prev-tbl-${info.label}`}
+                        type="button"
+                        onClick={() => {
+                          setNomorTable(info.label);
+                          setManualTableMode(false);
+                          if (formNotice?.tone === 'error') setFormNotice(null);
+                        }}
+                        className={`rounded-lg border px-2 py-0.5 text-[10px] font-extrabold transition-colors ${
+                          active
+                            ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white'
+                            : 'border-indigo-200 bg-[#EEF2FF] text-[#1E2A8A] hover:bg-indigo-100'
+                        }`}
+                      >
+                        {info.label}
+                        {info.count > 0 ? ` (${info.count}×)` : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {selectedTableHistory && (
+              <p className="mt-1 text-[10px] font-semibold text-indigo-700">
+                Meja <b>{selectedTableHistory.label}</b> sudah tercatat{' '}
+                {selectedTableHistory.count > 0
+                  ? `${selectedTableHistory.count}× di tanggal ini`
+                  : `${selectedTableHistory.totalCount}× sebelumnya`}{' '}
+                — tetap bisa dipilih &amp; disubmit kembali.
+              </p>
+            )}
+          </div>
+
+          {/* 2. NAMA STAFF (ONLY PILIHAN NAMA DI ROLE LEADER) */}
+          <div>
+            <label
+              htmlFor="mtv-handle"
+              className="mb-1 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
+            >
+              2. Nama Staff <span className="text-[#3B5BDB]">(Role Leader)</span>{' '}
+              <span className="text-[#FF4D2E]">*</span>
+            </label>
+            {!activeFormOutlet ? (
+              <div className="flex min-h-[48px] w-full items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3.5 text-xs font-medium text-slate-400">
+                Pilih Outlet agar daftar Leader muncul...
+              </div>
+            ) : onlyLeaderOptions.length > 0 ? (
+              <select
+                id="mtv-handle"
+                value={handleBy}
+                onChange={(e) => {
+                  setHandleBy(e.target.value);
+                  if (formNotice?.tone === 'error') setFormNotice(null);
+                }}
+                className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-bold text-slate-900 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+              >
+                <option value="">-- Pilih Nama Leader --</option>
+                {onlyLeaderOptions.map((s) => (
+                  <option key={`ld-${s.department}-${s.name}`} value={s.name}>
+                    {s.name}
+                    {s.role ? ` — ${s.role}` : ''}
+                  </option>
+                ))}
+                {handleBy &&
+                  !onlyLeaderOptions.some(
+                    (s) => s.name.toLowerCase() === handleBy.toLowerCase(),
+                  ) && <option value={handleBy}>{handleBy}</option>}
+              </select>
+            ) : (
+              <>
+                <input
+                  id="mtv-handle"
+                  type="text"
+                  value={handleBy}
+                  onChange={(e) => {
+                    setHandleBy(e.target.value);
+                    if (formNotice?.tone === 'error') setFormNotice(null);
+                  }}
+                  placeholder="Ketik nama Leader / SPV / Manager"
+                  className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-bold text-slate-900 placeholder-slate-400 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+                />
+                <p className="mt-1 text-[10px] font-medium text-amber-700">
+                  Belum ada staff berjabatan Leader/SPV/Manager di Data Man Power {activeFormOutlet}.
+                </p>
+              </>
+            )}
+          </div>
+
+          {/* 3. NAMA STAFF ORDER */}
+          <div>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label
+                htmlFor="mtv-staff-order"
+                className="block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
+              >
+                3. Nama Staff Order <span className="text-[#FF4D2E]">*</span>
+              </label>
+              {activeFormOutlet && manpowerStaff.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setManualStaffOrderMode((v) => !v);
+                    setStaffOrder('');
+                  }}
+                  className="text-[10px] font-bold text-[#3B5BDB] hover:underline"
+                >
+                  {manualStaffOrderMode ? 'Pilih dari daftar' : 'Ketik manual'}
+                </button>
+              )}
             </div>
+            {!activeFormOutlet ? (
+              <div className="flex min-h-[48px] w-full items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3.5 text-xs font-medium text-slate-400">
+                Pilih Outlet agar daftar staff muncul...
+              </div>
+            ) : manpowerStaff.length > 0 && !manualStaffOrderMode ? (
+              <select
+                id="mtv-staff-order"
+                value={staffOrder}
+                onChange={(e) => {
+                  setStaffOrder(e.target.value);
+                  if (formNotice?.tone === 'error') setFormNotice(null);
+                }}
+                className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-bold text-slate-900 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+              >
+                <option value="">-- Pilih Nama Staff Order --</option>
+                {manpowerStaff.map((s) => (
+                  <option key={`so-${s.department}-${s.name}`} value={s.name}>
+                    {s.name}
+                    {s.role ? ` — ${s.role}` : ''}
+                  </option>
+                ))}
+                {staffOrder &&
+                  !manpowerStaff.some(
+                    (s) => s.name.toLowerCase() === staffOrder.toLowerCase(),
+                  ) && <option value={staffOrder}>{staffOrder}</option>}
+              </select>
+            ) : (
+              <input
+                id="mtv-staff-order"
+                type="text"
+                value={staffOrder}
+                onChange={(e) => {
+                  setStaffOrder(e.target.value);
+                  if (formNotice?.tone === 'error') setFormNotice(null);
+                }}
+                placeholder="Ketik nama staff order"
+                className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-bold text-slate-900 placeholder-slate-400 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+              />
+            )}
+          </div>
+
+          {/* 4. JAM ORDER */}
+          <div>
+            <label
+              htmlFor="mtv-waktu"
+              className="mb-1 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
+            >
+              4. Jam Order <span className="text-[#FF4D2E]">*</span>
+            </label>
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1">
+                <Clock className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  id="mtv-waktu"
+                  type="time"
+                  value={waktu}
+                  onChange={(e) => {
+                    setWaktu(e.target.value);
+                    if (formNotice?.tone === 'error') setFormNotice(null);
+                  }}
+                  className="min-h-[48px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] py-2.5 pr-3 pl-10 font-mono text-sm font-bold text-slate-900 tabular-nums transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setWaktu(getCurrentTimeHHMM())}
+                className="min-h-[48px] shrink-0 rounded-xl border border-indigo-200 bg-[#EEF2FF] px-3.5 text-xs font-extrabold text-[#1E2A8A] transition-colors hover:bg-indigo-100 whitespace-nowrap"
+              >
+                Sekarang
+              </button>
+            </div>
+          </div>
+
+          {/* 5. HASIL VISIT */}
+          <div>
+            <label
+              htmlFor="mtv-detail"
+              className="mb-1.5 block text-[11px] font-semibold tracking-wider text-slate-500 uppercase"
+            >
+              5. Hasil Visit <span className="text-[#FF4D2E]">*</span>
+            </label>
+            <div className="mb-2 grid grid-cols-3 gap-1.5">
+              {TABLE_VISIT_JENIS_OPTIONS.map((opt) => {
+                const active = jenis === opt;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => setJenis(opt)}
+                    className={`min-h-[38px] rounded-xl border px-2 py-1.5 text-[11px] font-extrabold transition-all ${
+                      active
+                        ? getTableVisitJenisButtonActiveClasses(opt)
+                        : 'border-slate-200 bg-[#F4F5F9] text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {getTableVisitJenisDisplayLabel(opt)}
+                  </button>
+                );
+              })}
+            </div>
+            <textarea
+              id="mtv-detail"
+              rows={3}
+              value={detailKeluhan}
+              onChange={(e) => {
+                setDetailKeluhan(e.target.value);
+                if (formNotice?.tone === 'error') setFormNotice(null);
+              }}
+              placeholder="Tuliskan hasil visit meja (respon tamu, komentar, masukan, atau keluhan)..."
+              className="w-full rounded-xl border border-slate-200 bg-[#F4F5F9] p-[13px] text-sm font-medium text-slate-900 placeholder-slate-400 transition-colors focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+            />
+            {jenis === 'Complaint' && (
+              <div className="mt-2">
+                <label
+                  htmlFor="mtv-action"
+                  className="mb-1 block text-[10px] font-bold tracking-wider text-rose-700 uppercase"
+                >
+                  Action Plan (Opsional)
+                </label>
+                <input
+                  id="mtv-action"
+                  type="text"
+                  value={actionPlan}
+                  onChange={(e) => setActionPlan(e.target.value)}
+                  placeholder="Tindakan perbaikan / follow-up..."
+                  className="min-h-[42px] w-full rounded-xl border border-rose-200 bg-rose-50/50 px-3 text-xs font-medium text-slate-900 placeholder-slate-400 focus:border-rose-500 focus:bg-white focus:outline-none"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Primary Submit Button (matches LoginView) */}
+          <button
+            type="submit"
+            className="mt-4 flex min-h-[50px] w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl bg-[#1E2A8A] px-4 py-3 text-sm font-extrabold tracking-wide text-white shadow-sm transition-all hover:bg-[#17206B] active:scale-[0.99] whitespace-nowrap"
+          >
+            {editingItem ? (
+              <Save className="h-4 w-4" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4" />
+            )}
+            <span>{editingItem ? 'SIMPAN PERUBAHAN' : 'SUBMIT HASIL VISIT'}</span>
+          </button>
+
+          {editingItem && (
             <button
               type="button"
-              onClick={() => setWaktu(getCurrentTimeHHMM())}
-              className="min-h-[44px] rounded-xl border border-[#C7D2FE] bg-[#EEF2FF] px-3 text-[11px] font-extrabold text-[#1E2A8A] hover:bg-indigo-100 whitespace-nowrap"
+              onClick={() => {
+                resetForm();
+                setFormNotice(null);
+              }}
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-extrabold text-slate-700 hover:bg-slate-50"
             >
-              Sekarang
+              <X className="h-4 w-4" />
+              <span>BATAL EDIT</span>
             </button>
+          )}
+
+          {/* Divider "atau" (matches LoginView) */}
+          <div className="relative my-2 flex items-center justify-center">
+            <div className="w-full border-t border-slate-200" />
+            <span className="bg-white px-2.5 text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+              atau
+            </span>
+            <div className="w-full border-t border-slate-200" />
           </div>
-        </div>
 
-        <div className="lg:col-span-3">
-          <label
-            htmlFor="mtv-table"
-            className="mb-1.5 block text-xs font-bold text-slate-700"
+          {/* Secondary Action Button (matches LoginView Guest Button) */}
+          <button
+            type="button"
+            onClick={() => setInnerTab('report')}
+            className="flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-2.5 rounded-xl border border-indigo-200 bg-[#EEF2FF] px-4 py-2.5 text-sm font-extrabold tracking-wide text-[#1E2A8A] transition-all hover:border-[#3B5BDB] hover:bg-indigo-100 active:scale-[0.99] whitespace-nowrap"
           >
-            Nomor Table <span className="text-rose-500">*</span>
-          </label>
-          <input
-            id="mtv-table"
-            type="text"
-            value={nomorTable}
-            onChange={(e) => setNomorTable(e.target.value)}
-            placeholder="Contoh: T12 / VIP 2"
-            className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2 text-xs font-bold text-slate-900 placeholder-slate-400 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
-          />
+            <FileText className="h-4 w-4 text-[#1E2A8A]" />
+            <span>LIHAT LAPORAN ({allItems.length})</span>
+          </button>
+        </form>
+
+        {/* Dashed Footer (matches LoginView) */}
+        <div className="mt-4 border-t border-dashed border-slate-200 pt-3.5 text-xs text-slate-400">
+          Setiap nomor meja dapat dipilih &amp; disubmit kembali kapan saja
         </div>
       </div>
-
-      {/* Nama Staff (yang melakukan visit) & Staff Order */}
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-        <div>
-          <label
-            htmlFor="mtv-handle"
-            className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-700"
-          >
-            <Users className="h-3.5 w-3.5 text-[#3B5BDB]" />
-            <span>
-              Nama Staff <span className="font-medium text-slate-500">(yang melakukan visit)</span>{' '}
-              <span className="text-rose-500">*</span>
-            </span>
-          </label>
-          {manpowerStaff.length > 0 ? (
-            <select
-              id="mtv-handle"
-              value={handleBy}
-              onChange={(e) => setHandleBy(e.target.value)}
-              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3 py-2 text-xs font-bold text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
-            >
-              <option value="">-- Pilih Nama Staff Man Power --</option>
-              {manpowerStaff.map((s) => (
-                <option key={`h-${s.department}-${s.name}`} value={s.name}>
-                  {s.name}
-                  {s.role ? ` — ${s.role}` : ''} ({s.department})
-                </option>
-              ))}
-              {handleBy &&
-                !manpowerStaff.some(
-                  (s) => s.name.toLowerCase() === handleBy.toLowerCase(),
-                ) && <option value={handleBy}>{handleBy}</option>}
-            </select>
-          ) : (
-            <input
-              id="mtv-handle"
-              type="text"
-              value={handleBy}
-              onChange={(e) => setHandleBy(e.target.value)}
-              placeholder="Ketik nama staff yang melakukan visit"
-              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2 text-xs font-medium text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
-            />
-          )}
-        </div>
-
-        <div>
-          <label
-            htmlFor="mtv-staff-order"
-            className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-700"
-          >
-            <Users className="h-3.5 w-3.5 text-[#6C3BFF]" />
-            <span>
-              Staff Order <span className="font-medium text-slate-400">(opsional)</span>
-            </span>
-          </label>
-          {manpowerStaff.length > 0 ? (
-            <select
-              id="mtv-staff-order"
-              value={staffOrder}
-              onChange={(e) => setStaffOrder(e.target.value)}
-              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3 py-2 text-xs font-bold text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
-            >
-              <option value="">-- Pilih Nama Staff Order --</option>
-              {manpowerStaff.map((s) => (
-                <option key={`so-${s.department}-${s.name}`} value={s.name}>
-                  {s.name}
-                  {s.role ? ` — ${s.role}` : ''} ({s.department})
-                </option>
-              ))}
-              {staffOrder &&
-                !manpowerStaff.some(
-                  (s) => s.name.toLowerCase() === staffOrder.toLowerCase(),
-                ) && <option value={staffOrder}>{staffOrder}</option>}
-            </select>
-          ) : (
-            <input
-              id="mtv-staff-order"
-              type="text"
-              value={staffOrder}
-              onChange={(e) => setStaffOrder(e.target.value)}
-              placeholder="Ketik nama staff order"
-              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2 text-xs font-medium text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
-            />
-          )}
-        </div>
-      </div>
-
-      {/* Feedback Tamu: kategori + detail */}
-      <div className="space-y-2.5 rounded-xl border border-slate-200/80 bg-[#F8F9FC] p-3.5">
-        <div>
-          <span className="mb-1.5 block text-xs font-bold text-slate-700">
-            Feedback Tamu <span className="text-rose-500">*</span>
-          </span>
-          <div className="grid grid-cols-3 gap-2">
-            {TABLE_VISIT_JENIS_OPTIONS.map((opt) => {
-              const active = jenis === opt;
-              return (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => setJenis(opt)}
-                  className={`min-h-[42px] rounded-xl border px-3 py-2 text-xs font-extrabold transition-all sm:text-sm ${
-                    active
-                      ? getTableVisitJenisButtonActiveClasses(opt)
-                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  {getTableVisitJenisDisplayLabel(opt)}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div>
-          <label
-            htmlFor="mtv-detail"
-            className="sr-only"
-          >
-            Catatan Feedback Tamu
-          </label>
-          <textarea
-            id="mtv-detail"
-            rows={3}
-            value={detailKeluhan}
-            onChange={(e) => setDetailKeluhan(e.target.value)}
-            placeholder="Tuliskan feedback tamu (komentar positif, masukan, atau bad comment/keluhan)..."
-            className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-medium text-slate-900 placeholder-slate-400 focus:border-[#6C3BFF] focus:outline-none"
-          />
-        </div>
-      </div>
-
-      {/* Action Plan (Apabila Ada Bad Comment) */}
-      <div>
-        <label
-          htmlFor="mtv-action"
-          className="mb-1.5 flex flex-wrap items-center gap-1.5 text-xs font-bold text-slate-700"
-        >
-          <span>Action Plan</span>
-          <span className="font-medium text-slate-500">(apabila ada Bad Comment)</span>
-          {jenis === 'Complaint' && (
-            <span className="rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-extrabold text-rose-700">
-              Wajib diisi
-            </span>
-          )}
-        </label>
-        <textarea
-          id="mtv-action"
-          rows={3}
-          value={actionPlan}
-          onChange={(e) => setActionPlan(e.target.value)}
-          placeholder={
-            jenis === 'Complaint'
-              ? 'Wajib isi tindakan perbaikan / recovery untuk Bad Comment ini...'
-              : 'Opsional — isi jika ada tindakan perbaikan atau follow-up...'
-          }
-          className={`w-full rounded-xl border px-3.5 py-2.5 text-xs font-medium text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none ${
-            jenis === 'Complaint'
-              ? 'border-rose-200 bg-rose-50/40 focus:border-rose-500'
-              : 'border-slate-200 bg-[#F4F5F9] focus:border-[#6C3BFF]'
-          }`}
-        />
-      </div>
-
-      {/* Status Tamu & PIC */}
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-        <div>
-          <label
-            htmlFor="mtv-status-tamu"
-            className="mb-1.5 block text-xs font-bold text-slate-700"
-          >
-            Status Tamu <span className="text-rose-500">*</span>
-          </label>
-          <div className="mb-2 flex flex-wrap gap-1.5">
-            {TABLE_VISIT_STATUS_TAMU_OPTIONS.map((opt) => {
-              const active = statusTamu.trim().toLowerCase() === opt.toLowerCase();
-              return (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => setStatusTamu(opt)}
-                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                    active
-                      ? 'border-[#1E2A8A] bg-[#1E2A8A] text-white shadow-xs'
-                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  {opt}
-                </button>
-              );
-            })}
-          </div>
-          <input
-            id="mtv-status-tamu"
-            type="text"
-            value={statusTamu}
-            onChange={(e) => setStatusTamu(e.target.value)}
-            placeholder="Pilih tombol di atas atau ketik status tamu..."
-            className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2 text-xs font-bold text-slate-900 placeholder-slate-400 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
-          />
-        </div>
-
-        <div>
-          <label
-            htmlFor="mtv-pic"
-            className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-slate-700"
-          >
-            <UserCheck className="h-3.5 w-3.5 text-[#6C3BFF]" />
-            <span>
-              PIC <span className="text-rose-500">*</span>
-            </span>
-          </label>
-          {leaderOptions.leaders.length > 0 || leaderOptions.others.length > 0 ? (
-            <select
-              id="mtv-pic"
-              value={picLeader}
-              onChange={(e) => setPicLeader(e.target.value)}
-              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3 py-2 text-xs font-bold text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
-            >
-              <option value="">-- Pilih PIC / Leader / Man Power --</option>
-              {leaderOptions.leaders.length > 0 && (
-                <optgroup label="Leader / Supervisor / Manager">
-                  {leaderOptions.leaders.map((s) => (
-                    <option key={`ld-${s.department}-${s.name}`} value={s.name}>
-                      {s.name}
-                      {s.role ? ` — ${s.role}` : ''} ({s.department})
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {leaderOptions.others.length > 0 && (
-                <optgroup label="Staff Man Power Lainnya">
-                  {leaderOptions.others.map((s) => (
-                    <option key={`ot-${s.department}-${s.name}`} value={s.name}>
-                      {s.name}
-                      {s.role ? ` — ${s.role}` : ''} ({s.department})
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {picLeader &&
-                ![...leaderOptions.leaders, ...leaderOptions.others].some(
-                  (s) => s.name.toLowerCase() === picLeader.toLowerCase(),
-                ) && <option value={picLeader}>{picLeader}</option>}
-            </select>
-          ) : (
-            <input
-              id="mtv-pic"
-              type="text"
-              value={picLeader}
-              onChange={(e) => setPicLeader(e.target.value)}
-              placeholder="Ketik nama PIC"
-              className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3.5 py-2 text-xs font-medium text-slate-900 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
-            />
-          )}
-        </div>
-      </div>
-
-      {/* Submit = Validasi kelengkapan data */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-        <div className="text-[11px] font-semibold text-slate-500">
-          {autoSavedAt && !editingItem ? (
-            <span className="inline-flex items-center gap-1.5 text-emerald-700">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Otomatis masuk Laporan (Draft) · klik Submit untuk validasi selesai
-            </span>
-          ) : (
-            <span>
-              Data tersimpan otomatis saat diisi. Tombol Submit memvalidasi seluruh kolom sudah lengkap.
-            </span>
-          )}
-        </div>
-        <button
-          type="submit"
-          className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#1E2A8A] px-6 py-2.5 text-sm font-black tracking-wide text-white uppercase shadow-sm transition-colors hover:bg-[#17206B] sm:w-auto"
-        >
-          {editingItem ? <Save className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />}
-          {editingItem ? 'Validasi & Simpan' : 'Submit (Validasi Selesai)'}
-        </button>
-      </div>
-    </form>
+    </div>
   );
 
+  // --- REPORT VIEW ---
   const renderReportView = () => (
     <div className="space-y-4">
-      {/* Success banner after submit/edit */}
       {reportNotice && (
         <div
           role="status"
@@ -1128,7 +1011,6 @@ export function ManagerTableVisitSection({
         </div>
       )}
 
-      {/* Hidden by dateRange banner */}
       {hiddenByDateRangeCount > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-900">
           <div className="flex items-center gap-2">
@@ -1169,7 +1051,7 @@ export function ManagerTableVisitSection({
             {summary.complaint}
           </p>
           <p className="mt-0.5 text-[11px] font-medium text-rose-600/80">
-            Wajib Action Plan
+            Perlu tindak lanjut
           </p>
         </div>
         <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5">
@@ -1204,12 +1086,11 @@ export function ManagerTableVisitSection({
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari nomor table, keluhan, handle by, PIC, atau action plan..."
+            placeholder="Cari nomor table, leader, staff order, atau hasil visit..."
             className="min-h-[38px] w-full rounded-xl border border-slate-200 bg-white py-1.5 pr-8 pl-9 text-xs text-slate-900 placeholder-slate-400 focus:border-[#3B5BDB] focus:outline-none"
           />
         </div>
 
-        {/* Button Filter Tanggal */}
         <div className="relative inline-flex items-center gap-1.5">
           <button
             type="button"
@@ -1280,7 +1161,7 @@ export function ManagerTableVisitSection({
         )}
       </div>
 
-      {/* Daily Grouped Recap Tables (Editable per row) */}
+      {/* Daily Grouped Recap Tables */}
       {dayGroups.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-200 bg-white px-4 py-10 text-center">
           <FileText className="mx-auto mb-2 h-8 w-8 text-slate-300" />
@@ -1292,7 +1173,7 @@ export function ManagerTableVisitSection({
           <p className="mt-1 text-xs text-slate-400">
             {allItems.length > 0
               ? `Total tersimpan ${allItems.length} data di ${isAllOutlets ? 'semua outlet' : normalizedOutlet}. Ubah atau reset filter untuk menampilkannya.`
-              : 'Gunakan tab Input untuk mencatat hasil table visit, keluhan, masukan, atau komentar tamu.'}
+              : 'Gunakan halaman Input Table Visit untuk mencatat kunjungan meja.'}
           </p>
           {otherOutletsWithData.length > 0 && (
             <p className="mt-2 text-xs font-bold text-[#1E2A8A]">
@@ -1320,7 +1201,7 @@ export function ManagerTableVisitSection({
               <button
                 type="button"
                 onClick={() => setInnerTab('input')}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#6C3BFF] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#5B2FE0]"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1E2A8A] px-4 py-2 text-xs font-extrabold text-white hover:bg-[#17206B]"
               >
                 <Plus className="h-3.5 w-3.5" />
                 Input Table Visit
@@ -1335,14 +1216,13 @@ export function ManagerTableVisitSection({
               key={`mtv-day-${group.tanggal}`}
               className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs"
             >
-              {/* Date Header */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-[#F4F5F9]/80 px-4 py-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <Calendar className="h-4 w-4 text-[#1E2A8A]" />
                   <h3 className="text-xs font-black tracking-wide text-[#1E2A8A] uppercase sm:text-sm">
                     {group.label}
                   </h3>
-                  <span className="rounded-md bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-slate-600 border border-slate-200">
+                  <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] font-bold text-slate-600">
                     {group.items.length} Visit
                   </span>
                   {group.complaintCount > 0 && (
@@ -1389,24 +1269,21 @@ export function ManagerTableVisitSection({
                 </button>
               </div>
 
-              {/* Rows Table */}
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[820px] border-collapse text-xs">
+                <table className="w-full min-w-[780px] border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[10px] font-extrabold tracking-wide text-slate-600 uppercase">
-                      <th className="w-20 px-3 py-2.5 text-center">Jam Visit</th>
+                      <th className="w-24 px-3 py-2.5 text-center">Jam Order</th>
                       <th className="w-24 px-3 py-2.5 text-left">Nomor Table</th>
                       {isAllOutlets && (
                         <th className="px-3 py-2.5 text-left">Outlet</th>
                       )}
-                      <th className="px-3 py-2.5 text-left">Nama Staff</th>
-                      <th className="px-3 py-2.5 text-left">Staff Order</th>
+                      <th className="px-3 py-2.5 text-left">Nama Staff (Leader)</th>
+                      <th className="px-3 py-2.5 text-left">Nama Staff Order</th>
                       <th className="w-28 px-3 py-2.5 text-center">Kategori</th>
-                      <th className="px-3 py-2.5 text-left">Feedback Tamu</th>
+                      <th className="px-3 py-2.5 text-left">Hasil Visit</th>
                       <th className="px-3 py-2.5 text-left">Action Plan</th>
-                      <th className="w-28 px-3 py-2.5 text-center">Status Tamu</th>
-                      <th className="px-3 py-2.5 text-left">PIC</th>
-                      <th className="w-28 px-3 py-2.5 text-center">Validasi</th>
+                      <th className="w-28 px-3 py-2.5 text-center">Status</th>
                       {editable && (
                         <th className="w-36 px-3 py-2.5 text-right">Aksi</th>
                       )}
@@ -1433,8 +1310,8 @@ export function ManagerTableVisitSection({
                             {item.outlet}
                           </td>
                         )}
-                        <td className="px-3 py-2.5 font-semibold text-slate-700 whitespace-nowrap">
-                          {item.handleBy || '-'}
+                        <td className="px-3 py-2.5 font-semibold text-slate-800 whitespace-nowrap">
+                          {item.handleBy || item.picLeader || '-'}
                         </td>
                         <td className="px-3 py-2.5 font-semibold text-slate-700 whitespace-nowrap">
                           {item.staffOrder || '-'}
@@ -1448,27 +1325,11 @@ export function ManagerTableVisitSection({
                             {getTableVisitJenisDisplayLabel(item.jenis)}
                           </span>
                         </td>
-                        <td className="max-w-[260px] px-3 py-2.5 whitespace-pre-wrap text-slate-800">
+                        <td className="max-w-[280px] px-3 py-2.5 whitespace-pre-wrap text-slate-800">
                           {item.detailKeluhan || '-'}
                         </td>
-                        <td className="max-w-[240px] px-3 py-2.5 whitespace-pre-wrap text-slate-700">
+                        <td className="max-w-[220px] px-3 py-2.5 whitespace-pre-wrap text-slate-700">
                           {item.actionPlan || '-'}
-                        </td>
-                        <td className="px-3 py-2.5 text-center whitespace-nowrap">
-                          {item.statusTamu ? (
-                            <span
-                              className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${getTableVisitStatusTamuBadgeClasses(
-                                item.statusTamu,
-                              )}`}
-                            >
-                              {item.statusTamu}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400">-</span>
-                          )}
-                        </td>
-                        <td className="px-3 py-2.5 font-semibold text-[#1E2A8A] whitespace-nowrap">
-                          {item.picLeader || '-'}
                         </td>
                         <td className="px-3 py-2.5 text-center whitespace-nowrap">
                           {item.validated ? (
@@ -1548,33 +1409,29 @@ export function ManagerTableVisitSection({
     </div>
   );
 
+  // In input mode, render the pure Login-style experience directly without a cluttered tab header.
+  if (innerTab === 'input' && editable) {
+    return renderInputView();
+  }
+
   return (
     <div className="space-y-4">
-      {/* Sub-tab Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="inline-flex rounded-xl bg-[#F4F5F9] p-1">
           {editable && (
             <button
               type="button"
               onClick={() => setInnerTab('input')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-extrabold transition-all ${
-                innerTab === 'input'
-                  ? 'bg-[#6C3BFF] text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-extrabold text-slate-600 transition-all hover:text-slate-900"
             >
               <Plus className="h-3.5 w-3.5" />
-              {editingItem ? 'Edit Data' : 'Input'}
+              {editingItem ? 'Edit Data' : 'Input Table Visit'}
             </button>
           )}
           <button
             type="button"
             onClick={() => setInnerTab('report')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-extrabold transition-all ${
-              innerTab === 'report'
-                ? 'bg-[#1E2A8A] text-white shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E2A8A] px-4 py-2 text-xs font-extrabold text-white shadow-xs transition-all"
           >
             <FileText className="h-3.5 w-3.5" />
             Laporan ({allItems.length})
@@ -1582,7 +1439,7 @@ export function ManagerTableVisitSection({
         </div>
       </div>
 
-      {innerTab === 'input' && editable ? renderInputView() : renderReportView()}
+      {renderReportView()}
     </div>
   );
 }

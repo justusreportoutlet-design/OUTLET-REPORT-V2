@@ -839,6 +839,15 @@ export function FormDetailView({
         </div>
       )}
 
+      {menu.id === 'managerTableVisit' ? (
+        <ManagerTableVisitSection
+          outlet={isOutletLocked ? lockedOutlet : outlet || lockedOutlet}
+          date={date}
+          mode="input"
+          editable
+          onDataChange={onDataChange}
+        />
+      ) : (
       <form
         onSubmit={handleSubmit}
         noValidate
@@ -1413,6 +1422,7 @@ export function FormDetailView({
           </div>
         )}
       </form>
+      )}
     </section>
   );
 }
