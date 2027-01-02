@@ -8,6 +8,7 @@ import {
 } from '../data/menuStrategiCatalog';
 import { formatRupiah, parseNumericInput } from '../utils/analytics';
 import { getManpowerLeaderOptions } from '../utils/lostFound';
+import { calcPriceWithTaxService } from '../utils/specialMenuPricing';
 import { getManpowerStaffOptions } from './ManpowerTableSection';
 
 interface SpecialMenuFormFieldsProps {
@@ -16,13 +17,6 @@ interface SpecialMenuFormFieldsProps {
   values: string[];
   onChange: (idx: number, val: string) => void;
   onBatchChange: (updates: Record<number, string>) => void;
-}
-
-const TAX_SERVICE_RATE = 0.155;
-const TAX_SERVICE_MULTIPLIER = 1 + TAX_SERVICE_RATE;
-
-function calcPriceWithTaxService(basePrice: number): number {
-  return Math.max(0, Math.round(basePrice * TAX_SERVICE_MULTIPLIER));
 }
 
 export function SpecialMenuFormFields({
@@ -158,6 +152,16 @@ export function SpecialMenuFormFields({
     ? calcPriceWithTaxService(matchedBasePrice)
     : 0;
   const matchedTaxServiceAmount = matchedTotalWithTax - matchedBasePrice;
+
+  useEffect(() => {
+    if (!matchedMenuItem || matchedBasePrice <= 0) return;
+    if (matchedTotalWithTax <= 0 || matchedTotalWithTax === matchedBasePrice) return;
+    const rawDigits = currentPriceRaw.trim().replace(/[^\d]/g, '');
+    if (!rawDigits) return;
+    if (Number(rawDigits) === matchedBasePrice) {
+      onChange(2, String(matchedTotalWithTax));
+    }
+  }, [matchedMenuItem, matchedBasePrice, matchedTotalWithTax, currentPriceRaw, onChange]);
 
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

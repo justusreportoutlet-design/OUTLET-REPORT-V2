@@ -7,6 +7,10 @@ import {
 } from '../data/menus';
 import type { SubmissionRecord } from '../types/report';
 import { getGlobalPattyCashPercent, getOutletBudgetSummary } from './mtdBudgetPeriod';
+import {
+  buildMenuBasePriceLookup,
+  getSpecialMenuRecordNominal,
+} from './specialMenuPricing';
 
 export interface AnalyticsSummary {
   outlets: string[];
@@ -1658,11 +1662,12 @@ export function getCustomerSatisfactionBillTotals(
 
   let todayBill = 0;
   let mtdBill = 0;
+  const menuPriceLookup = buildMenuBasePriceLookup();
 
   for (const r of records) {
     if (r.menu !== 'customerSatisfaction') continue;
     if (trimmedOutlet && r.outlet?.trim() !== trimmedOutlet) continue;
-    const harga = parseNumericInput(r.vals?.[2]);
+    const harga = getSpecialMenuRecordNominal(r, menuPriceLookup);
     if (r.date === activeDate) todayBill += harga;
     if (r.date?.startsWith(monthPrefix)) mtdBill += harga;
   }
@@ -1768,6 +1773,7 @@ export function computeOutletPeriodData(
   });
 
   const accByOutlet = new Map<string, OutletAcc>();
+  const menuPriceLookup = buildMenuBasePriceLookup();
 
   for (const rec of records) {
     if (dateRange) {
@@ -1910,17 +1916,17 @@ export function computeOutletPeriodData(
         }
       }
     } else if (rec.menu === 'cityLedger') {
-      const nominal = parseNumericInput(rec.vals?.[2]);
+      const nominal = getSpecialMenuRecordNominal(rec, menuPriceLookup);
       acc.cityLedgerCount += 1;
       acc.cityLedgerMtd += nominal;
       if (isToday) acc.cityLedgerToday += nominal;
     } else if (rec.menu === 'complimentary') {
-      const nominal = parseNumericInput(rec.vals?.[2]);
+      const nominal = getSpecialMenuRecordNominal(rec, menuPriceLookup);
       acc.complimentaryCount += 1;
       acc.complimentaryMtd += nominal;
       if (isToday) acc.complimentaryToday += nominal;
     } else if (rec.menu === 'customerSatisfaction') {
-      acc.csBillSum += parseNumericInput(rec.vals?.[2]);
+      acc.csBillSum += getSpecialMenuRecordNominal(rec, menuPriceLookup);
     }
 
     accByOutlet.set(outletKey, acc);

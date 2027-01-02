@@ -16,6 +16,11 @@ import {
   type EyeReportPeriod,
   type ReportDateRange,
 } from './analytics';
+import {
+  buildMenuBasePriceLookup,
+  getSpecialMenuRecordNominal,
+  isSpecialMenuWithTax,
+} from './specialMenuPricing';
 import { loadMtdBudgetPeriod } from './mtdBudgetPeriod';
 import { loadGoogleReviewEntries } from '../components/GoogleReviewInputBox';
 import { getManpowerSummary, loadManpowerData } from '../components/ManpowerTableSection';
@@ -955,13 +960,15 @@ function appendMenuSection(
     let sumSetor = 0;
 
     const csByDateOutlet = new Map<string, number>();
+    const csMenuPriceLookup = buildMenuBasePriceLookup();
     for (const csRec of ctx.allRecords) {
       if (csRec.menu !== 'customerSatisfaction') continue;
       if (ctx.outletFilter && (csRec.outlet ?? '').trim() !== ctx.outletFilter) continue;
       const key = `${(csRec.date ?? '').trim()}||${(csRec.outlet ?? '').trim().toLowerCase()}`;
       csByDateOutlet.set(
         key,
-        (csByDateOutlet.get(key) ?? 0) + parseNumericInput(csRec.vals?.[2]),
+        (csByDateOutlet.get(key) ?? 0) +
+          getSpecialMenuRecordNominal(csRec, csMenuPriceLookup),
       );
     }
 
@@ -2221,15 +2228,16 @@ function appendMenuSection(
       0,
     );
     hasNumericTotal = filtered.length > 0;
-  } else if (
-    menu.id === 'thirdParty' ||
-    menu.id === 'voidBill' ||
-    menu.id === 'customerSatisfaction' ||
-    menu.id === 'cityLedger' ||
-    menu.id === 'complimentary'
-  ) {
+  } else if (menu.id === 'thirdParty' || menu.id === 'voidBill') {
     grandTotalNominal = filtered.reduce(
       (sum, r) => sum + parseNumericInput(r.vals?.[2]),
+      0,
+    );
+    hasNumericTotal = filtered.length > 0;
+  } else if (isSpecialMenuWithTax(menu.id)) {
+    const specialLookup = buildMenuBasePriceLookup();
+    grandTotalNominal = filtered.reduce(
+      (sum, r) => sum + getSpecialMenuRecordNominal(r, specialLookup),
       0,
     );
     hasNumericTotal = filtered.length > 0;
@@ -2259,6 +2267,9 @@ function appendMenuSection(
   }
   head.push('Staff Input');
 
+  const specialPriceLookup = isSpecialMenuWithTax(menu.id)
+    ? buildMenuBasePriceLookup()
+    : undefined;
   const body = filtered.map((rec, idx) => {
     const row: Array<string | number> = [idx + 1, rec.date || '-'];
     if (includeOutletCol) row.push(rec.outlet || '-');
@@ -2266,6 +2277,8 @@ function appendMenuSection(
       const raw = (rec.vals?.[fi] ?? '').trim();
       if (!raw) {
         row.push('-');
+      } else if (isSpecialMenuWithTax(menu.id) && fi === 2) {
+        row.push(formatRupiah(getSpecialMenuRecordNominal(rec, specialPriceLookup)));
       } else if (f.inputMode === 'numeric' && (f.placeholder.includes('Rp') || f.label.toLowerCase().includes('nominal') || f.label.toLowerCase().includes('biaya') || f.label.toLowerCase().includes('harga'))) {
         row.push(formatRupiah(parseNumericInput(raw)));
       } else {

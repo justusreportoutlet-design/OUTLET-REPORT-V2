@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Eye,
@@ -6,6 +6,7 @@ import {
   Gift,
   Star,
 } from 'lucide-react';
+import { MENU_STRATEGI_UPDATED_EVENT } from '../data/menuStrategiCatalog';
 import type { SubmissionRecord } from '../types/report';
 import {
   EYE_REPORT_PERIODS,
@@ -18,11 +19,14 @@ import {
   getTodayDateISO,
   matchesReportDateRange,
   matchesReportPeriod,
-  parseNumericInput,
   resolveEffectiveTodayDate,
   type EyeReportPeriod,
   type ReportDateRange,
 } from '../utils/analytics';
+import {
+  buildMenuBasePriceLookup,
+  getSpecialMenuRecordNominal,
+} from '../utils/specialMenuPricing';
 import { useCurrentDayDate } from '../utils/useCurrentDayDate';
 import { ReportExportButtons } from './ReportExportButtons';
 
@@ -116,6 +120,17 @@ export function DailySpecialRecapEyeTable({
     SPECIAL_MENUS.find((m) => m.id === menuId) ?? SPECIAL_MENUS[0];
 
   const liveNow = useCurrentDayDate();
+  const [catalogVersion, setCatalogVersion] = useState(0);
+
+  useEffect(() => {
+    const bump = () => setCatalogVersion((v) => v + 1);
+    window.addEventListener(MENU_STRATEGI_UPDATED_EVENT, bump);
+    window.addEventListener('storage', bump);
+    return () => {
+      window.removeEventListener(MENU_STRATEGI_UPDATED_EVENT, bump);
+      window.removeEventListener('storage', bump);
+    };
+  }, []);
 
   const {
     periodBadge,
@@ -129,6 +144,8 @@ export function DailySpecialRecapEyeTable({
     periodTotal,
     footerLabel,
   } = useMemo(() => {
+    void catalogVersion;
+    const menuPriceLookup = buildMenuBasePriceLookup();
     const now = resolveEffectiveTodayDate(liveNow, dateRange);
     const y = now.getFullYear();
     const m = now.getMonth();
@@ -157,7 +174,7 @@ export function DailySpecialRecapEyeTable({
     let mtdEntries = 0;
 
     for (const rec of menuOutletRecords) {
-      const nominal = parseNumericInput(rec.vals?.[2]);
+      const nominal = getSpecialMenuRecordNominal(rec, menuPriceLookup);
       if (rec.date === todayISO) {
         todaySum += nominal;
         todayEntries += 1;
@@ -181,7 +198,7 @@ export function DailySpecialRecapEyeTable({
       .sort((a, b) => a.date.localeCompare(b.date) || a.ts - b.ts);
 
     const periodSum = periodRecords.reduce(
-      (sum, rec) => sum + parseNumericInput(rec.vals?.[2]),
+      (sum, rec) => sum + getSpecialMenuRecordNominal(rec, menuPriceLookup),
       0,
     );
 
@@ -229,7 +246,7 @@ export function DailySpecialRecapEyeTable({
         } else {
           for (const rec of list) {
             const vals = rec.vals ?? [];
-            const harga = parseNumericInput(vals[2]);
+            const harga = getSpecialMenuRecordNominal(rec, menuPriceLookup);
             builtRows.push({
               key: `rec-${d}-${rec.ts}`,
               dayLabel,
@@ -268,7 +285,7 @@ export function DailySpecialRecapEyeTable({
         } else {
           for (const rec of wkRecs) {
             const vals = rec.vals ?? [];
-            const harga = parseNumericInput(vals[2]);
+            const harga = getSpecialMenuRecordNominal(rec, menuPriceLookup);
             builtRows.push({
               key: `rec-wk-${wk.weekNum}-${rec.ts}`,
               dayLabel: formatDateCompact(rec.date),
@@ -301,7 +318,7 @@ export function DailySpecialRecapEyeTable({
     } else {
       for (const rec of periodRecords) {
         const vals = rec.vals ?? [];
-        const harga = parseNumericInput(vals[2]);
+        const harga = getSpecialMenuRecordNominal(rec, menuPriceLookup);
         builtRows.push({
           key: `rec-${period}-${rec.ts}`,
           dayLabel: formatDateCompact(rec.date),
@@ -327,7 +344,7 @@ export function DailySpecialRecapEyeTable({
               ...wk,
               count: wkRecs.length,
               total: wkRecs.reduce(
-                (s, rec) => s + parseNumericInput(rec.vals?.[2]),
+                (s, rec) => s + getSpecialMenuRecordNominal(rec, menuPriceLookup),
                 0,
               ),
             };
@@ -345,7 +362,7 @@ export function DailySpecialRecapEyeTable({
               monthName,
               count: moRecs.length,
               total: moRecs.reduce(
-                (s, rec) => s + parseNumericInput(rec.vals?.[2]),
+                (s, rec) => s + getSpecialMenuRecordNominal(rec, menuPriceLookup),
                 0,
               ),
             };
@@ -376,7 +393,7 @@ export function DailySpecialRecapEyeTable({
       periodTotal: periodSum,
       footerLabel: totalTitle,
     };
-  }, [records, menuId, outletFilter, period, dateRange, liveNow]);
+  }, [records, menuId, outletFilter, period, dateRange, liveNow, catalogVersion]);
 
   const showOutletSubtext = !outletFilter || outletFilter === 'ALL';
 

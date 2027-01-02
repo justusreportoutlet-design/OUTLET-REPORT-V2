@@ -103,6 +103,11 @@ import {
   isSpecialRecapMenuId,
 } from './SpecialMenuRecapSection';
 import {
+  buildMenuBasePriceLookup,
+  getSpecialMenuRecordNominal,
+  isSpecialMenuWithTax,
+} from '../utils/specialMenuPricing';
+import {
   MomGrowthBadge,
   computeLatestActiveMomDelta,
   getMomColorClass,
@@ -2624,7 +2629,15 @@ export function ReportView({
           nums: [list.length, usage, cost],
         };
       }
-      const nominal = list.reduce((s, r) => s + parseNumericInput(r.vals?.[2]), 0);
+      const priceLookup = buildMenuBasePriceLookup();
+      const nominal = list.reduce(
+        (s, r) =>
+          s +
+          (isSpecialMenuWithTax(menu.id)
+            ? getSpecialMenuRecordNominal(r, priceLookup)
+            : parseNumericInput(r.vals?.[2])),
+        0,
+      );
       return {
         cells: [list.length, nominal > 0 ? formatRupiah(nominal) : '-'],
         nums: [list.length, nominal],
@@ -2951,6 +2964,7 @@ export function ReportView({
           : parseNumericInput(vals[16]) + parseNumericInput(vals[19]);
     }
 
+    const csPriceLookup = buildMenuBasePriceLookup();
     const csBillPeriod =
       dateRange || dateFilter
         ? getCustomerSatisfactionBillTotals(
@@ -2965,7 +2979,10 @@ export function ReportView({
                 (!outletFilter || r.outlet === outletFilter) &&
                 matchesReportPeriod(r.date, period, now),
             )
-            .reduce((sum, r) => sum + parseNumericInput(r.vals?.[2]), 0);
+            .reduce(
+              (sum, r) => sum + getSpecialMenuRecordNominal(r, csPriceLookup),
+              0,
+            );
     const resolvedSatisfaction =
       csBillPeriod > 0 ? csBillPeriod : discSatisfaction;
 
@@ -3056,13 +3073,15 @@ export function ReportView({
     }
 
     const csByDateOutlet = new Map<string, number>();
+    const csOutletPriceLookup = buildMenuBasePriceLookup();
     for (const csRec of allRecordsForPeriod) {
       if (csRec.menu !== 'customerSatisfaction') continue;
       if (outletFilter && (csRec.outlet ?? '').trim() !== outletFilter) continue;
       const key = `${(csRec.date ?? '').trim()}||${(csRec.outlet ?? '').trim().toLowerCase()}`;
       csByDateOutlet.set(
         key,
-        (csByDateOutlet.get(key) ?? 0) + parseNumericInput(csRec.vals?.[2]),
+        (csByDateOutlet.get(key) ?? 0) +
+          getSpecialMenuRecordNominal(csRec, csOutletPriceLookup),
       );
     }
 
@@ -6373,6 +6392,12 @@ export function ReportView({
                         ...(menu.fields ?? []).map((f, idx) => {
                           const raw = item.vals?.[idx]?.trim();
                           if (!raw) return '-';
+                          if (isSpecialMenuWithTax(menu.id) && idx === 2) {
+                            const n = getSpecialMenuRecordNominal(item);
+                            return n > 0 || raw === '0'
+                              ? n.toLocaleString('id-ID')
+                              : raw;
+                          }
                           if (f.inputMode === 'numeric') {
                             const n = parseNumericInput(raw);
                             return n > 0 || raw === '0'
@@ -6391,10 +6416,17 @@ export function ReportView({
                 ...(menu.fields ?? []).map((f, idx) => {
                   if (
                     f.inputMode === 'numeric' &&
-                    /nominal|biaya|target|actual/i.test(f.label)
+                    /nominal|biaya|target|actual|harga/i.test(f.label)
                   ) {
+                    const priceLookup = isSpecialMenuWithTax(menu.id)
+                      ? buildMenuBasePriceLookup()
+                      : undefined;
                     const total = filteredRecords.reduce(
-                      (sum, item) => sum + parseNumericInput(item.vals?.[idx]),
+                      (sum, item) =>
+                        sum +
+                        (isSpecialMenuWithTax(menu.id) && idx === 2
+                          ? getSpecialMenuRecordNominal(item, priceLookup)
+                          : parseNumericInput(item.vals?.[idx])),
                       0,
                     );
                     return formatRupiah(total);
@@ -6830,6 +6862,12 @@ export function ReportView({
                     <dl className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                       {(menu.fields ?? []).map((field, idx) => {
                         const val = item.vals?.[idx];
+                        const displayVal =
+                          isSpecialMenuWithTax(menu.id) && idx === 2 && val && val.trim() !== ''
+                            ? formatRupiah(getSpecialMenuRecordNominal(item))
+                            : val && val.trim() !== ''
+                              ? val
+                              : '-';
                         return (
                           <div
                             key={`${field.label}-${idx}`}
@@ -6839,7 +6877,7 @@ export function ReportView({
                               {field.label}
                             </dt>
                             <dd className="mt-0.5 text-sm font-semibold text-slate-900 tabular-nums break-words">
-                              {val && val.trim() !== '' ? val : '-'}
+                              {displayVal}
                             </dd>
                           </div>
                         );
@@ -7319,6 +7357,12 @@ export function ReportView({
                     <dl className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                       {(menu.fields ?? []).map((field, idx) => {
                         const val = item.vals?.[idx];
+                        const displayVal =
+                          isSpecialMenuWithTax(menu.id) && idx === 2 && val && val.trim() !== ''
+                            ? formatRupiah(getSpecialMenuRecordNominal(item))
+                            : val && val.trim() !== ''
+                              ? val
+                              : '-';
                         return (
                           <div
                             key={`${field.label}-${idx}`}
@@ -7328,7 +7372,7 @@ export function ReportView({
                               {field.label}
                             </dt>
                             <dd className="mt-0.5 text-sm font-semibold text-slate-900 tabular-nums break-words">
-                              {val && val.trim() !== '' ? val : '-'}
+                              {displayVal}
                             </dd>
                           </div>
                         );
