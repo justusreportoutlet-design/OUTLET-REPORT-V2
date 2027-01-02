@@ -7,7 +7,15 @@ import {
   fetchRegionalServiceManagerFromSupabase,
   type RegionalServiceManagerProfile,
 } from '../utils/supabaseSync';
-import { isCasualPosition } from '../utils/manpowerSchedule';
+import {
+  MANPOWER_SCHEDULE_UPDATED_EVENT,
+  getEffectiveResignedStaffKeySet,
+  isCasualPosition,
+  listStaffResignRecords,
+  makeStaffScheduleKey,
+  removeStaffResign,
+  type OutletStaffResignRecord,
+} from '../utils/manpowerSchedule';
 import { ManpowerScheduleSection } from './ManpowerScheduleSection';
 
 export const REGIONAL_SERVICE_MANAGER_ROLE = 'Regional Service Manager';
@@ -204,21 +212,45 @@ export function getManpowerTotalStaff(outlet?: string): number {
   );
 }
 
+function getTodayLocalISO(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+function formatShortDateID(isoDate: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((isoDate ?? '').trim());
+  if (!m) return isoDate;
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return dt.toLocaleDateString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
 /**
  * Counts outlet manpower split into regular staff vs Casual/Daily Worker/DW.
  * Regional Service Manager is always excluded from both counts.
+ * Staff who resigned are excluded ONLY once `refDateISO >= effectiveReduceDate` (next cut-off 26).
  */
-export function getManpowerRegularVsCasualCounts(outlet?: string): {
+export function getManpowerRegularVsCasualCounts(
+  outlet?: string,
+  refDateISO?: string,
+): {
   regular: number;
   casual: number;
 } {
   const payload = loadManpowerData(outlet);
+  const checkISO = (refDateISO ?? '').trim() || getTodayLocalISO();
+  const resignedKeys = getEffectiveResignedStaffKeySet(outlet, checkISO);
   let regular = 0;
   let casual = 0;
   for (const dep of payload.departments ?? []) {
     for (const row of dep.staff ?? []) {
+      const name = (row[0] ?? '').trim();
       const role = row[1] ?? '';
       if (isRegionalServiceManagerRole(role)) continue;
+      if (name && resignedKeys.has(makeStaffScheduleKey(name))) continue;
       if (isCasualPosition(role, dep.name)) {
         casual += 1;
       } else {
@@ -229,8 +261,11 @@ export function getManpowerRegularVsCasualCounts(outlet?: string): {
   return { regular, casual };
 }
 
-export function getManpowerTotalStaffExcludingCasual(outlet?: string): number {
-  return getManpowerRegularVsCasualCounts(outlet).regular;
+export function getManpowerTotalStaffExcludingCasual(
+  outlet?: string,
+  refDateISO?: string,
+): number {
+  return getManpowerRegularVsCasualCounts(outlet, refDateISO).regular;
 }
 
 export function getManpowerSummary(outlet?: string): {
@@ -298,6 +333,7 @@ export function ManpowerTableSection({
   const [confirmDeleteDept, setConfirmDeleteDept] = useState<string | null>(null);
   const [editModal, setEditModal] = useState<EditModalState | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [scheduleTick, setScheduleTick] = useState(0);
 
   useEffect(() => {
     setData(loadManpowerData(outlet));
@@ -307,11 +343,14 @@ export function ManpowerTableSection({
   useEffect(() => {
     const syncData = () => {
       setData(loadManpowerData(outlet));
+      setScheduleTick((t) => t + 1);
     };
     window.addEventListener('manpower-updated', syncData);
+    window.addEventListener(MANPOWER_SCHEDULE_UPDATED_EVENT, syncData);
     window.addEventListener('storage', syncData);
     return () => {
       window.removeEventListener('manpower-updated', syncData);
+      window.removeEventListener(MANPOWER_SCHEDULE_UPDATED_EVENT, syncData);
       window.removeEventListener('storage', syncData);
     };
   }, [outlet]);
@@ -320,10 +359,35 @@ export function ManpowerTableSection({
   const hasValidOutlet = Boolean(resolvedOutlet);
 
   const departments = data.departments ?? [];
+  const todayISO = getTodayLocalISO();
+  const effectiveResignedKeys = getEffectiveResignedStaffKeySet(
+    resolvedOutlet,
+    todayISO,
+  );
+  const resignRecords: OutletStaffResignRecord[] = (() => {
+    void scheduleTick;
+    return listStaffResignRecords(resolvedOutlet);
+  })();
+  const resignByKey = new Map<string, OutletStaffResignRecord>(
+    resignRecords.map((r) => [r.staffKey, r]),
+  );
+
+  const countEffectiveOutletStaff = (
+    staffList?: Array<[string, string] | [string, string, string]>,
+  ): number =>
+    (staffList ?? []).filter((row) => {
+      if (isRegionalServiceManagerRole(row[1])) return false;
+      const nm = (row[0] ?? '').trim();
+      if (nm && effectiveResignedKeys.has(makeStaffScheduleKey(nm))) return false;
+      return true;
+    }).length;
 
   const rsmProfile = getActiveRegionalServiceManager();
   const totB = departments.reduce((sum, dep) => sum + (dep.budget || 0), 0);
-  const totA = departments.reduce((sum, dep) => sum + countOutletStaff(dep.staff), 0);
+  const totA = departments.reduce(
+    (sum, dep) => sum + countEffectiveOutletStaff(dep.staff),
+    0,
+  );
   const totV = totB - totA;
   const totPrev = departments.reduce(
     (sum, dep) => sum + (dep.prevBudget ?? dep.budget ?? 0),
@@ -735,7 +799,7 @@ export function ManpowerTableSection({
               </tr>
             ) : (
               departments.flatMap((dep) => {
-                const actual = countOutletStaff(dep.staff);
+                const actual = countEffectiveOutletStaff(dep.staff);
                 const budget = dep.budget || 0;
                 const variance = budget - actual;
 
@@ -872,6 +936,28 @@ export function ManpowerTableSection({
                         ) : (
                           name
                         )}
+                        {(() => {
+                          const resRec = resignByKey.get(makeStaffScheduleKey(name));
+                          if (!resRec) return null;
+                          const isReduced = resRec.effectiveReduceDate <= todayISO;
+                          return (
+                            <span
+                              title={`Resign ${formatShortDateID(resRec.resignDate)} · Alasan: ${resRec.reason} · Efektif -1 MP: ${formatShortDateID(resRec.effectiveReduceDate)}`}
+                              className={`ml-1.5 inline-flex items-center rounded px-1.5 py-0.5 text-[9px] font-bold whitespace-nowrap ${
+                                isNew
+                                  ? 'bg-white/25 text-white'
+                                  : isReduced
+                                    ? 'bg-purple-100 text-purple-800'
+                                    : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              Resign {formatShortDateID(resRec.resignDate)}
+                              {!isReduced
+                                ? ` (MP aktif s/d ${formatShortDateID(resRec.effectiveReduceDate)})`
+                                : ''}
+                            </span>
+                          );
+                        })()}
                       </td>
                       <td className="border border-slate-300 px-2.5 py-2 text-center">
                         {editable ? (
@@ -1004,7 +1090,7 @@ export function ManpowerTableSection({
               </tr>
             ) : (
               departments.map((dep, idx) => {
-                const actual = countOutletStaff(dep.staff);
+                const actual = countEffectiveOutletStaff(dep.staff);
                 const budget = dep.budget || 0;
                 const prevBudget = dep.prevBudget ?? budget;
                 return (
@@ -1071,6 +1157,93 @@ export function ManpowerTableSection({
             </tr>
           </tfoot>
         </table>
+      </div>
+
+      {/* Rekap Data Staff Resign (Tercatat dari Schedule) */}
+      <div className="mt-4 overflow-hidden rounded-2xl border border-purple-200 bg-white shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-purple-900 px-3.5 py-2.5 text-white">
+          <div className="text-xs font-extrabold tracking-wide uppercase">
+            Rekap Data Staff Resign ({resignRecords.length})
+          </div>
+          <div className="text-[10px] font-medium text-purple-100">
+            Pengurangan jumlah Man Power mulai berlaku di tanggal cut off 26 selanjutnya
+          </div>
+        </div>
+        {resignRecords.length === 0 ? (
+          <div className="px-3.5 py-4 text-center text-xs font-medium text-slate-500">
+            Belum ada catatan staff resign untuk outlet {resolvedOutlet}. Input kode{' '}
+            <b className="text-purple-800">R (Resign)</b> di tab <b>Schedule</b>.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[680px] border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 bg-purple-50 text-[10px] font-bold tracking-wider text-purple-900 uppercase">
+                  <th className="px-2.5 py-2 text-center">NO</th>
+                  <th className="px-2.5 py-2 text-left">NAMA STAFF</th>
+                  <th className="px-2.5 py-2 text-left">POSISI / DEPT</th>
+                  <th className="px-2.5 py-2 text-center">TGL RESIGN</th>
+                  <th className="px-2.5 py-2 text-left">ALASAN / REASON</th>
+                  <th className="px-2.5 py-2 text-center">EFEKTIF -1 MP (CUT OFF 26)</th>
+                  <th className="px-2.5 py-2 text-center">STATUS</th>
+                  {editable && <th className="px-2.5 py-2 text-center">HAPUS</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {resignRecords.map((rec, idx) => {
+                  const isEffective = rec.effectiveReduceDate <= todayISO;
+                  return (
+                    <tr
+                      key={`${rec.outlet}-${rec.staffKey}`}
+                      className="border-b border-slate-100 last:border-b-0"
+                    >
+                      <td className="px-2.5 py-2 text-center font-mono tabular-nums text-slate-500">
+                        {idx + 1}
+                      </td>
+                      <td className="px-2.5 py-2 font-bold text-slate-900">
+                        {rec.staffName}
+                      </td>
+                      <td className="px-2.5 py-2 text-slate-600">
+                        {[rec.position, rec.department].filter(Boolean).join(' · ') || '-'}
+                      </td>
+                      <td className="px-2.5 py-2 text-center font-mono font-bold text-purple-800 whitespace-nowrap">
+                        {formatShortDateID(rec.resignDate)}
+                      </td>
+                      <td className="px-2.5 py-2 text-slate-700">{rec.reason || '-'}</td>
+                      <td className="px-2.5 py-2 text-center font-mono font-bold text-[#1E2A8A] whitespace-nowrap">
+                        {formatShortDateID(rec.effectiveReduceDate)}
+                      </td>
+                      <td className="px-2.5 py-2 text-center whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-bold ${
+                            isEffective
+                              ? 'border-purple-200 bg-purple-50 text-purple-800'
+                              : 'border-amber-200 bg-amber-50 text-amber-800'
+                          }`}
+                        >
+                          {isEffective ? 'Sudah Mengurangi MP' : 'Masih Dihitung Periode Ini'}
+                        </span>
+                      </td>
+                      {editable && (
+                        <td className="px-2.5 py-2 text-center">
+                          <button
+                            type="button"
+                            onClick={() => removeStaffResign(rec.outlet, rec.staffKey)}
+                            title="Hapus catatan resign"
+                            aria-label={`Hapus catatan resign ${rec.staffName}`}
+                            className="mx-auto inline-flex h-6 w-6 items-center justify-center rounded-full bg-red-50 text-red-600 hover:bg-red-100"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
 
       {editable && (

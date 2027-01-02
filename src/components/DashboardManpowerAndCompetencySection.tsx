@@ -45,6 +45,7 @@ import {
   isCasualPosition,
   isIzinShiftCode,
   isOffShiftCode,
+  isResignShiftCode,
   isSickShiftCode,
   isWorkShiftCode,
   loadManpowerScheduleStore,
@@ -803,7 +804,11 @@ export function DashboardManpowerAndCompetencySection({
         const alfaCount = regularOffRows.filter((r) =>
           isAlfaShiftCode(r.code),
         ).length;
-        const offCount = regularOffRows.length - sickCount - izinCount - alfaCount;
+        const resignCount = regularOffRows.filter((r) =>
+          isResignShiftCode(r.code),
+        ).length;
+        const offCount =
+          regularOffRows.length - sickCount - izinCount - alfaCount - resignCount;
         return {
           outlet: s.outlet,
           inchargeStaff: s.inchargeRows.map((r) => ({
@@ -815,6 +820,7 @@ export function DashboardManpowerAndCompetencySection({
           sickCount,
           izinCount,
           alfaCount,
+          resignCount,
         };
       }),
     });

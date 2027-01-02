@@ -17,11 +17,15 @@ import {
   formatMonthLabelID,
   getCurrentMonthKey,
   getDaysInMonthInfo,
+  getNextCutOff26DateISO,
   getScheduleCodeDef,
   isOffShiftCode,
+  isResignShiftCode,
   isWorkShiftCode,
   loadManpowerScheduleStore,
   makeStaffScheduleKey,
+  recordStaffResign,
+  removeStaffResign,
   setManpowerScheduleCell,
   shiftMonthKey,
   type ManpowerScheduleStore,
@@ -68,6 +72,13 @@ export function ManpowerScheduleSection({
   );
   const [activeBrush, setActiveBrush] = useState<string | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [resignModal, setResignModal] = useState<{
+    staffName: string;
+    role: string;
+    jabatan: string;
+    resignDate: string;
+    reason: string;
+  } | null>(null);
 
   useEffect(() => {
     setManpowerData(loadManpowerData(resolvedOutlet));
@@ -139,7 +150,40 @@ export function ManpowerScheduleSection({
 
   const handleCellChange = (staffName: string, day: number, nextCode: string) => {
     if (!editable || !resolvedOutlet) return;
+    const cleanNext = nextCode.trim().toUpperCase();
+    if (isResignShiftCode(cleanNext)) {
+      const isoDate = `${monthKey}-${String(day).padStart(2, '0')}`;
+      const matched = staffRows.find((r) => r.name === staffName);
+      const existingRec = scheduleStore.resigns?.[makeStaffScheduleKey(staffName)];
+      setResignModal({
+        staffName,
+        role: matched?.role ?? '',
+        jabatan: matched?.jabatan ?? '',
+        resignDate: existingRec?.resignDate || isoDate,
+        reason: existingRec?.reason && existingRec.reason !== '-' ? existingRec.reason : '',
+      });
+      return;
+    }
+
+    const staffKey = makeStaffScheduleKey(staffName);
+    const prevCode = getCellCode(staffKey, String(day));
+    if (isResignShiftCode(prevCode) && !isResignShiftCode(cleanNext)) {
+      removeStaffResign(resolvedOutlet, staffName);
+    }
     setManpowerScheduleCell(resolvedOutlet, monthKey, staffName, day, nextCode);
+  };
+
+  const handleSaveResign = () => {
+    if (!resignModal || !resolvedOutlet) return;
+    recordStaffResign({
+      outlet: resolvedOutlet,
+      staffName: resignModal.staffName,
+      department: resignModal.role,
+      position: resignModal.jabatan,
+      resignDate: resignModal.resignDate,
+      reason: resignModal.reason,
+    });
+    setResignModal(null);
   };
 
   const handleBrushCellClick = (staffName: string, day: number, current: string) => {
@@ -763,6 +807,105 @@ export function ManpowerScheduleSection({
                 className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-rose-700"
               >
                 Kosongkan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Resign Date & Reason Modal */}
+      {resignModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          onClick={() => setResignModal(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="scheduleResignTitle"
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3
+              id="scheduleResignTitle"
+              className="text-sm font-extrabold text-purple-900 uppercase"
+            >
+              Catat Staff Resign (Schedule)
+            </h3>
+            <p className="mt-1 text-xs text-slate-600">
+              Staff: <b className="text-slate-900">{resignModal.staffName}</b>
+              {resignModal.jabatan && resignModal.jabatan !== '-'
+                ? ` · ${resignModal.jabatan}`
+                : ''}
+            </p>
+
+            <div className="mt-3 space-y-3">
+              <div>
+                <label
+                  htmlFor="resignDateInput"
+                  className="mb-1 block text-xs font-bold text-slate-700"
+                >
+                  Tanggal Resign
+                </label>
+                <input
+                  id="resignDateInput"
+                  type="date"
+                  value={resignModal.resignDate}
+                  onChange={(e) =>
+                    setResignModal((prev) =>
+                      prev ? { ...prev, resignDate: e.target.value } : prev,
+                    )
+                  }
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-900 outline-none focus:border-purple-600 focus:bg-white"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="resignReasonInput"
+                  className="mb-1 block text-xs font-bold text-slate-700"
+                >
+                  Alasan Resign / Reason
+                </label>
+                <textarea
+                  id="resignReasonInput"
+                  rows={3}
+                  value={resignModal.reason}
+                  onChange={(e) =>
+                    setResignModal((prev) =>
+                      prev ? { ...prev, reason: e.target.value } : prev,
+                    )
+                  }
+                  placeholder="Contoh: Pindah kerja, alasan keluarga, dll."
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-900 outline-none focus:border-purple-600 focus:bg-white"
+                />
+              </div>
+
+              <div className="rounded-xl border border-purple-200 bg-purple-50 px-3 py-2 text-[11px] font-medium text-purple-900">
+                Jumlah Man Power pada periode berjalan &amp; bulan sebelumnya{' '}
+                <b>tidak langsung berkurang</b>. Pengurangan Man Power otomatis berlaku mulai
+                tanggal cut off 26 selanjutnya:{' '}
+                <b className="font-mono">
+                  {getNextCutOff26DateISO(resignModal.resignDate)}
+                </b>
+                .
+              </div>
+            </div>
+
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setResignModal(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveResign}
+                disabled={!resignModal.resignDate}
+                className="rounded-xl bg-purple-700 px-4 py-2 text-xs font-extrabold text-white hover:bg-purple-800 disabled:opacity-50"
+              >
+                Simpan Resign
               </button>
             </div>
           </div>

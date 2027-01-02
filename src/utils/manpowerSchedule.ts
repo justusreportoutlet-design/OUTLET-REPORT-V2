@@ -124,6 +124,16 @@ export const SCHEDULE_EXTRA_CODES: readonly ScheduleCodeDef[] = [
     pillInactiveClasses:
       'border-red-200 bg-red-50 text-red-700 hover:bg-red-100',
   },
+  {
+    code: 'R',
+    time: 'Resign',
+    label: 'R',
+    isWorkShift: false,
+    cellClasses: 'bg-purple-50 text-purple-800 font-extrabold',
+    pillActiveClasses: 'border-purple-600 bg-purple-600 text-white shadow-xs',
+    pillInactiveClasses:
+      'border-purple-200 bg-purple-50 text-purple-800 hover:bg-purple-100',
+  },
 ];
 
 export const ALL_SCHEDULE_CODES: readonly ScheduleCodeDef[] = [
@@ -172,16 +182,53 @@ export function isAlfaShiftCode(code?: string): boolean {
   return clean === 'A' || clean === 'ALFA' || clean === 'ALPA' || clean === 'ALPHA';
 }
 
+export function isResignShiftCode(code?: string): boolean {
+  const clean = (code ?? '').trim().toUpperCase();
+  return clean === 'R' || clean === 'RESIGN';
+}
+
 /**
- * Counts Sakit (S), Izin (I), and Alfa (A) automatically from Schedule entries
+ * Returns the NEXT cut-off date (the 26th) strictly after the resign date's active cut-off period.
+ * - Resign on 1..25 of month M  -> Man Power reduces starting 26 month M.
+ * - Resign on 26..31 of month M -> Man Power reduces starting 26 month M+1.
+ */
+export function getNextCutOff26DateISO(resignDateISO: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((resignDateISO ?? '').trim());
+  if (!m) return resignDateISO;
+  let y = Number(m[1]);
+  let mo = Number(m[2]); // 1..12
+  const d = Number(m[3]);
+  if (d >= 26) {
+    mo += 1;
+    if (mo > 12) {
+      mo = 1;
+      y += 1;
+    }
+  }
+  return `${y}-${String(mo).padStart(2, '0')}-26`;
+}
+
+export interface StaffResignRecord {
+  staffKey: string;
+  staffName: string;
+  position?: string;
+  department?: string;
+  resignDate: string; // 'YYYY-MM-DD'
+  effectiveReduceDate: string; // next cut-off 26: 'YYYY-MM-26'
+  reason: string;
+  recordedAt: number;
+}
+
+/**
+ * Counts Sakit (S), Izin (I), Alfa (A), and Resign (R) automatically from Schedule entries
  * across every calendar date in [startISO, endISO].
  */
 export function countScheduleAbsenceInRange(
   outletFilter: string | undefined,
   startISO: string,
   endISO: string,
-): { sakit: number; izin: number; alfa: number } {
-  const totals = { sakit: 0, izin: 0, alfa: 0 };
+): { sakit: number; izin: number; alfa: number; resign: number } {
+  const totals = { sakit: 0, izin: 0, alfa: 0, resign: 0 };
   const sMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startISO.trim());
   const eMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(endISO.trim());
   if (!sMatch || !eMatch) return totals;
@@ -196,24 +243,43 @@ export function countScheduleAbsenceInRange(
   for (const out of outletsToScan) {
     const store = loadManpowerScheduleStore(out);
     const months = store.months;
-    if (!months || typeof months !== 'object') continue;
+    const seenResignKeys = new Set<string>();
 
-    const cur = new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate());
-    while (cur <= endDt) {
-      const mKey = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}`;
-      const dayStr = String(cur.getDate());
-      const monthMap = months[mKey];
-      if (monthMap && typeof monthMap === 'object') {
-        for (const staffMap of Object.values(monthMap)) {
-          if (!staffMap || typeof staffMap !== 'object') continue;
-          const code = staffMap[dayStr];
-          if (!code) continue;
-          if (isSickShiftCode(code)) totals.sakit += 1;
-          else if (isIzinShiftCode(code)) totals.izin += 1;
-          else if (isAlfaShiftCode(code)) totals.alfa += 1;
+    if (months && typeof months === 'object') {
+      const cur = new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate());
+      while (cur <= endDt) {
+        const mKey = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}`;
+        const dayStr = String(cur.getDate());
+        const isoDate = `${mKey}-${String(cur.getDate()).padStart(2, '0')}`;
+        const monthMap = months[mKey];
+        if (monthMap && typeof monthMap === 'object') {
+          for (const [staffKey, staffMap] of Object.entries(monthMap)) {
+            if (!staffMap || typeof staffMap !== 'object') continue;
+            const code = staffMap[dayStr];
+            if (!code) continue;
+            if (isSickShiftCode(code)) totals.sakit += 1;
+            else if (isIzinShiftCode(code)) totals.izin += 1;
+            else if (isAlfaShiftCode(code)) totals.alfa += 1;
+            else if (isResignShiftCode(code)) {
+              totals.resign += 1;
+              seenResignKeys.add(`${staffKey}|${isoDate}`);
+            }
+          }
+        }
+        cur.setDate(cur.getDate() + 1);
+      }
+    }
+
+    if (store.resigns && typeof store.resigns === 'object') {
+      for (const rec of Object.values(store.resigns)) {
+        if (!rec || !rec.resignDate) continue;
+        if (rec.resignDate < startISO || rec.resignDate > endISO) continue;
+        const rk = `${rec.staffKey}|${rec.resignDate}`;
+        if (!seenResignKeys.has(rk)) {
+          totals.resign += 1;
+          seenResignKeys.add(rk);
         }
       }
-      cur.setDate(cur.getDate() + 1);
     }
   }
 
@@ -227,6 +293,7 @@ export interface ScheduleAbsenceDetailItem {
   staffName: string;
   code: string;
   statusLabel: string;
+  reason?: string;
 }
 
 function titleCaseStaffKey(key: string): string {
@@ -243,16 +310,21 @@ function resolveAbsenceStatusLabel(code: string): string {
   if (isSickShiftCode(clean)) return 'Sakit';
   if (isIzinShiftCode(clean)) return 'Izin';
   if (isAlfaShiftCode(clean)) return 'Alfa';
+  if (isResignShiftCode(clean)) return 'Resign';
   if (clean === 'CUTI' || clean === 'CT') return 'Cuti';
   return getScheduleCodeDef(clean)?.time || clean;
 }
 
-/** True for any scheduled non-working status other than OFF (e.g., Sakit, Izin, Alfa, Cuti). */
+/** True for any scheduled non-working status other than OFF (e.g., Sakit, Izin, Alfa, Cuti, Resign). */
 export function isNonOffAbsenceCode(code?: string): boolean {
   const clean = (code ?? '').trim().toUpperCase();
   if (!clean || clean === 'OFF') return false;
   if (isWorkShiftCode(clean)) return false;
-  return Boolean(getScheduleCodeDef(clean)) || isAlfaShiftCode(clean);
+  return (
+    Boolean(getScheduleCodeDef(clean)) ||
+    isAlfaShiftCode(clean) ||
+    isResignShiftCode(clean)
+  );
 }
 
 /**
@@ -279,36 +351,61 @@ export function listScheduleNonOffAbsencesInRange(
   for (const out of outletsToScan) {
     const store = loadManpowerScheduleStore(out);
     const months = store.months;
-    if (!months || typeof months !== 'object') continue;
+    const resignMap = store.resigns ?? {};
+    const seenResignKeys = new Set<string>();
 
-    const cur = new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate());
-    while (cur <= endDt) {
-      const y = cur.getFullYear();
-      const m = String(cur.getMonth() + 1).padStart(2, '0');
-      const dNum = cur.getDate();
-      const dPad = String(dNum).padStart(2, '0');
-      const mKey = `${y}-${m}`;
-      const dayStr = String(dNum);
-      const isoDate = `${mKey}-${dPad}`;
-      const monthMap = months[mKey];
-      if (monthMap && typeof monthMap === 'object') {
-        for (const [staffKey, staffMap] of Object.entries(monthMap)) {
-          if (!staffMap || typeof staffMap !== 'object') continue;
-          const rawCode = staffMap[dayStr];
-          if (!rawCode || !isNonOffAbsenceCode(rawCode)) continue;
-          const cleanCode = rawCode.trim().toUpperCase();
-          const canonicalCode = cleanCode === 'CT' ? 'CUTI' : cleanCode;
-          results.push({
-            date: isoDate,
-            outlet: out,
-            staffKey,
-            staffName: titleCaseStaffKey(staffKey),
-            code: canonicalCode,
-            statusLabel: resolveAbsenceStatusLabel(canonicalCode),
-          });
+    if (months && typeof months === 'object') {
+      const cur = new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate());
+      while (cur <= endDt) {
+        const y = cur.getFullYear();
+        const m = String(cur.getMonth() + 1).padStart(2, '0');
+        const dNum = cur.getDate();
+        const dPad = String(dNum).padStart(2, '0');
+        const mKey = `${y}-${m}`;
+        const dayStr = String(dNum);
+        const isoDate = `${mKey}-${dPad}`;
+        const monthMap = months[mKey];
+        if (monthMap && typeof monthMap === 'object') {
+          for (const [staffKey, staffMap] of Object.entries(monthMap)) {
+            if (!staffMap || typeof staffMap !== 'object') continue;
+            const rawCode = staffMap[dayStr];
+            if (!rawCode || !isNonOffAbsenceCode(rawCode)) continue;
+            const cleanCode = rawCode.trim().toUpperCase();
+            const canonicalCode = cleanCode === 'CT' ? 'CUTI' : cleanCode;
+            const isRes = isResignShiftCode(canonicalCode);
+            const resRec = isRes ? resignMap[staffKey] : undefined;
+            if (isRes) seenResignKeys.add(`${staffKey}|${isoDate}`);
+            results.push({
+              date: isoDate,
+              outlet: out,
+              staffKey,
+              staffName: resRec?.staffName || titleCaseStaffKey(staffKey),
+              code: isRes ? 'R' : canonicalCode,
+              statusLabel: resolveAbsenceStatusLabel(canonicalCode),
+              ...(resRec?.reason ? { reason: resRec.reason } : {}),
+            });
+          }
         }
+        cur.setDate(cur.getDate() + 1);
       }
-      cur.setDate(cur.getDate() + 1);
+    }
+
+    for (const rec of Object.values(resignMap)) {
+      if (!rec || !rec.resignDate) continue;
+      if (rec.resignDate < startISO || rec.resignDate > endISO) continue;
+      const rk = `${rec.staffKey}|${rec.resignDate}`;
+      if (!seenResignKeys.has(rk)) {
+        seenResignKeys.add(rk);
+        results.push({
+          date: rec.resignDate,
+          outlet: out,
+          staffKey: rec.staffKey,
+          staffName: rec.staffName || titleCaseStaffKey(rec.staffKey),
+          code: 'R',
+          statusLabel: 'Resign',
+          ...(rec.reason ? { reason: rec.reason } : {}),
+        });
+      }
     }
   }
 
@@ -323,6 +420,7 @@ export function listScheduleNonOffAbsencesInRange(
 
 export interface ManpowerScheduleStore {
   months: Record<string, Record<string, Record<string, string>>>;
+  resigns?: Record<string, StaffResignRecord>;
   updatedAt: number;
 }
 
@@ -406,11 +504,136 @@ export function loadManpowerScheduleStore(outlet?: string): ManpowerScheduleStor
     return {
       months:
         parsed.months && typeof parsed.months === 'object' ? parsed.months : {},
+      ...(parsed.resigns && typeof parsed.resigns === 'object'
+        ? { resigns: parsed.resigns }
+        : {}),
       updatedAt: Number(parsed.updatedAt) || 0,
     };
   } catch {
     return { months: {}, updatedAt: 0 };
   }
+}
+
+export function getEffectiveResignedStaffKeySet(
+  outlet: string | undefined,
+  refDateISO: string,
+): Set<string> {
+  const result = new Set<string>();
+  const norm = normalizeOutlet(outlet);
+  if (!norm || !refDateISO) return result;
+  const store = loadManpowerScheduleStore(norm);
+  const resigns = store.resigns;
+  if (!resigns || typeof resigns !== 'object') return result;
+  for (const [k, rec] of Object.entries(resigns)) {
+    if (!rec || !rec.effectiveReduceDate) continue;
+    if (rec.effectiveReduceDate <= refDateISO) {
+      result.add(k);
+    }
+  }
+  return result;
+}
+
+export interface OutletStaffResignRecord extends StaffResignRecord {
+  outlet: string;
+}
+
+export function listStaffResignRecords(
+  outletFilter?: string,
+): OutletStaffResignRecord[] {
+  const norm = normalizeOutlet(outletFilter);
+  const outletsToScan: string[] = norm ? [norm] : [...OUTLETS];
+  const outList: OutletStaffResignRecord[] = [];
+  for (const out of outletsToScan) {
+    const store = loadManpowerScheduleStore(out);
+    const resigns = store.resigns;
+    if (!resigns || typeof resigns !== 'object') continue;
+    for (const rec of Object.values(resigns)) {
+      if (!rec || !rec.staffName || !rec.resignDate) continue;
+      outList.push({ ...rec, outlet: out });
+    }
+  }
+  outList.sort((a, b) => b.resignDate.localeCompare(a.resignDate));
+  return outList;
+}
+
+export function recordStaffResign(params: {
+  outlet: string;
+  staffName: string;
+  position?: string;
+  department?: string;
+  resignDate: string; // 'YYYY-MM-DD'
+  reason: string;
+}): void {
+  const norm = normalizeOutlet(params.outlet);
+  const staffKey = makeStaffScheduleKey(params.staffName);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(params.resignDate.trim());
+  if (!norm || !staffKey || !m) return;
+
+  const resignDate = params.resignDate.trim();
+  const monthKey = `${m[1]}-${m[2]}`;
+  const day = Number(m[3]);
+  const store = loadManpowerScheduleStore(norm);
+  const monthMap = { ...(store.months[monthKey] ?? {}) };
+  const staffMap = { ...(monthMap[staffKey] ?? {}) };
+  staffMap[String(day)] = 'R';
+  monthMap[staffKey] = staffMap;
+
+  const nextResigns = { ...(store.resigns ?? {}) };
+  nextResigns[staffKey] = {
+    staffKey,
+    staffName: params.staffName.trim(),
+    ...(params.position ? { position: params.position.trim() } : {}),
+    ...(params.department ? { department: params.department.trim() } : {}),
+    resignDate,
+    effectiveReduceDate: getNextCutOff26DateISO(resignDate),
+    reason: params.reason.trim() || '-',
+    recordedAt: Date.now(),
+  };
+
+  persistManpowerScheduleStore(norm, {
+    ...store,
+    months: {
+      ...store.months,
+      [monthKey]: monthMap,
+    },
+    resigns: nextResigns,
+  });
+}
+
+export function removeStaffResign(outlet: string, staffNameOrKey: string): void {
+  const norm = normalizeOutlet(outlet);
+  const staffKey = makeStaffScheduleKey(staffNameOrKey);
+  if (!norm || !staffKey) return;
+  const store = loadManpowerScheduleStore(norm);
+  const existing = store.resigns?.[staffKey];
+  if (!existing) return;
+
+  const nextResigns = { ...(store.resigns ?? {}) };
+  delete nextResigns[staffKey];
+
+  const nextMonths = { ...store.months };
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(existing.resignDate);
+  if (m) {
+    const monthKey = `${m[1]}-${m[2]}`;
+    const dayStr = String(Number(m[3]));
+    const monthMap = { ...(nextMonths[monthKey] ?? {}) };
+    const staffMap = { ...(monthMap[staffKey] ?? {}) };
+    if (isResignShiftCode(staffMap[dayStr])) {
+      delete staffMap[dayStr];
+      if (Object.keys(staffMap).length > 0) {
+        monthMap[staffKey] = staffMap;
+      } else {
+        delete monthMap[staffKey];
+      }
+      nextMonths[monthKey] = monthMap;
+    }
+  }
+
+  persistManpowerScheduleStore(norm, {
+    ...store,
+    months: nextMonths,
+    resigns: nextResigns,
+  });
 }
 
 function persistManpowerScheduleStore(
@@ -500,6 +723,7 @@ export interface WorkingScheduleWaOutletBlock {
   sickCount?: number;
   izinCount?: number;
   alfaCount?: number;
+  resignCount?: number;
 }
 
 const MONTH_NAME_ID = [
@@ -596,12 +820,14 @@ export function buildWorkingScheduleWaText(params: {
   let sickCount = 0;
   let izinCount = 0;
   let alfaCount = 0;
+  let resignCount = 0;
 
   for (const block of outletBlocks) {
     offCount += block.offCount;
     sickCount += block.sickCount ?? 0;
     izinCount += block.izinCount ?? 0;
     alfaCount += block.alfaCount ?? 0;
+    resignCount += block.resignCount ?? 0;
     for (const s of block.inchargeStaff) {
       if (isCasualPosition(s.role, s.jabatan)) {
         casualCount += 1;
@@ -628,6 +854,9 @@ export function buildWorkingScheduleWaText(params: {
   }
   if (alfaCount > 0) {
     lines.push(`*STAFF ALFA* : ${alfaCount}`);
+  }
+  if (resignCount > 0) {
+    lines.push(`*STAFF RESIGN* : ${resignCount}`);
   }
 
   lines.push(

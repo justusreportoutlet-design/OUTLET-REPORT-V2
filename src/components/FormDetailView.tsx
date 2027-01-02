@@ -41,7 +41,17 @@ import {
   type ReservasiConflict,
 } from './ReservasiFormFields';
 import { SpecialMenuFormFields } from './SpecialMenuFormFields';
-import { WeeklyOvertimeSection } from './WeeklyOvertimeSection';
+import {
+  WeeklyOvertimeSection,
+  loadNonOffAbsenceDetailsInRange,
+} from './WeeklyOvertimeSection';
+import {
+  MANPOWER_SCHEDULE_UPDATED_EVENT,
+  isAlfaShiftCode,
+  isIzinShiftCode,
+  isResignShiftCode,
+  isSickShiftCode,
+} from '../utils/manpowerSchedule';
 import {
   applyAllDailyTargets,
   autoDistributeMtdBudget,
@@ -153,6 +163,17 @@ export function FormDetailView({
   const [reservasiConflictWarning, setReservasiConflictWarning] = useState<
     ReservasiConflict[] | null
   >(null);
+  const [scheduleSyncTick, setScheduleSyncTick] = useState(0);
+
+  useEffect(() => {
+    const bump = () => setScheduleSyncTick((t) => t + 1);
+    window.addEventListener(MANPOWER_SCHEDULE_UPDATED_EVENT, bump);
+    window.addEventListener('manpower-updated', bump);
+    return () => {
+      window.removeEventListener(MANPOWER_SCHEDULE_UPDATED_EVENT, bump);
+      window.removeEventListener('manpower-updated', bump);
+    };
+  }, []);
 
   useEffect(() => {
     if (menu.id === 'mtdBudgetMenu') {
@@ -1320,6 +1341,137 @@ export function FormDetailView({
                       })}
                     </div>
                   )}
+
+                  {menu.id === 'pettyCash' &&
+                    idx === 1 &&
+                    (values[0] ?? '').trim().toLowerCase().includes('casual') &&
+                    (() => {
+                      const casualReasonOptions = [
+                        'Tambahan Man Power',
+                        'Back Up Staff Sakit',
+                        'Back Up Staff Izin',
+                        'Back Up Staff Alfa',
+                        'Back Up Staff Resign',
+                        'Other',
+                      ];
+                      const activeOutlet =
+                        (isEditing
+                          ? outlet || editingRecord?.outlet || lockedOutlet
+                          : isOutletLocked
+                            ? lockedOutlet
+                            : outlet) || '';
+                      const absentToday = date
+                        ? (void scheduleSyncTick,
+                          loadNonOffAbsenceDetailsInRange(activeOutlet, date, date))
+                        : [];
+                      const curText = (values[1] ?? '').trim();
+
+                      return (
+                        <div className="mt-2.5 space-y-2.5 rounded-xl border border-amber-200 bg-amber-50/60 p-3 sm:col-span-2">
+                          <div>
+                            <div className="mb-1.5 text-[10px] font-bold tracking-wider text-amber-900 uppercase">
+                              Pilihan Keterangan Casual
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {casualReasonOptions.map((opt) => {
+                                const isOther = opt === 'Other';
+                                const isSelected = isOther
+                                  ? curText !== '' &&
+                                    !casualReasonOptions
+                                      .filter((o) => o !== 'Other')
+                                      .some((o) =>
+                                        curText.toLowerCase().startsWith(o.toLowerCase()),
+                                      )
+                                  : curText.toLowerCase().startsWith(opt.toLowerCase());
+                                return (
+                                  <button
+                                    key={opt}
+                                    type="button"
+                                    onClick={() => {
+                                      if (isOther) {
+                                        handleFieldChange(1, '');
+                                        document.getElementById(fieldId)?.focus();
+                                      } else {
+                                        handleFieldChange(1, opt);
+                                      }
+                                    }}
+                                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors whitespace-nowrap ${
+                                      isSelected
+                                        ? 'border-amber-600 bg-amber-600 text-white shadow-2xs'
+                                        : 'border-amber-200 bg-white text-amber-900 hover:bg-amber-100'
+                                    }`}
+                                  >
+                                    {opt}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="rounded-lg border border-amber-200/80 bg-white p-2.5">
+                            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1 text-[10px] font-bold tracking-wide text-slate-700 uppercase">
+                              <span>
+                                Staff Tidak Hadir (Selain OFF) Tanggal {date || '-'}
+                              </span>
+                              <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[#1E2A8A]">
+                                {absentToday.length} staff
+                              </span>
+                            </div>
+                            {absentToday.length === 0 ? (
+                              <div className="text-[11px] font-medium text-slate-500">
+                                Tidak ada staff tidak hadir (selain OFF) tercatat di Schedule pada tanggal ini.
+                              </div>
+                            ) : (
+                              <div className="flex flex-wrap gap-1.5">
+                                {absentToday.map((st, sIdx) => {
+                                  const c = st.code.toUpperCase();
+                                  const badgeCls = isSickShiftCode(c)
+                                    ? 'border-fuchsia-200 bg-fuchsia-50 text-fuchsia-800 hover:bg-fuchsia-100'
+                                    : isIzinShiftCode(c)
+                                      ? 'border-yellow-200 bg-yellow-50 text-yellow-800 hover:bg-yellow-100'
+                                      : isAlfaShiftCode(c)
+                                        ? 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+                                        : isResignShiftCode(c)
+                                          ? 'border-purple-200 bg-purple-50 text-purple-800 hover:bg-purple-100'
+                                          : 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200';
+                                  const backupPrefix = isSickShiftCode(c)
+                                    ? 'Back Up Staff Sakit'
+                                    : isIzinShiftCode(c)
+                                      ? 'Back Up Staff Izin'
+                                      : isAlfaShiftCode(c)
+                                        ? 'Back Up Staff Alfa'
+                                        : isResignShiftCode(c)
+                                          ? 'Back Up Staff Resign'
+                                          : 'Tambahan Man Power';
+                                  return (
+                                    <button
+                                      key={`${st.outlet}-${st.staffName}-${st.code}-${sIdx}`}
+                                      type="button"
+                                      onClick={() =>
+                                        handleFieldChange(
+                                          1,
+                                          `${backupPrefix} - ${st.staffName}`,
+                                        )
+                                      }
+                                      title={`Klik untuk isi keterangan back up ${st.staffName}${st.reason ? ` (${st.reason})` : ''}`}
+                                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition-colors ${badgeCls}`}
+                                    >
+                                      <span>{st.staffName}</span>
+                                      <span className="font-normal opacity-80">
+                                        · {st.statusLabel}
+                                        {!isResignShiftCode(c) && c !== 'CUTI'
+                                          ? ` (${c})`
+                                          : ''}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
                 </div>
               );
             })}

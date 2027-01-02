@@ -28,6 +28,7 @@ import {
   countScheduleAbsenceInRange,
   isAlfaShiftCode,
   isIzinShiftCode,
+  isResignShiftCode,
   isSickShiftCode,
   listScheduleNonOffAbsencesInRange,
 } from '../utils/manpowerSchedule';
@@ -342,7 +343,7 @@ export function loadCrewAbsenceInRange(
   endISO: string,
 ): CrewAbsenceCounts {
   const fromSchedule = countScheduleAbsenceInRange(outletFilter, startISO, endISO);
-  let resign = 0;
+  let legacyResign = 0;
   try {
     const subs = loadAllSubmissions();
     for (const r of subs) {
@@ -350,7 +351,7 @@ export function loadCrewAbsenceInRange(
       if (!r.date || r.date < startISO || r.date > endISO) continue;
       if (!matchesOutletFilter(r.outlet, outletFilter)) continue;
       const status = (r.vals?.[2] ?? '').trim().toLowerCase();
-      if (status.includes('resign')) resign += 1;
+      if (status.includes('resign')) legacyResign += 1;
     }
   } catch {
     // Ignore storage read errors
@@ -359,7 +360,7 @@ export function loadCrewAbsenceInRange(
     sakit: fromSchedule.sakit,
     izin: fromSchedule.izin,
     alfa: fromSchedule.alfa,
-    resign,
+    resign: fromSchedule.resign + legacyResign,
   };
 }
 
@@ -383,6 +384,7 @@ export interface EnrichedAbsenceDetail {
   position: string;
   code: string;
   statusLabel: string;
+  reason?: string;
 }
 
 const WEEKDAY_ID = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
@@ -442,6 +444,7 @@ export function loadNonOffAbsenceDetailsInRange(
       position: meta?.position || '-',
       code: item.code,
       statusLabel: item.statusLabel,
+      ...(item.reason ? { reason: item.reason } : {}),
     };
   });
 
@@ -481,7 +484,7 @@ function getAbsenceBadgeClasses(code: string): string {
   if (isSickShiftCode(c)) return 'border-fuchsia-200 bg-fuchsia-50 text-fuchsia-800';
   if (isIzinShiftCode(c)) return 'border-yellow-200 bg-yellow-50 text-yellow-800';
   if (isAlfaShiftCode(c)) return 'border-red-200 bg-red-50 text-red-700';
-  if (c === 'RESIGN') return 'border-purple-200 bg-purple-50 text-purple-800';
+  if (isResignShiftCode(c)) return 'border-purple-200 bg-purple-50 text-purple-800';
   return 'border-slate-300 bg-slate-100 text-slate-700';
 }
 
@@ -515,7 +518,7 @@ export function AbsenceDateRecapPanel({
     if (isSickShiftCode(c)) sakit += 1;
     else if (isIzinShiftCode(c)) izin += 1;
     else if (isAlfaShiftCode(c)) alfa += 1;
-    else if (c === 'RESIGN') resign += 1;
+    else if (isResignShiftCode(c)) resign += 1;
     else cuti += 1;
 
     const list = grouped.get(item.date) ?? [];
@@ -593,13 +596,20 @@ export function AbsenceDateRecapPanel({
                       {entry.outlet || '-'}
                     </td>
                   )}
-                  <td className="px-2.5 py-1.5 text-slate-600">{entry.position}</td>
+                  <td className="px-2.5 py-1.5 text-slate-600">
+                    <div>{entry.position}</div>
+                    {entry.reason && (
+                      <div className="text-[10px] font-medium text-purple-700">
+                        Alasan: {entry.reason}
+                      </div>
+                    )}
+                  </td>
                   <td className="px-2.5 py-1.5 text-center whitespace-nowrap">
                     <span
                       className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${getAbsenceBadgeClasses(entry.code)}`}
                     >
                       {entry.statusLabel}
-                      {entry.code !== 'RESIGN' && entry.code !== 'CUTI'
+                      {!isResignShiftCode(entry.code) && entry.code !== 'CUTI'
                         ? ` (${entry.code})`
                         : ''}
                     </span>
@@ -923,7 +933,7 @@ export function WeeklyOvertimeSection({
     loadOvertimeData(outlet, buildDateFromPeriodKey(todayPeriodKey)),
   );
   const [staffCounts, setStaffCounts] = useState<{ regular: number; casual: number }>(() =>
-    getManpowerRegularVsCasualCounts(outlet),
+    getManpowerRegularVsCasualCounts(outlet, cutOffMeta.endISO),
   );
   const totalStaff = staffCounts.regular;
 
@@ -942,8 +952,8 @@ export function WeeklyOvertimeSection({
 
   useEffect(() => {
     setData(loadOvertimeData(outlet, selectedRefDate));
-    setStaffCounts(getManpowerRegularVsCasualCounts(outlet));
-  }, [outlet, selectedRefDate]);
+    setStaffCounts(getManpowerRegularVsCasualCounts(outlet, cutOffMeta.endISO));
+  }, [outlet, selectedRefDate, cutOffMeta.endISO]);
 
   useEffect(() => {
     const syncOvertime = () => {
@@ -951,10 +961,11 @@ export function WeeklyOvertimeSection({
       setExternalSyncTick((t) => t + 1);
     };
     const syncManpower = () => {
-      setStaffCounts(getManpowerRegularVsCasualCounts(outlet));
+      setStaffCounts(getManpowerRegularVsCasualCounts(outlet, cutOffMeta.endISO));
       setExternalSyncTick((t) => t + 1);
     };
     const syncSchedule = () => {
+      setStaffCounts(getManpowerRegularVsCasualCounts(outlet, cutOffMeta.endISO));
       setExternalSyncTick((t) => t + 1);
     };
     window.addEventListener('overtime-updated', syncOvertime);
@@ -971,7 +982,7 @@ export function WeeklyOvertimeSection({
       window.removeEventListener('storage', syncOvertime);
       window.removeEventListener('storage', syncManpower);
     };
-  }, [outlet, selectedRefDate]);
+  }, [outlet, selectedRefDate, cutOffMeta.endISO]);
 
   const showStatus = (msg: string) => {
     setStatusMessage(msg);
