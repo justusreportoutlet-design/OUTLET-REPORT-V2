@@ -14,6 +14,10 @@ import {
   CLOUD_DATA_UPDATED_EVENT,
   syncLocalArrayStoreToCloud,
 } from '../utils/cloudSync';
+import {
+  getGlobalPattyCashPercent,
+  getOutletBudgetSummary,
+} from '../utils/mtdBudgetPeriod';
 
 type PettyCashColKey =
   | 'commodity'
@@ -76,6 +80,32 @@ function fmtCurrencyDash(n: number): string {
   return n > 0 ? `Rp ${Math.round(n).toLocaleString('id-ID')}` : '-';
 }
 
+function fmtPercentDash(expense: number, revenue: number): string {
+  if (revenue <= 0) return '-';
+  if (expense <= 0) return '0,00%';
+  const pct = (expense / revenue) * 100;
+  return `${pct.toLocaleString('id-ID', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}%`;
+}
+
+function getUsagePercentClass(
+  expense: number,
+  revenue: number,
+  targetPercent: number | null,
+): string {
+  if (revenue <= 0) return 'text-slate-400';
+  if (expense <= 0) return 'text-emerald-400';
+  const pct = (expense / revenue) * 100;
+  if (targetPercent !== null && targetPercent > 0) {
+    if (pct <= targetPercent) return 'text-emerald-400';
+    if (pct <= targetPercent * 1.2) return 'text-amber-300';
+    return 'text-rose-400';
+  }
+  return 'text-sky-300';
+}
+
 interface PettyCashDailyTableBoxProps {
   allRecords: SubmissionRecord[];
   outletFilter: string;
@@ -126,9 +156,10 @@ export function PettyCashDailyTableBox({
   }, [dataVersion]);
 
   const tableData = useMemo(() => {
-    // Map v2_data pettyCash & thirdParty records by date -> category & submitters
+    // Map v2_data pettyCash, thirdParty & dailyRevenue records by date
     const formMap = new Map<string, Record<PettyCashColKey, number>>();
     const formUsersMap = new Map<string, Set<string>>();
+    const revenueMap = new Map<string, number>();
     const ensureDateBucket = (dt: string) => {
       let bucket = formMap.get(dt);
       if (!bucket) {
@@ -170,6 +201,15 @@ export function PettyCashDailyTableBox({
           const set = formUsersMap.get(r.date) ?? new Set<string>();
           set.add(r.submittedByName.trim());
           formUsersMap.set(r.date, set);
+        }
+      } else if (r.menu === 'dailyRevenue') {
+        const vals = r.vals ?? [];
+        const lunchRev = parseNumericInput(vals[1]);
+        const dinnerRev = parseNumericInput(vals[4]);
+        const closingRev = parseNumericInput(vals[11]);
+        const rev = closingRev > 0 ? closingRev : lunchRev + dinnerRev;
+        if (rev > 0) {
+          revenueMap.set(r.date, (revenueMap.get(r.date) ?? 0) + rev);
         }
       }
     }
@@ -218,6 +258,10 @@ export function PettyCashDailyTableBox({
       thirdParty: 0,
     };
     let grand = 0;
+    let totalRevenue = 0;
+    const targetPercent = outletFilter
+      ? getOutletBudgetSummary(outletFilter, refDate).pattyCashPercent
+      : getGlobalPattyCashPercent(refDate);
 
     const rows = dateList.map((dateStr) => {
       const dt = new Date(`${dateStr}T00:00:00`);
@@ -258,7 +302,9 @@ export function PettyCashDailyTableBox({
         }
       }
 
+      const revenue = revenueMap.get(dateStr) ?? 0;
       grand += rowTotal;
+      totalRevenue += revenue;
       return {
         date: dateStr,
         hari,
@@ -268,6 +314,8 @@ export function PettyCashDailyTableBox({
         manualVals,
         formVals,
         rowTotal,
+        revenue,
+        usagePct: revenue > 0 ? (rowTotal / revenue) * 100 : null,
         userLabel: users.size > 0 ? Array.from(users).join(', ') : '-',
       };
     });
@@ -279,14 +327,16 @@ export function PettyCashDailyTableBox({
         wkCols[col.key] = wkRows.reduce((s, r) => s + r.vals[col.key], 0);
       }
       const wkTotal = wkRows.reduce((s, r) => s + r.rowTotal, 0);
+      const wkRevenue = wkRows.reduce((s, r) => s + r.revenue, 0);
       return {
         ...wk,
         cols: wkCols,
         total: wkTotal,
+        revenue: wkRevenue,
       };
     });
 
-    return { rows, tots, grand, weekBuckets };
+    return { rows, tots, grand, totalRevenue, targetPercent, weekBuckets };
   }, [
     allRecords,
     outletFilter,
@@ -417,7 +467,7 @@ export function PettyCashDailyTableBox({
             REKAP PATTY CASH MINGGUAN (WEEK 1 – WEEK 4)
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] border-collapse text-center text-[11px] text-[#cbd5e1]">
+            <table className="w-full min-w-[1120px] border-collapse text-center text-[11px] text-[#cbd5e1]">
               <thead>
                 <tr className="bg-[#1e293b] font-bold text-white">
                   <th className="px-2.5 py-2 text-left whitespace-nowrap">MINGGU</th>
@@ -427,6 +477,8 @@ export function PettyCashDailyTableBox({
                     </th>
                   ))}
                   <th className="px-2.5 py-2 whitespace-nowrap">TOTAL</th>
+                  <th className="px-2.5 py-2 whitespace-nowrap">REVENUE</th>
+                  <th className="px-2.5 py-2 whitespace-nowrap">% PERFOMANCE PENGGUNAAN</th>
                 </tr>
               </thead>
               <tbody className="font-mono tabular-nums">
@@ -446,6 +498,18 @@ export function PettyCashDailyTableBox({
                     <td className="px-2.5 py-2 font-extrabold text-[#fbbf24] whitespace-nowrap">
                       {fmtCurrencyDash(wk.total)}
                     </td>
+                    <td className="px-2.5 py-2 font-bold text-sky-300 whitespace-nowrap">
+                      {fmtCurrencyDash(wk.revenue)}
+                    </td>
+                    <td
+                      className={`px-2.5 py-2 font-bold whitespace-nowrap ${getUsagePercentClass(
+                        wk.total,
+                        wk.revenue,
+                        tableData.targetPercent,
+                      )}`}
+                    >
+                      {fmtPercentDash(wk.total, wk.revenue)}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -454,7 +518,7 @@ export function PettyCashDailyTableBox({
         </div>
       )}
 
-      <div className="border-b border-slate-800 bg-[#0b1222] px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-[#0b1222] px-3.5 py-2.5">
         <div className="text-[11px] font-extrabold tracking-wide text-[#fbbf24] uppercase">
           {period === 'harian'
             ? `REKAP PATTY CASH HARIAN (TGL 1 s/d ${todayDay} ${refDate.toLocaleString('id-ID', { month: 'short' }).toUpperCase()} ${year})`
@@ -465,10 +529,22 @@ export function PettyCashDailyTableBox({
                 : `REKAP PATTY CASH BULANAN (${refDate.toLocaleString('id-ID', { month: 'long', year: 'numeric' }).toUpperCase()})`}
           {outletFilter ? ` · ${outletFilter}` : ''}
         </div>
+        {tableData.targetPercent !== null && (
+          <div className="rounded-md border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[10px] font-bold text-slate-200">
+            Target Budget:{' '}
+            <span className="font-mono text-emerald-400">
+              {tableData.targetPercent.toLocaleString('id-ID', {
+                maximumFractionDigits: 2,
+              })}
+              %
+            </span>{' '}
+            Revenue
+          </div>
+        )}
       </div>
 
       <div className="max-h-[600px] overflow-auto">
-        <table className="w-full min-w-[1040px] border-collapse text-center text-[11px] text-[#cbd5e1]">
+        <table className="w-full min-w-[1260px] border-collapse text-center text-[11px] text-[#cbd5e1]">
           <thead className="sticky top-0 z-10">
             <tr className="bg-[#dc2626] font-extrabold text-white">
               <th className="px-2.5 py-2.5 text-left whitespace-nowrap">
@@ -481,6 +557,10 @@ export function PettyCashDailyTableBox({
                 </th>
               ))}
               <th className="px-2.5 py-2.5 whitespace-nowrap">TOTAL</th>
+              <th className="px-2.5 py-2.5 whitespace-nowrap">REVENUE</th>
+              <th className="px-2.5 py-2.5 whitespace-nowrap">
+                % PERFOMANCE PENGGUNAAN
+              </th>
               <th className="px-2.5 py-2.5 text-left whitespace-nowrap">DIINPUT OLEH</th>
             </tr>
           </thead>
@@ -532,6 +612,27 @@ export function PettyCashDailyTableBox({
                 <td className="px-2.5 py-2 font-extrabold text-[#fbbf24] whitespace-nowrap">
                   {fmtCurrencyDash(row.rowTotal)}
                 </td>
+                <td className="px-2.5 py-2 font-bold text-sky-300 whitespace-nowrap">
+                  {fmtCurrencyDash(row.revenue)}
+                </td>
+                <td
+                  title={
+                    row.revenue > 0
+                      ? `${fmtCurrencyDash(row.rowTotal)} / ${fmtCurrencyDash(row.revenue)}${
+                          tableData.targetPercent !== null
+                            ? ` (Target: ${tableData.targetPercent.toLocaleString('id-ID', { maximumFractionDigits: 2 })}%)`
+                            : ''
+                        }`
+                      : 'Belum ada data revenue pada tanggal ini'
+                  }
+                  className={`px-2.5 py-2 font-bold whitespace-nowrap ${getUsagePercentClass(
+                    row.rowTotal,
+                    row.revenue,
+                    tableData.targetPercent,
+                  )}`}
+                >
+                  {fmtPercentDash(row.rowTotal, row.revenue)}
+                </td>
                 <td className="px-2.5 py-2 text-left font-sans text-slate-300 whitespace-nowrap">
                   {row.userLabel}
                 </td>
@@ -555,6 +656,24 @@ export function PettyCashDailyTableBox({
               ))}
               <td className="px-2.5 py-2.5 whitespace-nowrap">
                 {fmtCurrencyDash(tableData.grand)}
+              </td>
+              <td className="px-2.5 py-2.5 whitespace-nowrap">
+                {fmtCurrencyDash(tableData.totalRevenue)}
+              </td>
+              <td className="px-2.5 py-2.5 whitespace-nowrap">
+                <span
+                  className={`inline-block rounded px-1.5 py-0.5 font-extrabold ${
+                    tableData.totalRevenue > 0
+                      ? `bg-[#0f172a]/85 ${getUsagePercentClass(
+                          tableData.grand,
+                          tableData.totalRevenue,
+                          tableData.targetPercent,
+                        )}`
+                      : 'text-white/80'
+                  }`}
+                >
+                  {fmtPercentDash(tableData.grand, tableData.totalRevenue)}
+                </span>
               </td>
               <td className="px-2.5 py-2.5" />
             </tr>
