@@ -78,6 +78,7 @@ import {
   formatTableVisitDateID,
   getTableVisitJenisDisplayLabel,
   loadManagerTableVisitItemsForOutlets,
+  type ManagerTableVisitItem,
 } from './managerTableVisit';
 
 export interface PdfExportContext {
@@ -1652,11 +1653,12 @@ function appendMenuSection(
     const complaintCount = items.filter((it) => it.jenis === 'Complaint').length;
     const masukanCount = items.filter((it) => it.jenis === 'Masukan').length;
     const commentCount = items.filter((it) => it.jenis === 'Comment').length;
+    const validatedCount = items.filter((it) => Boolean(it.validated)).length;
 
     addSectionHeading(
       state,
       `MANAGER TABLE VISIT — ${ctx.outletFilter || 'Semua Outlet'}`,
-      `Total ${items.length} Visit (Bad Comment: ${complaintCount} · Masukan: ${masukanCount} · Good Comment: ${commentCount})`,
+      `Total ${items.length} Visit (Bad: ${complaintCount} · Masukan: ${masukanCount} · Good: ${commentCount} · Tervalidasi: ${validatedCount})`,
     );
 
     if (items.length === 0) {
@@ -2295,6 +2297,180 @@ export function downloadMenuReportPdf(ctx: PdfExportContext): void {
     const menuSlug = slugifyFilePart(ctx.menu.label);
     state.doc.save(`Laporan-${menuSlug}-${outletSlug}-${todayISO}.pdf`);
   }
+}
+
+export interface ManagerTableVisitDashboardPdfParams {
+  items: ManagerTableVisitItem[];
+  outletLabel: string;
+  dateLabel: string;
+  kategoriLabel?: string;
+  todayISO: string;
+  summary?: {
+    total: number;
+    validated: number;
+    draft: number;
+    complaint: number;
+    masukan: number;
+    comment: number;
+  };
+}
+
+export function downloadManagerTableVisitPdf(
+  params: ManagerTableVisitDashboardPdfParams,
+): void {
+  const { items, outletLabel, dateLabel, kategoriLabel, todayISO } = params;
+  const kategoriSuffix =
+    kategoriLabel && kategoriLabel !== 'Semua' ? `  |  Kategori: ${kategoriLabel}` : '';
+  const subtitle = `Outlet: ${outletLabel}  |  Periode: ${dateLabel}${kategoriSuffix}`;
+
+  const state = createPdfDoc('LAPORAN MANAGER TABLE VISIT', subtitle);
+  const doc = state.doc;
+  if (!doc) return;
+
+  const total = params.summary?.total ?? items.length;
+  const validated =
+    params.summary?.validated ?? items.filter((it) => Boolean(it.validated)).length;
+  const draft = params.summary?.draft ?? Math.max(0, total - validated);
+  const complaint =
+    params.summary?.complaint ?? items.filter((it) => it.jenis === 'Complaint').length;
+  const masukan =
+    params.summary?.masukan ?? items.filter((it) => it.jenis === 'Masukan').length;
+  const comment =
+    params.summary?.comment ?? items.filter((it) => it.jenis === 'Comment').length;
+
+  // Render 4 compact KPI summary cards matching the dashboard
+  const contentWidth = state.pageWidth - state.marginX * 2;
+  const gap = 4;
+  const cardWidth = (contentWidth - gap * 3) / 4;
+  const cardHeight = 16;
+  const cards: Array<{
+    title: string;
+    value: string;
+    sub: string;
+    bg: [number, number, number];
+    border: [number, number, number];
+    accent: [number, number, number];
+  }> = [
+    {
+      title: 'TOTAL VISIT',
+      value: String(total),
+      sub: `${validated} Tervalidasi · ${draft} Draft`,
+      bg: [238, 242, 255],
+      border: [199, 210, 254],
+      accent: [30, 42, 138],
+    },
+    {
+      title: 'BAD COMMENT',
+      value: String(complaint),
+      sub: 'Perlu Action Plan',
+      bg: [255, 241, 242],
+      border: [254, 205, 211],
+      accent: [190, 18, 60],
+    },
+    {
+      title: 'MASUKAN',
+      value: String(masukan),
+      sub: 'Saran perbaikan',
+      bg: [255, 251, 235],
+      border: [253, 230, 138],
+      accent: [180, 83, 9],
+    },
+    {
+      title: 'GOOD COMMENT',
+      value: String(comment),
+      sub: 'Apresiasi tamu',
+      bg: [240, 249, 255],
+      border: [186, 230, 253],
+      accent: [3, 105, 161],
+    },
+  ];
+
+  cards.forEach((card, idx) => {
+    const x = state.marginX + idx * (cardWidth + gap);
+    doc.setFillColor(card.bg[0], card.bg[1], card.bg[2]);
+    doc.setDrawColor(card.border[0], card.border[1], card.border[2]);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(x, state.y, cardWidth, cardHeight, 2, 2, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.setTextColor(card.accent[0], card.accent[1], card.accent[2]);
+    doc.text(card.title, x + 3, state.y + 4.3);
+
+    doc.setFontSize(12);
+    doc.text(card.value, x + 3, state.y + 10.2);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.5);
+    doc.setTextColor(71, 85, 105);
+    doc.text(card.sub, x + 3, state.y + 14.1);
+  });
+
+  state.y += cardHeight + 5;
+
+  const metaNote =
+    kategoriLabel && kategoriLabel !== 'Semua'
+      ? `Menampilkan ${items.length} data (Filter: ${kategoriLabel})`
+      : `Menampilkan ${items.length} data`;
+  addSectionHeading(state, `DETAIL MANAGER TABLE VISIT — ${outletLabel}`, metaNote);
+
+  if (items.length === 0) {
+    addSummaryLine(state, 'Belum ada data Manager Table Visit pada filter ini.');
+  } else {
+    renderAutoTable(
+      state,
+      [
+        [
+          'No',
+          'Tanggal Kunjungan',
+          'Jam Order',
+          'Outlet',
+          'Nomor Table',
+          'Nama Staff (Leader)',
+          'Staff Order',
+          'Kategori',
+          'Hasil Visit',
+          'Action Plan',
+          'Status Tamu',
+          'PIC',
+          'Validasi',
+        ],
+      ],
+      items.map((it, idx) => [
+        idx + 1,
+        formatTableVisitDateID(it.tanggal),
+        it.waktu || '-',
+        it.outlet || '-',
+        it.nomorTable || '-',
+        it.handleBy || '-',
+        it.staffOrder || '-',
+        getTableVisitJenisDisplayLabel(it.jenis),
+        it.detailKeluhan || '-',
+        it.actionPlan || '-',
+        it.statusTamu || '-',
+        it.picLeader || '-',
+        it.validated ? 'Tervalidasi' : 'Draft',
+      ]),
+      {
+        fontSize: 7.2,
+        cellPadding: 1.8,
+        columnStyles: {
+          0: { halign: 'center', cellWidth: 8 },
+          2: { halign: 'center', cellWidth: 14 },
+          4: { halign: 'center', cellWidth: 16 },
+          7: { halign: 'center', cellWidth: 20 },
+          10: { halign: 'center', cellWidth: 19 },
+          12: { halign: 'center', cellWidth: 18 },
+        },
+      },
+    );
+  }
+
+  finalizeFooters(doc, 'OUTLET REPORT V2 · Manager Table Visit');
+  const outletSlug = slugifyFilePart(outletLabel);
+  const katSlug =
+    kategoriLabel && kategoriLabel !== 'Semua' ? `-${slugifyFilePart(kategoriLabel)}` : '';
+  doc.save(`Laporan-Manager-Table-Visit-${outletSlug}${katSlug}-${todayISO}.pdf`);
 }
 
 export function downloadMenuReportHtml(ctx: PdfExportContext): void {

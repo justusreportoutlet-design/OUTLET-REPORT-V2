@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  FileDown,
   FileText,
   MessageSquare,
 } from 'lucide-react';
@@ -28,6 +29,7 @@ import {
   type TableVisitJenis,
 } from '../utils/managerTableVisit';
 import { copyPlainTextSyncOrAsync } from '../utils/reservasiImageExport';
+import { downloadManagerTableVisitPdf } from '../utils/pdfReport';
 
 interface DashboardManagerTableVisitSectionProps {
   selectedOutlet: string;
@@ -120,6 +122,26 @@ export function DashboardManagerTableVisitSection({
     window.setTimeout(() => setCopiedWa(false), 2200);
   };
 
+  const handleDownloadPdf = () => {
+    if (visitData.filtered.length === 0) return;
+    downloadManagerTableVisitPdf({
+      items: visitData.filtered,
+      outletLabel,
+      dateLabel,
+      kategoriLabel:
+        jenisFilter === 'ALL' ? 'Semua' : getTableVisitJenisDisplayLabel(jenisFilter),
+      todayISO,
+      summary: {
+        total: visitData.inPeriod.length,
+        validated: visitData.validated,
+        draft: visitData.draft,
+        complaint: visitData.complaint,
+        masukan: visitData.masukan,
+        comment: visitData.comment,
+      },
+    });
+  };
+
   return (
     <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-xs sm:p-5">
       {/* Header */}
@@ -169,6 +191,15 @@ export function DashboardManagerTableVisitSection({
           >
             {copiedWa ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
             {copiedWa ? 'WA Tersalin' : 'Copy WA'}
+          </button>
+          <button
+            type="button"
+            disabled={visitData.filtered.length === 0}
+            onClick={handleDownloadPdf}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11px] font-extrabold text-rose-700 transition-colors hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
+          >
+            <FileDown className="h-3.5 w-3.5" />
+            Laporan PDF
           </button>
           <button
             type="button"
