@@ -18,6 +18,13 @@ interface SpecialMenuFormFieldsProps {
   onBatchChange: (updates: Record<number, string>) => void;
 }
 
+const TAX_SERVICE_RATE = 0.155;
+const TAX_SERVICE_MULTIPLIER = 1 + TAX_SERVICE_RATE;
+
+function calcPriceWithTaxService(basePrice: number): number {
+  return Math.max(0, Math.round(basePrice * TAX_SERVICE_MULTIPLIER));
+}
+
 export function SpecialMenuFormFields({
   menuId,
   outlet,
@@ -125,7 +132,7 @@ export function SpecialMenuFormFields({
     if (found) {
       onBatchChange({
         1: found.name,
-        2: String(Math.max(0, Math.round(found.price))),
+        2: String(calcPriceWithTaxService(found.price)),
       });
     } else {
       onChange(1, selectedName);
@@ -134,10 +141,23 @@ export function SpecialMenuFormFields({
 
   const handleResyncPrice = () => {
     if (!matchedMenuItem) return;
-    onChange(2, String(Math.max(0, Math.round(matchedMenuItem.price))));
+    onChange(2, String(calcPriceWithTaxService(matchedMenuItem.price)));
+  };
+
+  const handleApplyTaxToCurrent = () => {
+    const base = parseNumericInput(currentPriceRaw);
+    if (base <= 0) return;
+    onChange(2, String(calcPriceWithTaxService(base)));
   };
 
   const parsedPricePreview = parseNumericInput(currentPriceRaw);
+  const matchedBasePrice = matchedMenuItem
+    ? Math.max(0, Math.round(matchedMenuItem.price))
+    : 0;
+  const matchedTotalWithTax = matchedMenuItem
+    ? calcPriceWithTaxService(matchedBasePrice)
+    : 0;
+  const matchedTaxServiceAmount = matchedTotalWithTax - matchedBasePrice;
 
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -321,7 +341,7 @@ export function SpecialMenuFormFields({
                 <optgroup key={group.category} label={group.category}>
                   {group.items.map((item) => (
                     <option key={item.id} value={item.name}>
-                      {item.name}
+                      {item.name} — {formatRupiah(calcPriceWithTaxService(item.price))}
                     </option>
                   ))}
                 </optgroup>
@@ -329,14 +349,14 @@ export function SpecialMenuFormFields({
             </select>
             {matchedMenuItem && (
               <p className="text-[10px] font-semibold text-emerald-700">
-                Kategori: {matchedMenuItem.category}
+                Kategori: {matchedMenuItem.category} · Incl. Tax &amp; Service 15,5%
               </p>
             )}
           </div>
         )}
       </div>
 
-      {/* 2. Harga (Otomatis dari Menu List) */}
+      {/* 2. Harga (Otomatis dari Menu List + Tax & Service 15,5%) */}
       <div>
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <label
@@ -345,20 +365,30 @@ export function SpecialMenuFormFields({
           >
             Harga{' '}
             <span className="font-normal text-slate-400">
-              (Otomatis dari Menu List)
+              (Incl. Tax &amp; Service 15,5%)
             </span>
           </label>
-          {matchedMenuItem &&
-            parseNumericInput(currentPriceRaw) !== matchedMenuItem.price && (
+          {matchedMenuItem && parsedPricePreview !== matchedTotalWithTax ? (
+            <button
+              type="button"
+              onClick={handleResyncPrice}
+              className="inline-flex items-center gap-1 text-[10px] font-bold text-[#3B5BDB] hover:underline"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Ikuti harga +15,5%
+            </button>
+          ) : (
+            !matchedMenuItem &&
+            parsedPricePreview > 0 && (
               <button
                 type="button"
-                onClick={handleResyncPrice}
-                className="inline-flex items-center gap-1 text-[10px] font-bold text-[#3B5BDB] hover:underline"
+                onClick={handleApplyTaxToCurrent}
+                className="text-[10px] font-bold text-[#3B5BDB] hover:underline"
               >
-                <RefreshCw className="h-3 w-3" />
-                Ikuti harga Menu List
+                +15,5% Tax &amp; Service
               </button>
-            )}
+            )
+          )}
         </div>
         <input
           id={`field-${menuId}-2`}
@@ -370,9 +400,17 @@ export function SpecialMenuFormFields({
           className="min-h-[46px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-4 py-3 font-mono text-sm font-bold text-slate-900 tabular-nums placeholder-slate-400 transition-colors focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
         />
         {parsedPricePreview > 0 && (
-          <p className="mt-1 font-mono text-[11px] font-bold text-[#1E2A8A] tabular-nums">
-            {formatRupiah(parsedPricePreview)}
-          </p>
+          <div className="mt-1 space-y-0.5">
+            <p className="font-mono text-[11px] font-bold text-[#1E2A8A] tabular-nums">
+              {formatRupiah(parsedPricePreview)}
+            </p>
+            {matchedMenuItem && (
+              <p className="font-mono text-[10px] font-medium text-slate-500 tabular-nums">
+                Harga Menu {formatRupiah(matchedBasePrice)} + Tax &amp; Service 15,5% (
+                {formatRupiah(matchedTaxServiceAmount)}) = {formatRupiah(matchedTotalWithTax)}
+              </p>
+            )}
+          </div>
         )}
       </div>
 
