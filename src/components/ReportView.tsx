@@ -93,6 +93,7 @@ import { MenuStrategiSection } from './MenuStrategiSection';
 import { MenuProjectionSection } from './MenuProjectionSection';
 import { ManagerTableVisitSection } from './ManagerTableVisitSection';
 import { GuestComplaintReportSection } from './GuestComplaintReportSection';
+import { OperationalIssueSection } from './OperationalIssueSection';
 import { PettyCashDailyTableBox } from './PettyCashDailyTableBox';
 import { CompetencyTestSection } from './CompetencyTestSection';
 import { QualityAssuranceSection } from './QualityAssuranceSection';
@@ -403,6 +404,7 @@ export function ReportView({
   const isListAsset = menu.id === 'listAsset';
   const isCompetencyTest = menu.id === 'competencyTest';
   const isManagerTableVisit = menu.id === 'managerTableVisit';
+  const isOperationalIssue = menu.id === 'operationalIssue';
   const isGuestComplaintReport = menu.id === 'guestComplaintReport';
   const isReservasi = menu.id === 'reservasi';
 
@@ -2574,6 +2576,7 @@ export function ReportView({
       isListAsset ||
       isCompetencyTest ||
       isManagerTableVisit ||
+      isOperationalIssue ||
       isGuestComplaintReport ||
       isMtdBudgetMenu ||
       isReservasi
@@ -2792,6 +2795,7 @@ export function ReportView({
     isListAsset,
     isCompetencyTest,
     isManagerTableVisit,
+    isOperationalIssue,
     isGuestComplaintReport,
     isMtdBudgetMenu,
     isReservasi,
@@ -5840,6 +5844,19 @@ export function ReportView({
           </div>
         )}
 
+        {isOperationalIssue && (
+          <div className="mb-5">
+            <OperationalIssueSection
+              outlet={outletFilter}
+              date={dateFilter}
+              mode="report"
+              editable={Boolean(!lockedOutlet || !outletFilter || outletFilter === lockedOutlet)}
+              dateRange={dateRange}
+              onDataChange={onDataChange}
+            />
+          </div>
+        )}
+
         {isGuestComplaintReport && (
           <div className="mb-5">
             <GuestComplaintReportSection
@@ -6773,6 +6790,7 @@ export function ReportView({
           isListAsset ||
           isCompetencyTest ||
           isManagerTableVisit ||
+          isOperationalIssue ||
           isGuestComplaintReport ||
           isMtdBudgetMenu ? (
           filteredRecords.length > 0 ? (

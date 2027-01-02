@@ -31,6 +31,7 @@ import { MenuStrategiSection } from './MenuStrategiSection';
 import { MenuProjectionSection } from './MenuProjectionSection';
 import { ManagerTableVisitSection } from './ManagerTableVisitSection';
 import { GuestComplaintReportSection } from './GuestComplaintReportSection';
+import { OperationalIssueSection } from './OperationalIssueSection';
 import { MtdBudgetMenuFields } from './MtdBudgetMenuFields';
 import { QualityAssuranceSection } from './QualityAssuranceSection';
 import { CompetencyTestSection } from './CompetencyTestSection';
@@ -868,6 +869,14 @@ export function FormDetailView({
           editable
           onDataChange={onDataChange}
         />
+      ) : menu.id === 'operationalIssue' ? (
+        <OperationalIssueSection
+          outlet={isOutletLocked ? lockedOutlet : outlet || lockedOutlet}
+          date={date}
+          mode="input"
+          editable
+          onDataChange={onDataChange}
+        />
       ) : (
       <form
         onSubmit={handleSubmit}
@@ -959,6 +968,7 @@ export function FormDetailView({
             menu.id === 'listAsset' ||
             menu.id === 'competencyTest' ||
             menu.id === 'managerTableVisit' ||
+            menu.id === 'operationalIssue' ||
             menu.id === 'guestComplaintReport'
               ? ''
               : 'sm:grid-cols-2'
@@ -1042,6 +1052,7 @@ export function FormDetailView({
             menu.id !== 'listAsset' &&
             menu.id !== 'competencyTest' &&
             menu.id !== 'managerTableVisit' &&
+            menu.id !== 'operationalIssue' &&
             menu.id !== 'guestComplaintReport' && (
             <div>
               <label
@@ -1227,6 +1238,14 @@ export function FormDetailView({
           />
         ) : menu.id === 'managerTableVisit' ? (
           <ManagerTableVisitSection
+            outlet={outlet || lockedOutlet}
+            date={date}
+            mode="input"
+            editable
+            onDataChange={onDataChange}
+          />
+        ) : menu.id === 'operationalIssue' ? (
+          <OperationalIssueSection
             outlet={outlet || lockedOutlet}
             date={date}
             mode="input"
@@ -1488,6 +1507,7 @@ export function FormDetailView({
           menu.id !== 'listAsset' &&
           menu.id !== 'competencyTest' &&
           menu.id !== 'managerTableVisit' &&
+          menu.id !== 'operationalIssue' &&
           menu.id !== 'guestComplaintReport' &&
           menu.id !== 'googleReview' && (
           <div className="mt-7 space-y-4 border-t border-slate-100 pt-5">

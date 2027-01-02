@@ -80,6 +80,7 @@ const OBJECT_STORE_PREFIXES = new Set([
   'menuProjection',
   'managerTableVisit',
   'guestComplaintReport',
+  'operationalIssue',
   'tableCapacity',
   'appOutlets',
 ]);
@@ -862,6 +863,7 @@ function applyLaporanRowsToLocalCache(
         if (
           row.jenis_laporan === 'managerTableVisit' ||
           row.jenis_laporan === 'guestComplaintReport' ||
+          row.jenis_laporan === 'operationalIssue' ||
           row.jenis_laporan === 'appOutlets'
         ) {
           try {
@@ -932,6 +934,13 @@ function applyLaporanRowsToLocalCache(
         if (row.jenis_laporan === 'guestComplaintReport') {
           try {
             window.dispatchEvent(new Event('guestcomplaint-updated'));
+          } catch {
+            // Ignore dispatch error
+          }
+        }
+        if (row.jenis_laporan === 'operationalIssue') {
+          try {
+            window.dispatchEvent(new Event('operationalissue-updated'));
           } catch {
             // Ignore dispatch error
           }

@@ -80,6 +80,15 @@ import {
   loadManagerTableVisitItemsForOutlets,
   type ManagerTableVisitItem,
 } from './managerTableVisit';
+import {
+  OPERATIONAL_ISSUE_KATEGORI_OPTIONS,
+  buildSosStaffMonthlyRecap,
+  buildSosViolationCountMap,
+  getSosViolationGroupKey,
+  loadOperationalIssueItemsForOutlets,
+  type OperationalIssueItem,
+  type OperationalIssueKategori,
+} from './operationalIssue';
 
 export interface PdfExportContext {
   menu: MenuDefinition;
@@ -1704,6 +1713,25 @@ function appendMenuSection(
     return;
   }
 
+  if (menu.id === 'operationalIssue') {
+    const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+    const datePredicate = (d: string) =>
+      ctx.dateRange
+        ? matchesReportDateRange(d, ctx.dateRange)
+        : ctx.dateFilter
+          ? d === ctx.dateFilter
+          : matchesReportPeriod(d, ctx.period, ctx.effectiveToday);
+    const items = loadOperationalIssueItemsForOutlets(outletsToExport).filter((it) =>
+      datePredicate(it.tanggal),
+    );
+    appendOperationalIssuePdfSections(state, {
+      items,
+      outletLabel: ctx.outletFilter || 'Semua Outlet',
+      isAllOutlets: !ctx.outletFilter,
+    });
+    return;
+  }
+
   if (menu.id === 'guestComplaintReport') {
     const outletsToExport = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
     const datePredicate = (d: string) =>
@@ -2473,6 +2501,207 @@ export function downloadManagerTableVisitPdf(
   doc.save(`Laporan-Manager-Table-Visit-${outletSlug}${katSlug}-${todayISO}.pdf`);
 }
 
+function appendOperationalIssuePdfSections(
+  state: PdfDocState,
+  params: {
+    items: OperationalIssueItem[];
+    outletLabel: string;
+    kategoriFilter?: OperationalIssueKategori;
+    isAllOutlets?: boolean;
+  },
+): void {
+  const { items, outletLabel, kategoriFilter, isAllOutlets = false } = params;
+  const openCnt = items.filter((it) => it.status === 'Open').length;
+  const closedCnt = items.length - openCnt;
+
+  if (items.length === 0) {
+    addSectionHeading(
+      state,
+      `OPERATIONAL ISSUE — ${outletLabel}`,
+      'Total 0 Temuan',
+    );
+    addSummaryLine(state, 'Belum ada data Operational Issue pada periode ini.');
+    return;
+  }
+
+  const sosItems = items.filter((it) => it.kategori === 'SOS');
+  const sosCountMap = buildSosViolationCountMap(sosItems);
+  const sosRecap = buildSosStaffMonthlyRecap(sosItems);
+
+  if ((!kategoriFilter || kategoriFilter === 'SOS') && sosRecap.length > 0) {
+    const repeatCount = sosRecap.filter((r) => r.count >= 2).length;
+    addSectionHeading(
+      state,
+      `REKAP PELANGGARAN SOS PER STAFF (POINT SAMA / BULAN) — ${outletLabel}`,
+      `${sosRecap.length} Kombinasi · ${repeatCount} Berulang (>=2x)`,
+    );
+    renderAutoTable(
+      state,
+      [
+        [
+          'No',
+          'Bulan',
+          ...(isAllOutlets ? ['Outlet'] : []),
+          'Nama Staff',
+          'Point Pelanggaran SOS',
+          'Jumlah',
+          'Tanggal Kejadian',
+          'Catatan SOS',
+          'Status',
+        ],
+      ],
+      sosRecap.map((r, idx) => {
+        const notes = r.items
+          .filter((it) => Boolean(it.deskripsi?.trim()))
+          .map((it) => `${it.tanggal}: ${it.deskripsi}`)
+          .join('\n');
+        return [
+          idx + 1,
+          r.monthLabel,
+          ...(isAllOutlets ? [r.outlet] : []),
+          r.staffName,
+          r.pointTemuan,
+          `${r.count}x`,
+          r.dates.join(', '),
+          notes || '-',
+          r.count >= 2 ? 'Berulang' : '1 Kali',
+        ];
+      }),
+      {
+        fontSize: 7.4,
+        cellPadding: 1.9,
+        columnStyles: {
+          0: { halign: 'center', cellWidth: 8 },
+          [isAllOutlets ? 5 : 4]: { halign: 'center', cellWidth: 16 },
+          [isAllOutlets ? 8 : 7]: { halign: 'center', cellWidth: 18 },
+        },
+      },
+    );
+  }
+
+  const categories = kategoriFilter
+    ? [kategoriFilter]
+    : OPERATIONAL_ISSUE_KATEGORI_OPTIONS;
+
+  for (const kat of categories) {
+    const group = items.filter((it) => it.kategori === kat);
+    if (group.length === 0) continue;
+    const gOpen = group.filter((r) => r.status === 'Open').length;
+    const gClosed = group.length - gOpen;
+    addSectionHeading(
+      state,
+      `TEMUAN ${kat} — ${outletLabel}`,
+      `Total: ${group.length} (Open: ${gOpen} · Closed: ${gClosed} · Keseluruhan Open: ${openCnt}, Closed: ${closedCnt})`,
+    );
+    if (kat === 'SOS') {
+      renderAutoTable(
+        state,
+        [
+          [
+            'No',
+            'Tanggal',
+            ...(isAllOutlets ? ['Outlet'] : []),
+            'Nama Staff',
+            'Point Pelanggaran SOS',
+            'Jml/Bln',
+            'Catatan SOS',
+            'Action Plan',
+            'Status',
+          ],
+        ],
+        group.map((it, idx) => {
+          const cnt =
+            sosCountMap.get(
+              getSosViolationGroupKey({
+                outlet: it.outlet,
+                tanggal: it.tanggal,
+                staffName: (it.staffName || '').trim() || 'Tidak Diketahui',
+                pointTemuan: (it.pointTemuan || '').trim() || '-',
+              }),
+            ) ?? 1;
+          return [
+            idx + 1,
+            it.tanggal,
+            ...(isAllOutlets ? [it.outlet] : []),
+            it.staffName || '-',
+            it.pointTemuan || '-',
+            `${cnt}x`,
+            it.deskripsi || '-',
+            it.actionPlan || '-',
+            it.status,
+          ];
+        }),
+        {
+          fontSize: 7.4,
+          cellPadding: 1.9,
+          columnStyles: {
+            0: { halign: 'center', cellWidth: 8 },
+            [isAllOutlets ? 5 : 4]: { halign: 'center', cellWidth: 16 },
+            [isAllOutlets ? 8 : 7]: { halign: 'center', cellWidth: 16 },
+          },
+        },
+      );
+    } else {
+      renderAutoTable(
+        state,
+        [
+          [
+            'No',
+            'Tanggal',
+            ...(isAllOutlets ? ['Outlet'] : []),
+            'Point / Temuan',
+            'Keterangan',
+            'Action Plan',
+            'Status',
+          ],
+        ],
+        group.map((it, idx) => [
+          idx + 1,
+          it.tanggal,
+          ...(isAllOutlets ? [it.outlet] : []),
+          it.pointTemuan || '-',
+          it.deskripsi || '-',
+          it.actionPlan || '-',
+          it.status,
+        ]),
+        {
+          fontSize: 7.5,
+          cellPadding: 2,
+          columnStyles: {
+            0: { halign: 'center', cellWidth: 8 },
+            [isAllOutlets ? 6 : 5]: { halign: 'center', cellWidth: 16 },
+          },
+        },
+      );
+    }
+  }
+}
+
+export function downloadOperationalIssuePdf(params: {
+  items: OperationalIssueItem[];
+  outletLabel: string;
+  periodLabel: string;
+  kategoriFilter?: OperationalIssueKategori;
+  todayISO: string;
+  isAllOutlets?: boolean;
+}): void {
+  const { items, outletLabel, periodLabel, kategoriFilter, todayISO, isAllOutlets } = params;
+  const katSuffix = kategoriFilter ? `  |  Kategori: ${kategoriFilter}` : '';
+  const subtitle = `Outlet: ${outletLabel}  |  Periode: ${periodLabel}${katSuffix}`;
+  const state = createPdfDoc('LAPORAN OPERATIONAL ISSUE', subtitle);
+  if (!state.doc) return;
+  appendOperationalIssuePdfSections(state, {
+    items,
+    outletLabel,
+    kategoriFilter,
+    isAllOutlets,
+  });
+  finalizeFooters(state.doc, 'OUTLET REPORT V2 · Operational Issue');
+  const outletSlug = slugifyFilePart(outletLabel);
+  const katSlug = kategoriFilter ? `-${slugifyFilePart(kategoriFilter)}` : '';
+  state.doc.save(`Laporan-Operational-Issue-${outletSlug}${katSlug}-${todayISO}.pdf`);
+}
+
 export function downloadMenuReportHtml(ctx: PdfExportContext): void {
   const todayISO = getTodayDateISO(ctx.effectiveToday);
   const subtitle =
@@ -2607,6 +2836,22 @@ function populateAllMenusReportState(
         m.label,
         `${totals.actualQty}/${totals.targetQty} Qty (${totals.qtyPct.toFixed(1)}%)`,
         monthLabel,
+      ];
+    }
+    if (m.id === 'operationalIssue') {
+      const outlets = ctx.outletFilter ? [ctx.outletFilter] : [...OUTLETS];
+      const items = loadOperationalIssueItemsForOutlets(outlets).filter((it) =>
+        matchesReportDateRange(it.tanggal, monthRange),
+      );
+      const sos = items.filter((it) => it.kategori === 'SOS').length;
+      const spk3 = items.filter((it) => it.kategori === 'SPK 3').length;
+      const defect = items.filter((it) => it.kategori === 'DEFECT').length;
+      const project = items.filter((it) => it.kategori === 'PROJECT').length;
+      return [
+        idx + 1,
+        m.label,
+        `${items.length} Temuan`,
+        `SOS: ${sos} · SPK 3: ${spk3} · DEFECT: ${defect} · PROJECT: ${project}`,
       ];
     }
     if (m.id === 'managerTableVisit') {
