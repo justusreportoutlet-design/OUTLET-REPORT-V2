@@ -220,6 +220,107 @@ export function countScheduleAbsenceInRange(
   return totals;
 }
 
+export interface ScheduleAbsenceDetailItem {
+  date: string;
+  outlet: string;
+  staffKey: string;
+  staffName: string;
+  code: string;
+  statusLabel: string;
+}
+
+function titleCaseStaffKey(key: string): string {
+  return key
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+function resolveAbsenceStatusLabel(code: string): string {
+  const clean = code.trim().toUpperCase();
+  if (isSickShiftCode(clean)) return 'Sakit';
+  if (isIzinShiftCode(clean)) return 'Izin';
+  if (isAlfaShiftCode(clean)) return 'Alfa';
+  if (clean === 'CUTI' || clean === 'CT') return 'Cuti';
+  return getScheduleCodeDef(clean)?.time || clean;
+}
+
+/** True for any scheduled non-working status other than OFF (e.g., Sakit, Izin, Alfa, Cuti). */
+export function isNonOffAbsenceCode(code?: string): boolean {
+  const clean = (code ?? '').trim().toUpperCase();
+  if (!clean || clean === 'OFF') return false;
+  if (isWorkShiftCode(clean)) return false;
+  return Boolean(getScheduleCodeDef(clean)) || isAlfaShiftCode(clean);
+}
+
+/**
+ * Lists every non-OFF absent staff entry from Schedule across [startISO, endISO],
+ * sorted by date, outlet, and staff name.
+ */
+export function listScheduleNonOffAbsencesInRange(
+  outletFilter: string | undefined,
+  startISO: string,
+  endISO: string,
+): ScheduleAbsenceDetailItem[] {
+  const results: ScheduleAbsenceDetailItem[] = [];
+  const sMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startISO.trim());
+  const eMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(endISO.trim());
+  if (!sMatch || !eMatch) return results;
+
+  const startDt = new Date(Number(sMatch[1]), Number(sMatch[2]) - 1, Number(sMatch[3]));
+  const endDt = new Date(Number(eMatch[1]), Number(eMatch[2]) - 1, Number(eMatch[3]));
+  if (startDt > endDt) return results;
+
+  const norm = normalizeOutlet(outletFilter);
+  const outletsToScan: string[] = norm ? [norm] : [...OUTLETS];
+
+  for (const out of outletsToScan) {
+    const store = loadManpowerScheduleStore(out);
+    const months = store.months;
+    if (!months || typeof months !== 'object') continue;
+
+    const cur = new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate());
+    while (cur <= endDt) {
+      const y = cur.getFullYear();
+      const m = String(cur.getMonth() + 1).padStart(2, '0');
+      const dNum = cur.getDate();
+      const dPad = String(dNum).padStart(2, '0');
+      const mKey = `${y}-${m}`;
+      const dayStr = String(dNum);
+      const isoDate = `${mKey}-${dPad}`;
+      const monthMap = months[mKey];
+      if (monthMap && typeof monthMap === 'object') {
+        for (const [staffKey, staffMap] of Object.entries(monthMap)) {
+          if (!staffMap || typeof staffMap !== 'object') continue;
+          const rawCode = staffMap[dayStr];
+          if (!rawCode || !isNonOffAbsenceCode(rawCode)) continue;
+          const cleanCode = rawCode.trim().toUpperCase();
+          const canonicalCode = cleanCode === 'CT' ? 'CUTI' : cleanCode;
+          results.push({
+            date: isoDate,
+            outlet: out,
+            staffKey,
+            staffName: titleCaseStaffKey(staffKey),
+            code: canonicalCode,
+            statusLabel: resolveAbsenceStatusLabel(canonicalCode),
+          });
+        }
+      }
+      cur.setDate(cur.getDate() + 1);
+    }
+  }
+
+  results.sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      a.outlet.localeCompare(b.outlet) ||
+      a.staffName.localeCompare(b.staffName),
+  );
+  return results;
+}
+
 export interface ManpowerScheduleStore {
   months: Record<string, Record<string, Record<string, string>>>;
   updatedAt: number;

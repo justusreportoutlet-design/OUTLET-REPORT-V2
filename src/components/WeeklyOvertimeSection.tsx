@@ -1,13 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   CalendarDays,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Coins,
   Pencil,
 } from 'lucide-react';
-import { getManpowerRegularVsCasualCounts } from './ManpowerTableSection';
+import {
+  getManpowerRegularVsCasualCounts,
+  loadManpowerData,
+} from './ManpowerTableSection';
 import {
   MONTH_NAMES_ID,
   computeAnalytics,
@@ -22,6 +26,10 @@ import {
 import {
   MANPOWER_SCHEDULE_UPDATED_EVENT,
   countScheduleAbsenceInRange,
+  isAlfaShiftCode,
+  isIzinShiftCode,
+  isSickShiftCode,
+  listScheduleNonOffAbsencesInRange,
 } from '../utils/manpowerSchedule';
 
 export interface OvertimeWeekEntry {
@@ -368,6 +376,244 @@ export function resolveWeekAbsence(
   };
 }
 
+export interface EnrichedAbsenceDetail {
+  date: string;
+  outlet: string;
+  staffName: string;
+  position: string;
+  code: string;
+  statusLabel: string;
+}
+
+const WEEKDAY_ID = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+
+function formatAbsenceDateLabelID(isoDate: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!m) return isoDate;
+  const yr = Number(m[1]);
+  const moIdx = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  const dt = new Date(yr, moIdx, day);
+  const wd = WEEKDAY_ID[dt.getDay()] ?? '';
+  const moShort = SHORT_MONTHS_ID[moIdx] ?? '';
+  return `${String(day).padStart(2, '0')} ${moShort} ${yr}${wd ? ` (${wd})` : ''}`;
+}
+
+/**
+ * Loads enriched non-OFF absent staff records (Sakit, Izin, Alfa, Cuti from Schedule +
+ * Resign from Man Power entries) across [startISO, endISO].
+ */
+export function loadNonOffAbsenceDetailsInRange(
+  outletFilter: string | undefined,
+  startISO: string,
+  endISO: string,
+): EnrichedAbsenceDetail[] {
+  const rawList = listScheduleNonOffAbsencesInRange(outletFilter, startISO, endISO);
+  const metaByOutlet = new Map<string, Map<string, { name: string; position: string }>>();
+
+  const getOutletMeta = (out: string) => {
+    const key = out.trim();
+    const cached = metaByOutlet.get(key);
+    if (cached) return cached;
+    const map = new Map<string, { name: string; position: string }>();
+    try {
+      const mp = loadManpowerData(key);
+      for (const dept of mp.departments ?? []) {
+        for (const s of dept.staff ?? []) {
+          const name = (s[0] ?? '').trim();
+          const position = (s[1] ?? '').trim() || dept.name.trim() || '-';
+          if (!name) continue;
+          map.set(name.toLowerCase(), { name, position });
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    metaByOutlet.set(key, map);
+    return map;
+  };
+
+  const results: EnrichedAbsenceDetail[] = rawList.map((item) => {
+    const meta = getOutletMeta(item.outlet).get(item.staffKey);
+    return {
+      date: item.date,
+      outlet: item.outlet,
+      staffName: meta?.name || item.staffName,
+      position: meta?.position || '-',
+      code: item.code,
+      statusLabel: item.statusLabel,
+    };
+  });
+
+  // Also include Resign records from Man Power form submissions in the same range
+  try {
+    const subs = loadAllSubmissions();
+    for (const r of subs) {
+      if (r.menu !== 'manPower') continue;
+      if (!r.date || r.date < startISO || r.date > endISO) continue;
+      if (!matchesOutletFilter(r.outlet, outletFilter)) continue;
+      const status = (r.vals?.[2] ?? '').trim().toLowerCase();
+      if (!status.includes('resign')) continue;
+      results.push({
+        date: r.date,
+        outlet: r.outlet || '',
+        staffName: (r.vals?.[0] ?? '').trim() || 'Staff',
+        position: (r.vals?.[1] ?? '').trim() || '-',
+        code: 'RESIGN',
+        statusLabel: 'Resign',
+      });
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+
+  results.sort(
+    (a, b) =>
+      a.date.localeCompare(b.date) ||
+      a.outlet.localeCompare(b.outlet) ||
+      a.staffName.localeCompare(b.staffName),
+  );
+  return results;
+}
+
+function getAbsenceBadgeClasses(code: string): string {
+  const c = code.trim().toUpperCase();
+  if (isSickShiftCode(c)) return 'border-fuchsia-200 bg-fuchsia-50 text-fuchsia-800';
+  if (isIzinShiftCode(c)) return 'border-yellow-200 bg-yellow-50 text-yellow-800';
+  if (isAlfaShiftCode(c)) return 'border-red-200 bg-red-50 text-red-700';
+  if (c === 'RESIGN') return 'border-purple-200 bg-purple-50 text-purple-800';
+  return 'border-slate-300 bg-slate-100 text-slate-700';
+}
+
+export function AbsenceDateRecapPanel({
+  items,
+  periodLabel,
+  showOutlet = false,
+}: {
+  items: EnrichedAbsenceDetail[];
+  periodLabel: string;
+  showOutlet?: boolean;
+}) {
+  if (items.length === 0) {
+    return (
+      <div className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-[11px] font-medium text-slate-500">
+        Tidak ada staff tidak hadir (selain OFF) pada periode{' '}
+        <span className="font-bold text-slate-700">{periodLabel}</span>.
+      </div>
+    );
+  }
+
+  let sakit = 0;
+  let izin = 0;
+  let alfa = 0;
+  let cuti = 0;
+  let resign = 0;
+  const grouped = new Map<string, EnrichedAbsenceDetail[]>();
+
+  for (const item of items) {
+    const c = item.code.toUpperCase();
+    if (isSickShiftCode(c)) sakit += 1;
+    else if (isIzinShiftCode(c)) izin += 1;
+    else if (isAlfaShiftCode(c)) alfa += 1;
+    else if (c === 'RESIGN') resign += 1;
+    else cuti += 1;
+
+    const list = grouped.get(item.date) ?? [];
+    list.push(item);
+    grouped.set(item.date, list);
+  }
+
+  const dates = Array.from(grouped.keys()).sort((a, b) => a.localeCompare(b));
+
+  return (
+    <div className="rounded-xl border border-indigo-200/80 bg-white p-3 text-left text-slate-900 shadow-2xs">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="text-[11px] font-extrabold tracking-wide text-[#1E2A8A] uppercase">
+          Rekap Staff Tidak Hadir (Selain OFF) — {periodLabel}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+          <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[#1E2A8A]">
+            Total: {items.length}
+          </span>
+          {sakit > 0 && (
+            <span className="rounded-md border border-fuchsia-200 bg-fuchsia-50 px-2 py-0.5 text-fuchsia-800">
+              Sakit: {sakit}
+            </span>
+          )}
+          {izin > 0 && (
+            <span className="rounded-md border border-yellow-200 bg-yellow-50 px-2 py-0.5 text-yellow-800">
+              Izin: {izin}
+            </span>
+          )}
+          {alfa > 0 && (
+            <span className="rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-red-700">
+              Alfa: {alfa}
+            </span>
+          )}
+          {cuti > 0 && (
+            <span className="rounded-md border border-slate-300 bg-slate-100 px-2 py-0.5 text-slate-700">
+              Cuti: {cuti}
+            </span>
+          )}
+          {resign > 0 && (
+            <span className="rounded-md border border-purple-200 bg-purple-50 px-2 py-0.5 text-purple-800">
+              Resign: {resign}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[420px] border-collapse text-[11px]">
+          <thead>
+            <tr className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold tracking-wider text-slate-600 uppercase">
+              <th className="px-2.5 py-1.5 text-left">Tanggal</th>
+              <th className="px-2.5 py-1.5 text-left">Nama Staff</th>
+              {showOutlet && <th className="px-2.5 py-1.5 text-left">Outlet</th>}
+              <th className="px-2.5 py-1.5 text-left">Posisi</th>
+              <th className="px-2.5 py-1.5 text-center">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {dates.map((dt) => {
+              const dayItems = grouped.get(dt) ?? [];
+              return dayItems.map((entry, idx) => (
+                <tr
+                  key={`${dt}-${entry.outlet}-${entry.staffName}-${entry.code}-${idx}`}
+                  className="border-b border-slate-100 last:border-b-0"
+                >
+                  <td className="px-2.5 py-1.5 font-mono font-bold text-[#1E2A8A] whitespace-nowrap">
+                    {idx === 0 ? formatAbsenceDateLabelID(dt) : ''}
+                  </td>
+                  <td className="px-2.5 py-1.5 font-semibold text-slate-900">
+                    {entry.staffName}
+                  </td>
+                  {showOutlet && (
+                    <td className="px-2.5 py-1.5 text-slate-600 whitespace-nowrap">
+                      {entry.outlet || '-'}
+                    </td>
+                  )}
+                  <td className="px-2.5 py-1.5 text-slate-600">{entry.position}</td>
+                  <td className="px-2.5 py-1.5 text-center whitespace-nowrap">
+                    <span
+                      className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${getAbsenceBadgeClasses(entry.code)}`}
+                    >
+                      {entry.statusLabel}
+                      {entry.code !== 'RESIGN' && entry.code !== 'CUTI'
+                        ? ` (${entry.code})`
+                        : ''}
+                    </span>
+                  </td>
+                </tr>
+              ));
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function getOvertimeStorageKey(outlet?: string): string {
   const normalized = outlet?.trim();
   if (normalized) return `overtime_${normalized}`;
@@ -692,6 +938,7 @@ export function WeeklyOvertimeSection({
   const [weekNoteInput, setWeekNoteInput] = useState('');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [externalSyncTick, setExternalSyncTick] = useState(0);
+  const [expandedWeeks, setExpandedWeeks] = useState<Record<number, boolean>>({});
 
   useEffect(() => {
     setData(loadOvertimeData(outlet, selectedRefDate));
@@ -786,6 +1033,15 @@ export function WeeklyOvertimeSection({
       ),
     [weeks, weekAutoAbsence],
   );
+  const weekAbsenceDetails = useMemo(
+    () =>
+      weekDateRanges.map((wr) =>
+        loadNonOffAbsenceDetailsInRange(outlet, wr.startISO, wr.endISO),
+      ),
+    [outlet, weekDateRanges, externalSyncTick],
+  );
+  const showOutletInDetails =
+    !outlet || !outlet.trim() || outlet.trim().toUpperCase() === 'ALL';
 
   const rate = data.rate || 0;
   const totService = weeks.reduce((s, w) => s + w.service, 0);
@@ -1123,122 +1379,164 @@ export function WeeklyOvertimeSection({
                   entries: [],
                 };
                 const userDisplay = w.updatedByName || data.updatedByName || '-';
+                const absDetails = weekAbsenceDetails[i] ?? [];
+                const isExpanded = Boolean(expandedWeeks[i]);
+                const totalCols = editable ? 19 : 18;
 
                 return (
-                  <tr
-                    key={`${selectedPeriodKey}-${w.label}`}
-                    className="border-t border-white/10 text-white"
-                  >
-                    <td className="px-2.5 py-2.5 font-mono tabular-nums">
-                      {i + 1}
-                    </td>
-                    <td className="px-2.5 py-2.5 text-left whitespace-nowrap">
-                      <b className="block text-xs font-extrabold">{w.label}</b>
-                      <div className="text-[11px] text-[#C7D2FE]">({w.range})</div>
-                    </td>
-                    <td className="px-2.5 py-2.5 font-mono tabular-nums">
-                      <b className="block">{totalStaff}</b>
-                      <div className="font-sans text-[10px] text-[#C7D2FE]">
-                        Non-Casual
-                      </div>
-                    </td>
-                    <td className="px-2.5 py-2.5 font-mono font-extrabold text-[#FBBF24] tabular-nums whitespace-nowrap">
-                      {tot} Jam
-                    </td>
-                    <td className="px-2.5 py-2.5 font-mono tabular-nums whitespace-nowrap">
-                      {av.toFixed(1)} Jam
-                    </td>
-                    <td className="px-2.5 py-2.5 font-mono font-bold text-[#4ADE80] tabular-nums whitespace-nowrap">
-                      {w.service}h
-                      <div className="text-[10px] font-normal text-[#C7D2FE]">
-                        Avg: {totalStaff > 0 ? (w.service / totalStaff).toFixed(1) : '0'} h/stf
-                      </div>
-                    </td>
-                    <td className="px-2.5 py-2.5 font-mono font-bold text-[#FBBF24] tabular-nums whitespace-nowrap">
-                      {w.bar}h
-                      <div className="text-[10px] font-normal text-[#C7D2FE]">
-                        Avg: {totalStaff > 0 ? (w.bar / totalStaff).toFixed(1) : '0'} h/stf
-                      </div>
-                    </td>
-                    <td className="px-2.5 py-2.5 font-mono font-bold text-[#F87171] tabular-nums whitespace-nowrap">
-                      {w.kitchen}h
-                      <div className="text-[10px] font-normal text-[#C7D2FE]">
-                        Avg: {totalStaff > 0 ? (w.kitchen / totalStaff).toFixed(1) : '0'} h/stf
-                      </div>
-                    </td>
-                    <td className="px-2.5 py-2.5 font-mono tabular-nums whitespace-nowrap">
-                      {formatRp(w.budget)}
-                    </td>
-                    <td className="px-2.5 py-2.5 font-mono font-bold text-[#FBBF24] tabular-nums whitespace-nowrap">
-                      {formatRp(es)}
-                    </td>
-                    <td
-                      className={`px-2.5 py-2.5 font-mono font-bold tabular-nums whitespace-nowrap ${
-                        sisa < 0 ? 'text-[#F87171]' : 'text-[#4ADE80]'
-                      }`}
-                    >
-                      {sisa < 0 ? `-${formatRp(Math.abs(sisa))}` : formatRp(sisa)}
-                    </td>
-                    <td className="px-2 py-2.5 font-mono font-bold tabular-nums text-[#FDE68A]">
-                      {abs.sakit}
-                    </td>
-                    <td className="px-2 py-2.5 font-mono font-bold tabular-nums text-[#BFDBFE]">
-                      {abs.izin}
-                    </td>
-                    <td className="px-2 py-2.5 font-mono font-bold tabular-nums text-[#FCA5A5]">
-                      {abs.alfa}
-                    </td>
-                    <td className="px-2 py-2.5 font-mono font-bold tabular-nums text-[#E9D5FF]">
-                      {abs.resign}
-                    </td>
-                    <td
-                      className="px-2.5 py-2.5 text-left text-[11px] max-w-[200px]"
-                      title={
-                        casual.entries.length > 0
-                          ? casual.entries
-                              .map((e) => `${e.date}: ${e.note} (${formatRp(e.nominal)})`)
-                              .join('\n')
-                          : 'Belum ada transaksi casual dari Patty Cash'
-                      }
-                    >
-                      {casual.totalNominal > 0 || casual.count > 0 ? (
-                        <div>
-                          <div className="font-mono font-bold text-[#FBBF24] tabular-nums whitespace-nowrap">
-                            {formatRp(casual.totalNominal)}
-                          </div>
-                          <div className="truncate text-[10px] text-[#C7D2FE]">
-                            {casual.notes.slice(0, 2).join(', ')}
-                            {casual.notes.length > 2 ? ` (+${casual.notes.length - 2})` : ''}
-                          </div>
-                        </div>
-                      ) : (
-                        <span className="text-[#94A3B8]">-</span>
-                      )}
-                    </td>
-                    <td className="px-2.5 py-2.5 text-left text-[11px] font-semibold text-white whitespace-nowrap">
-                      {userDisplay}
-                      {w.updatedByRole ? (
-                        <div className="text-[10px] font-normal text-[#C7D2FE]">
-                          {w.updatedByRole}
-                        </div>
-                      ) : null}
-                    </td>
-                    <td className="px-2.5 py-2.5 text-[11px] text-[#E0E7FF]">
-                      {w.note || 'AUTO SYNCED'}
-                    </td>
-                    {editable && (
-                      <td className="px-2.5 py-2.5">
+                  <Fragment key={`${selectedPeriodKey}-${w.label}`}>
+                    <tr className="border-t border-white/10 text-white">
+                      <td className="px-2.5 py-2.5 font-mono tabular-nums">
+                        {i + 1}
+                      </td>
+                      <td className="px-2.5 py-2.5 text-left whitespace-nowrap">
                         <button
                           type="button"
-                          onClick={() => openWeekModal(i)}
-                          className="inline-flex items-center gap-1 rounded-[10px] bg-[#6366F1] px-2.5 py-2 text-[11px] font-extrabold text-white transition-all hover:brightness-110 whitespace-nowrap"
+                          onClick={() =>
+                            setExpandedWeeks((prev) => ({
+                              ...prev,
+                              [i]: !prev[i],
+                            }))
+                          }
+                          aria-expanded={isExpanded}
+                          title="Klik untuk membuka rincian staff tidak hadir (selain OFF) per tanggal"
+                          className="group inline-flex items-center gap-2 text-left transition-colors hover:text-[#FBBF24]"
                         >
-                          <Pencil className="h-3 w-3" />
-                          <span>INPUT / EDIT</span>
+                          <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-white/25 bg-white/10 text-white transition-colors group-hover:border-[#FBBF24]/70 group-hover:bg-white/20">
+                            {isExpanded ? (
+                              <ChevronDown className="h-3.5 w-3.5 text-[#FBBF24]" />
+                            ) : (
+                              <ChevronRight className="h-3.5 w-3.5" />
+                            )}
+                          </span>
+                          <span>
+                            <b className="block text-xs font-extrabold">{w.label}</b>
+                            <div className="flex items-center gap-1.5 text-[11px] text-[#C7D2FE]">
+                              <span>({w.range})</span>
+                              {absDetails.length > 0 && (
+                                <span className="rounded bg-white/15 px-1.5 py-0.5 text-[9px] font-bold text-[#FDE68A]">
+                                  {absDetails.length} absen
+                                </span>
+                              )}
+                            </div>
+                          </span>
                         </button>
                       </td>
+                      <td className="px-2.5 py-2.5 font-mono tabular-nums">
+                        <b className="block">{totalStaff}</b>
+                        <div className="font-sans text-[10px] text-[#C7D2FE]">
+                          Non-Casual
+                        </div>
+                      </td>
+                      <td className="px-2.5 py-2.5 font-mono font-extrabold text-[#FBBF24] tabular-nums whitespace-nowrap">
+                        {tot} Jam
+                      </td>
+                      <td className="px-2.5 py-2.5 font-mono tabular-nums whitespace-nowrap">
+                        {av.toFixed(1)} Jam
+                      </td>
+                      <td className="px-2.5 py-2.5 font-mono font-bold text-[#4ADE80] tabular-nums whitespace-nowrap">
+                        {w.service}h
+                        <div className="text-[10px] font-normal text-[#C7D2FE]">
+                          Avg: {totalStaff > 0 ? (w.service / totalStaff).toFixed(1) : '0'} h/stf
+                        </div>
+                      </td>
+                      <td className="px-2.5 py-2.5 font-mono font-bold text-[#FBBF24] tabular-nums whitespace-nowrap">
+                        {w.bar}h
+                        <div className="text-[10px] font-normal text-[#C7D2FE]">
+                          Avg: {totalStaff > 0 ? (w.bar / totalStaff).toFixed(1) : '0'} h/stf
+                        </div>
+                      </td>
+                      <td className="px-2.5 py-2.5 font-mono font-bold text-[#F87171] tabular-nums whitespace-nowrap">
+                        {w.kitchen}h
+                        <div className="text-[10px] font-normal text-[#C7D2FE]">
+                          Avg: {totalStaff > 0 ? (w.kitchen / totalStaff).toFixed(1) : '0'} h/stf
+                        </div>
+                      </td>
+                      <td className="px-2.5 py-2.5 font-mono tabular-nums whitespace-nowrap">
+                        {formatRp(w.budget)}
+                      </td>
+                      <td className="px-2.5 py-2.5 font-mono font-bold text-[#FBBF24] tabular-nums whitespace-nowrap">
+                        {formatRp(es)}
+                      </td>
+                      <td
+                        className={`px-2.5 py-2.5 font-mono font-bold tabular-nums whitespace-nowrap ${
+                          sisa < 0 ? 'text-[#F87171]' : 'text-[#4ADE80]'
+                        }`}
+                      >
+                        {sisa < 0 ? `-${formatRp(Math.abs(sisa))}` : formatRp(sisa)}
+                      </td>
+                      <td className="px-2 py-2.5 font-mono font-bold tabular-nums text-[#FDE68A]">
+                        {abs.sakit}
+                      </td>
+                      <td className="px-2 py-2.5 font-mono font-bold tabular-nums text-[#BFDBFE]">
+                        {abs.izin}
+                      </td>
+                      <td className="px-2 py-2.5 font-mono font-bold tabular-nums text-[#FCA5A5]">
+                        {abs.alfa}
+                      </td>
+                      <td className="px-2 py-2.5 font-mono font-bold tabular-nums text-[#E9D5FF]">
+                        {abs.resign}
+                      </td>
+                      <td
+                        className="px-2.5 py-2.5 text-left text-[11px] max-w-[200px]"
+                        title={
+                          casual.entries.length > 0
+                            ? casual.entries
+                                .map((e) => `${e.date}: ${e.note} (${formatRp(e.nominal)})`)
+                                .join('\n')
+                            : 'Belum ada transaksi casual dari Patty Cash'
+                        }
+                      >
+                        {casual.totalNominal > 0 || casual.count > 0 ? (
+                          <div>
+                            <div className="font-mono font-bold text-[#FBBF24] tabular-nums whitespace-nowrap">
+                              {formatRp(casual.totalNominal)}
+                            </div>
+                            <div className="truncate text-[10px] text-[#C7D2FE]">
+                              {casual.notes.slice(0, 2).join(', ')}
+                              {casual.notes.length > 2 ? ` (+${casual.notes.length - 2})` : ''}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-[#94A3B8]">-</span>
+                        )}
+                      </td>
+                      <td className="px-2.5 py-2.5 text-left text-[11px] font-semibold text-white whitespace-nowrap">
+                        {userDisplay}
+                        {w.updatedByRole ? (
+                          <div className="text-[10px] font-normal text-[#C7D2FE]">
+                            {w.updatedByRole}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="px-2.5 py-2.5 text-[11px] text-[#E0E7FF]">
+                        {w.note || 'AUTO SYNCED'}
+                      </td>
+                      {editable && (
+                        <td className="px-2.5 py-2.5">
+                          <button
+                            type="button"
+                            onClick={() => openWeekModal(i)}
+                            className="inline-flex items-center gap-1 rounded-[10px] bg-[#6366F1] px-2.5 py-2 text-[11px] font-extrabold text-white transition-all hover:brightness-110 whitespace-nowrap"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            <span>INPUT / EDIT</span>
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                    {isExpanded && (
+                      <tr className="border-t border-white/10 bg-white/5">
+                        <td colSpan={totalCols} className="px-3 py-2.5">
+                          <AbsenceDateRecapPanel
+                            items={absDetails}
+                            periodLabel={`${w.label} (${w.range})`}
+                            showOutlet={showOutletInDetails}
+                          />
+                        </td>
+                      </tr>
                     )}
-                  </tr>
+                  </Fragment>
                 );
               })}
             </tbody>

@@ -107,10 +107,12 @@ import {
   getMomColorClass,
 } from './MomGrowthBadge';
 import {
+  AbsenceDateRecapPanel,
   WeeklyOvertimeSection,
   getOvertimeWeekDateRanges,
   loadCasualExpensesInRange,
   loadCrewAbsenceInRange,
+  loadNonOffAbsenceDetailsInRange,
   loadOvertimeSummary,
   loadOvertimeSummaryStrict,
   resolveWeekAbsence,
@@ -337,6 +339,9 @@ export function ReportView({
   const [expandedPattyYearMonths, setExpandedPattyYearMonths] = useState<
     Record<string, boolean>
   >({});
+  const [expandedOtRows, setExpandedOtRows] = useState<Record<string, boolean>>(
+    {},
+  );
   const [resNowMs, setResNowMs] = useState<number>(() => Date.now());
   const [rescheduleTargetTs, setRescheduleTargetTs] = useState<number | null>(null);
   const [rescheduleDate, setRescheduleDate] = useState<string>('');
@@ -1880,13 +1885,32 @@ export function ReportView({
 
     if (!dateRange && !dateFilter && period === 'mingguan') {
       const aggWeeks = aggregateWeeksForDate(effectiveToday);
+      const showOutletCol = !outletFilter;
       const rows = aggWeeks.map((w, idx) => {
         const totH = w.service + w.bar + w.kitchen;
         const sisa = w.budget - w.est;
+        const absDetails = loadNonOffAbsenceDetailsInRange(
+          outletFilter,
+          w.startISO,
+          w.endISO,
+        );
+        const rowKey = `ot-wk-${idx}`;
+        const labelNode = (
+          <span className="inline-flex items-center gap-1.5">
+            <span>
+              {w.label} ({w.range})
+            </span>
+            {absDetails.length > 0 && (
+              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">
+                {absDetails.length} absen
+              </span>
+            )}
+          </span>
+        );
         return {
-          key: `ot-wk-${idx}`,
+          key: rowKey,
           cells: [
-            `${w.label} (${w.range})`,
+            labelNode,
             `${w.service} Jam`,
             `${w.bar} Jam`,
             `${w.kitchen} Jam`,
@@ -1903,6 +1927,7 @@ export function ReportView({
           w,
           totH,
           sisa,
+          absDetails,
         };
       });
       const totSvc = rows.reduce((s, r) => s + r.w.service, 0);
@@ -1935,7 +1960,24 @@ export function ReportView({
           { label: 'RESIGN', align: 'center' as const },
           { label: 'CASUAL (PATTY CASH)', align: 'left' as const },
         ],
-        rows: rows.map((r) => ({ key: r.key, cells: r.cells })),
+        rows: rows.map((r) => ({
+          key: r.key,
+          cells: r.cells,
+          expandable: true,
+          expanded: Boolean(expandedOtRows[r.key]),
+          onToggleExpand: () =>
+            setExpandedOtRows((prev) => ({
+              ...prev,
+              [r.key]: !prev[r.key],
+            })),
+          expandedContent: (
+            <AbsenceDateRecapPanel
+              items={r.absDetails}
+              periodLabel={`${r.w.label} (${r.w.range})`}
+              showOutlet={showOutletCol}
+            />
+          ),
+        })),
         footer: [
           'TOTAL MINGGUAN',
           `${totSvc} Jam`,
@@ -1982,9 +2024,30 @@ export function ReportView({
         const hours = weeklyHours + legacy.hours;
         const cost = weeklyCost + legacy.cost;
         const sisa = budget - cost;
-        return { service, bar, kitchen, hours, budget, cost, sisa, absence, casual };
+        const cutOffStart = aggWeeks[0]?.startISO ?? `${prefix}-01`;
+        const cutOffEnd = aggWeeks[aggWeeks.length - 1]?.endISO ?? `${prefix}-${String(lastDay).padStart(2, '0')}`;
+        const absDetails = loadNonOffAbsenceDetailsInRange(
+          outletFilter,
+          cutOffStart,
+          cutOffEnd,
+        );
+        return {
+          service,
+          bar,
+          kitchen,
+          hours,
+          budget,
+          cost,
+          sisa,
+          absence,
+          casual,
+          absDetails,
+          cutOffStart,
+          cutOffEnd,
+        };
       };
 
+      const showOutletCol = !outletFilter;
       const rows = MONTH_NAMES_ID.map((monthName, mIdx) => {
         const m = calcMonthTotal(yr, mIdx);
         return {
@@ -2043,7 +2106,14 @@ export function ReportView({
           return {
             key: r.key,
             cells: [
-              r.monthName,
+              <span key={`ot-yr-lbl-${mIdx}`} className="inline-flex items-center gap-1.5">
+                <span>{r.monthName}</span>
+                {r.absDetails.length > 0 && (
+                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">
+                    {r.absDetails.length} absen
+                  </span>
+                )}
+              </span>,
               `${r.service} Jam`,
               `${r.bar} Jam`,
               `${r.kitchen} Jam`,
@@ -2065,6 +2135,20 @@ export function ReportView({
                 prevLabel={mIdx === 0 ? `Des ${yr - 1}` : rows[mIdx - 1].monthName}
               />,
             ],
+            expandable: true,
+            expanded: Boolean(expandedOtRows[r.key]),
+            onToggleExpand: () =>
+              setExpandedOtRows((prev) => ({
+                ...prev,
+                [r.key]: !prev[r.key],
+              })),
+            expandedContent: (
+              <AbsenceDateRecapPanel
+                items={r.absDetails}
+                periodLabel={`${r.monthName} ${yr} (${r.cutOffStart} s/d ${r.cutOffEnd})`}
+                showOutlet={showOutletCol}
+              />
+            ),
           };
         }),
         footer: [
@@ -2095,6 +2179,7 @@ export function ReportView({
       !dateRange && !dateFilter && period === 'harian'
         ? Math.max(1, effectiveToday.getDate())
         : daysInMonth;
+    const showOutletCol = !outletFilter;
     const rows = [];
     for (let d = 1; d <= maxDay; d++) {
       const iso = `${monthPrefix}-${String(d).padStart(2, '0')}`;
@@ -2103,10 +2188,22 @@ export function ReportView({
       const m = calcRecMetrics(filteredRecords.filter((r) => r.date === iso));
       const absence = loadCrewAbsenceInRange(outletFilter, iso, iso);
       const casual = loadCasualExpensesInRange(outletFilter, iso, iso);
+      const absDetails = loadNonOffAbsenceDetailsInRange(outletFilter, iso, iso);
+      const dayLabel = `${String(d).padStart(2, '0')} ${mShort}`;
       rows.push({
         key: `ot-day-${iso}`,
+        dayLabel,
+        iso,
+        absDetails,
         cells: [
-          `${String(d).padStart(2, '0')} ${mShort}`,
+          <span key={`ot-day-lbl-${iso}`} className="inline-flex items-center gap-1.5">
+            <span>{dayLabel}</span>
+            {absDetails.length > 0 && (
+              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">
+                {absDetails.length} absen
+              </span>
+            )}
+          </span>,
           m.count,
           `${m.hours} Jam`,
           formatRupiah(m.cost),
@@ -2143,7 +2240,24 @@ export function ReportView({
         { label: 'RESIGN', align: 'center' as const },
         { label: 'CASUAL (PATTY CASH)', align: 'left' as const },
       ],
-      rows: rows.map((r) => ({ key: r.key, cells: r.cells })),
+      rows: rows.map((r) => ({
+        key: r.key,
+        cells: r.cells,
+        expandable: true,
+        expanded: Boolean(expandedOtRows[r.key]),
+        onToggleExpand: () =>
+          setExpandedOtRows((prev) => ({
+            ...prev,
+            [r.key]: !prev[r.key],
+          })),
+        expandedContent: (
+          <AbsenceDateRecapPanel
+            items={r.absDetails}
+            periodLabel={`${r.dayLabel} ${yr}`}
+            showOutlet={showOutletCol}
+          />
+        ),
+      })),
       footer: [
         period === 'harian' ? 'TOTAL HARIAN' : 'TOTAL BULANAN',
         rows.reduce((s, r) => s + r.count, 0),
@@ -2156,7 +2270,7 @@ export function ReportView({
         renderCasualFooterCell(totCasNom, totCasCnt, 'ot-day-cas-foot'),
       ],
     };
-  }, [isOvertime, outletFilter, effectiveToday, dateRange, dateFilter, period, filteredRecords, scopedMenuRecords, otSyncTick]);
+  }, [isOvertime, outletFilter, effectiveToday, dateRange, dateFilter, period, filteredRecords, scopedMenuRecords, otSyncTick, expandedOtRows]);
 
   const reservasiSummaryData = useMemo(() => {
     if (!isReservasi) return null;
