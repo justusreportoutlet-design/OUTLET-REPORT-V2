@@ -24,6 +24,11 @@ import {
 } from '../utils/analytics';
 import { CLOUD_DATA_UPDATED_EVENT } from '../utils/cloudSync';
 import {
+  COMPETENCY_MATERI_UPDATED_EVENT,
+  loadCompetencyMateriStore,
+  type SosStepItem,
+} from '../utils/competencyMateri';
+import {
   OPERATIONAL_ISSUE_KATEGORI_OPTIONS,
   OPERATIONAL_ISSUE_UPDATED_EVENT,
   addOperationalIssueItems,
@@ -66,6 +71,7 @@ interface DraftFindingRow {
   staffName: string;
   manualStaffMode: boolean;
   pointTemuan: string;
+  manualPointMode: boolean;
   deskripsi: string;
   actionPlan: string;
   status: OperationalIssueStatus;
@@ -81,6 +87,7 @@ function createDraftRow(
     staffName: partial?.staffName ?? '',
     manualStaffMode: partial?.manualStaffMode ?? false,
     pointTemuan: partial?.pointTemuan ?? '',
+    manualPointMode: partial?.manualPointMode ?? false,
     deskripsi: partial?.deskripsi ?? '',
     actionPlan: partial?.actionPlan ?? '',
     status: partial?.status ?? 'Open',
@@ -159,11 +166,13 @@ export function OperationalIssueSection({
     const bump = () => reload();
     window.addEventListener(OPERATIONAL_ISSUE_UPDATED_EVENT, bump);
     window.addEventListener(CLOUD_DATA_UPDATED_EVENT, bump);
+    window.addEventListener(COMPETENCY_MATERI_UPDATED_EVENT, bump);
     window.addEventListener('manpower-updated', bump);
     window.addEventListener('storage', bump);
     return () => {
       window.removeEventListener(OPERATIONAL_ISSUE_UPDATED_EVENT, bump);
       window.removeEventListener(CLOUD_DATA_UPDATED_EVENT, bump);
+      window.removeEventListener(COMPETENCY_MATERI_UPDATED_EVENT, bump);
       window.removeEventListener('manpower-updated', bump);
       window.removeEventListener('storage', bump);
     };
@@ -194,6 +203,37 @@ export function OperationalIssueSection({
     void revision;
     return activeFormOutlet ? loadOperationalIssueItems(activeFormOutlet) : [];
   }, [activeFormOutlet, revision]);
+
+  // 42 Poin SOS otomatis diambil dari Materi SOS (Competency Materi)
+  const sosMateriSteps = useMemo(() => {
+    void revision;
+    return loadCompetencyMateriStore().sosSteps;
+  }, [revision]);
+
+  const sosMateriGroups = useMemo(() => {
+    const map = new Map<string, SosStepItem[]>();
+    for (const step of sosMateriSteps) {
+      const grp = (step.group || 'MATERI SOS').trim();
+      const arr = map.get(grp) ?? [];
+      arr.push(step);
+      map.set(grp, arr);
+    }
+    return Array.from(map.entries());
+  }, [sosMateriSteps]);
+
+  const sosStepLabel = useCallback(
+    (step: SosStepItem) => `${step.stepNumber}. ${step.title}`,
+    [],
+  );
+
+  const sosMateriByLabel = useMemo(() => {
+    const map = new Map<string, SosStepItem>();
+    for (const step of sosMateriSteps) {
+      map.set(normalizeTextMatchKey(sosStepLabel(step)), step);
+      map.set(normalizeTextMatchKey(step.title), step);
+    }
+    return map;
+  }, [sosMateriSteps, sosStepLabel]);
 
   // Suggestions per category so repeated points stay consistent
   const pointSuggestionsByKategori = useMemo(() => {
@@ -666,26 +706,107 @@ export function OperationalIssueSection({
 
           {/* Point / Judul Temuan */}
           <div>
-            <label className="mb-1 block text-[10px] font-bold tracking-wider text-slate-600 uppercase">
-              {row.kategori === 'SOS' ? 'Point Pelanggaran SOS' : `Point / Judul Temuan ${row.kategori}`}{' '}
-              <span className="text-[#FF4D2E]">*</span>
-            </label>
-            <input
-              type="text"
-              list={suggestions.length > 0 ? datalistId : undefined}
-              value={row.pointTemuan}
-              onChange={(e) => handleUpdateDraft(row.localId, { pointTemuan: e.target.value })}
-              placeholder={
-                row.kategori === 'SOS'
-                  ? 'Contoh: Tidak menggunakan apron / Datang terlambat / Grooming'
-                  : row.kategori === 'SPK 3'
-                    ? 'Contoh: Ketidaksesuaian standar SPK 3 area...'
-                    : row.kategori === 'DEFECT'
-                      ? 'Contoh: AC bocor / Chiller tidak dingin / Keramik pecah'
-                      : 'Contoh: Renovasi area outdoor / Pemasangan exhaust'
-              }
-              className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3 text-xs font-bold text-slate-900 placeholder-slate-400 focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
-            />
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <label className="text-[10px] font-bold tracking-wider text-slate-600 uppercase">
+                {row.kategori === 'SOS'
+                  ? `Point Pelanggaran SOS (${sosMateriSteps.length} Poin Materi)`
+                  : `Point / Judul Temuan ${row.kategori}`}{' '}
+                <span className="text-[#FF4D2E]">*</span>
+              </label>
+              {row.kategori === 'SOS' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleUpdateDraft(row.localId, {
+                      manualPointMode: !row.manualPointMode,
+                      pointTemuan: '',
+                    })
+                  }
+                  className="text-[10px] font-bold text-[#3B5BDB] hover:underline"
+                >
+                  {row.manualPointMode ? 'Pilih dari Materi SOS' : 'Ketik manual'}
+                </button>
+              )}
+            </div>
+
+            {row.kategori === 'SOS' && !row.manualPointMode ? (
+              <>
+                <select
+                  value={row.pointTemuan}
+                  onChange={(e) => handleUpdateDraft(row.localId, { pointTemuan: e.target.value })}
+                  className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3 text-xs font-bold text-slate-900 focus:border-rose-500 focus:bg-white focus:outline-none"
+                >
+                  <option value="">-- Pilih Poin SOS (1–{sosMateriSteps.length}) --</option>
+                  {sosMateriGroups.map(([groupName, steps]) => (
+                    <optgroup key={groupName} label={groupName}>
+                      {steps.map((step) => {
+                        const label = sosStepLabel(step);
+                        return (
+                          <option key={step.id} value={label}>
+                            {label}
+                          </option>
+                        );
+                      })}
+                    </optgroup>
+                  ))}
+                  {row.pointTemuan &&
+                    !sosMateriByLabel.has(normalizeTextMatchKey(row.pointTemuan)) && (
+                      <option value={row.pointTemuan}>{row.pointTemuan}</option>
+                    )}
+                </select>
+
+                {/* Preview standar / target waktu / key points jika tersedia di Materi SOS */}
+                {(() => {
+                  const matched = row.pointTemuan
+                    ? sosMateriByLabel.get(normalizeTextMatchKey(row.pointTemuan))
+                    : undefined;
+                  if (
+                    !matched ||
+                    (!matched.targetTime && !matched.standard && !matched.keyPoints)
+                  ) {
+                    return null;
+                  }
+                  return (
+                    <div className="mt-1.5 rounded-lg border border-indigo-200 bg-[#EEF2FF]/70 px-2.5 py-1.5 text-[10px] leading-snug text-[#1E2A8A]">
+                      {matched.targetTime && (
+                        <div>
+                          <span className="font-extrabold">Target Waktu:</span>{' '}
+                          {matched.targetTime}
+                        </div>
+                      )}
+                      {matched.standard && (
+                        <div>
+                          <span className="font-extrabold">Standar:</span> {matched.standard}
+                        </div>
+                      )}
+                      {matched.keyPoints && (
+                        <div>
+                          <span className="font-extrabold">Key Points:</span> {matched.keyPoints}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </>
+            ) : (
+              <input
+                type="text"
+                list={suggestions.length > 0 ? datalistId : undefined}
+                value={row.pointTemuan}
+                onChange={(e) => handleUpdateDraft(row.localId, { pointTemuan: e.target.value })}
+                placeholder={
+                  row.kategori === 'SOS'
+                    ? 'Ketik point pelanggaran SOS manual...'
+                    : row.kategori === 'SPK 3'
+                      ? 'Contoh: Ketidaksesuaian standar SPK 3 area...'
+                      : row.kategori === 'DEFECT'
+                        ? 'Contoh: AC bocor / Chiller tidak dingin / Keramik pecah'
+                        : 'Contoh: Renovasi area outdoor / Pemasangan exhaust'
+                }
+                className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-[#F4F5F9] px-3 text-xs font-bold text-slate-900 placeholder-slate-400 focus:border-[#3B5BDB] focus:bg-white focus:outline-none"
+              />
+            )}
+
             {suggestions.length > 0 && row.kategori === 'SOS' && (
               <div className="mt-1.5 flex flex-wrap items-center gap-1">
                 <span className="text-[10px] font-medium text-slate-400">Point sebelumnya:</span>
@@ -693,7 +814,12 @@ export function OperationalIssueSection({
                   <button
                     key={`chip-${row.localId}-${pt}`}
                     type="button"
-                    onClick={() => handleUpdateDraft(row.localId, { pointTemuan: pt })}
+                    onClick={() =>
+                      handleUpdateDraft(row.localId, {
+                        pointTemuan: pt,
+                        manualPointMode: false,
+                      })
+                    }
                     className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold transition-colors ${
                       normalizeTextMatchKey(row.pointTemuan) === normalizeTextMatchKey(pt)
                         ? 'border-rose-500 bg-rose-600 text-white'
