@@ -79,6 +79,7 @@ import {
   loadMtdBudgetForDailyRevenue,
   loadMtdBudgetPeriod,
 } from '../utils/mtdBudgetPeriod';
+import { MANPOWER_SCHEDULE_UPDATED_EVENT } from '../utils/manpowerSchedule';
 import { useCurrentDayDate } from '../utils/useCurrentDayDate';
 import { GsiRegionalReportBox } from './GsiRegionalReportBox';
 import { MenuIcon } from './MenuIcon';
@@ -107,7 +108,14 @@ import {
 } from './MomGrowthBadge';
 import {
   WeeklyOvertimeSection,
+  getOvertimeWeekDateRanges,
+  loadCasualExpensesInRange,
+  loadCrewAbsenceInRange,
   loadOvertimeSummary,
+  loadOvertimeSummaryStrict,
+  resolveWeekAbsence,
+  type CasualExpenseSummary,
+  type CrewAbsenceCounts,
 } from './WeeklyOvertimeSection';
 import { WeeklyWeekdayWeekendCompareTable } from './WeeklyWeekdayWeekendCompareTable';
 import {
@@ -338,16 +346,29 @@ export function ReportView({
   const [showReservasiPhone, setShowReservasiPhone] = useState<boolean>(() =>
     loadReservasiShowPhonePref(),
   );
+  const [otSyncTick, setOtSyncTick] = useState(0);
   const now = useCurrentDayDate();
 
   useEffect(() => {
     const handler = () => setDateRange(getReportDateFilter());
-    const onCloudUpdated = () => setRecords(loadReportsForMenu(menu.id));
+    const onCloudUpdated = () => {
+      setRecords(loadReportsForMenu(menu.id));
+      setOtSyncTick((t) => t + 1);
+    };
+    const onOtOrMpUpdated = () => setOtSyncTick((t) => t + 1);
     window.addEventListener(REPORT_FILTER_EVENT, handler);
     window.addEventListener(CLOUD_DATA_UPDATED_EVENT, onCloudUpdated);
+    window.addEventListener('overtime-updated', onOtOrMpUpdated);
+    window.addEventListener('manpower-updated', onOtOrMpUpdated);
+    window.addEventListener(MANPOWER_SCHEDULE_UPDATED_EVENT, onOtOrMpUpdated);
+    window.addEventListener('storage', onOtOrMpUpdated);
     return () => {
       window.removeEventListener(REPORT_FILTER_EVENT, handler);
       window.removeEventListener(CLOUD_DATA_UPDATED_EVENT, onCloudUpdated);
+      window.removeEventListener('overtime-updated', onOtOrMpUpdated);
+      window.removeEventListener('manpower-updated', onOtOrMpUpdated);
+      window.removeEventListener(MANPOWER_SCHEDULE_UPDATED_EVENT, onOtOrMpUpdated);
+      window.removeEventListener('storage', onOtOrMpUpdated);
     };
   }, [menu.id]);
 
@@ -1747,31 +1768,121 @@ export function ReportView({
 
   const overtimeRecapTable = useMemo(() => {
     if (!isOvertime) return null;
-    const otData = loadOvertimeSummary(outletFilter, effectiveToday);
     const yr = effectiveToday.getFullYear();
     const mo = effectiveToday.getMonth();
     const monthPrefix = `${yr}-${String(mo + 1).padStart(2, '0')}`;
     const daysInMonth = new Date(yr, mo + 1, 0).getDate();
     const mShort = effectiveToday.toLocaleString('id-ID', { month: 'short' });
     const mLong = effectiveToday.toLocaleString('id-ID', { month: 'long' }).toUpperCase();
+    const targetOutlets = outletFilter ? [outletFilter] : [...OUTLETS];
+    const currentOtFallback = loadOvertimeSummary(outletFilter, effectiveToday);
 
-    const calcRecMetrics = (list: SubmissionRecord[]) => {
+    const emptyAbsence = (): CrewAbsenceCounts => ({
+      sakit: 0,
+      izin: 0,
+      alfa: 0,
+      resign: 0,
+    });
+
+    const addAbsence = (a: CrewAbsenceCounts, b: CrewAbsenceCounts): CrewAbsenceCounts => ({
+      sakit: a.sakit + b.sakit,
+      izin: a.izin + b.izin,
+      alfa: a.alfa + b.alfa,
+      resign: a.resign + b.resign,
+    });
+
+    const aggregateWeeksForDate = (refDate: Date) => {
+      const weekRanges = getOvertimeWeekDateRanges(refDate);
+      const weeks = weekRanges.map((wr) => ({
+        label: wr.label,
+        range: wr.range,
+        startISO: wr.startISO,
+        endISO: wr.endISO,
+        service: 0,
+        bar: 0,
+        kitchen: 0,
+        budget: 0,
+        est: 0,
+        absence: emptyAbsence(),
+        casual: loadCasualExpensesInRange(outletFilter, wr.startISO, wr.endISO),
+      }));
+
+      for (const out of targetOutlets) {
+        const outOt = outletFilter
+          ? loadOvertimeSummary(out, refDate)
+          : loadOvertimeSummaryStrict(out, refDate);
+        const rate = outOt.rate || 0;
+        for (let idx = 0; idx < weeks.length; idx++) {
+          const w = outOt.weeks[idx];
+          const wr = weekRanges[idx];
+          if (!w || !wr) continue;
+          const totW = w.service + w.bar + w.kitchen;
+          weeks[idx].service += w.service;
+          weeks[idx].bar += w.bar;
+          weeks[idx].kitchen += w.kitchen;
+          weeks[idx].budget += w.budget || 0;
+          weeks[idx].est += totW * rate;
+          const autoAbs = loadCrewAbsenceInRange(out, wr.startISO, wr.endISO);
+          weeks[idx].absence = addAbsence(
+            weeks[idx].absence,
+            resolveWeekAbsence(w, autoAbs),
+          );
+        }
+      }
+      return weeks;
+    };
+
+    const calcRecMetrics = (list: SubmissionRecord[], fallbackRate = currentOtFallback.rate) => {
       let hours = 0;
       let cost = 0;
       for (const r of list) {
         const h = parseNumericInput(r.vals?.[1]);
-        const rate = parseNumericInput(r.vals?.[2]) || otData.rate;
+        const rate = parseNumericInput(r.vals?.[2]) || fallbackRate;
         hours += h;
         cost += h * rate;
       }
       return { count: list.length, hours, cost };
     };
 
+    const renderCasualCell = (casual: CasualExpenseSummary, keyPrefix: string) => {
+      if (casual.totalNominal <= 0 && casual.count === 0) return '-';
+      const tooltip = casual.entries
+        .map((e) => `${e.date}: ${e.note} (${formatRupiah(e.nominal)})`)
+        .join('\n');
+      return (
+        <div key={keyPrefix} className="max-w-[200px] text-left" title={tooltip}>
+          <div className="font-mono font-bold text-amber-700 tabular-nums whitespace-nowrap">
+            {formatRupiah(casual.totalNominal)}
+          </div>
+          {casual.notes.length > 0 && (
+            <div className="truncate text-[10px] font-medium text-slate-500">
+              {casual.notes.slice(0, 2).join(', ')}
+              {casual.notes.length > 2 ? ` (+${casual.notes.length - 2})` : ''}
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    const renderCasualFooterCell = (totalNominal: number, totalCount: number, keyStr: string) => {
+      if (totalNominal <= 0 && totalCount === 0) return '-';
+      return (
+        <div key={keyStr} className="text-left whitespace-nowrap">
+          <div className="font-mono font-bold text-amber-700 tabular-nums">
+            {formatRupiah(totalNominal)}
+          </div>
+          <div className="text-[10px] font-semibold text-slate-500">
+            {totalCount} transaksi casual
+          </div>
+        </div>
+      );
+    };
+
     if (!dateRange && !dateFilter && period === 'mingguan') {
-      const rows = otData.weeks.map((w, idx) => {
+      const aggWeeks = aggregateWeeksForDate(effectiveToday);
+      const rows = aggWeeks.map((w, idx) => {
         const totH = w.service + w.bar + w.kitchen;
-        const est = totH * (otData.rate || 0);
-        const sisa = (w.budget || 0) - est;
+        const sisa = w.budget - w.est;
         return {
           key: `ot-wk-${idx}`,
           cells: [
@@ -1781,12 +1892,16 @@ export function ReportView({
             `${w.kitchen} Jam`,
             `${totH} Jam`,
             formatRupiah(w.budget),
-            formatRupiah(est),
+            formatRupiah(w.est),
             sisa < 0 ? `-${formatRupiah(Math.abs(sisa))}` : formatRupiah(sisa),
+            w.absence.sakit,
+            w.absence.izin,
+            w.absence.alfa,
+            w.absence.resign,
+            renderCasualCell(w.casual, `ot-wk-cas-${idx}`),
           ],
           w,
           totH,
-          est,
           sisa,
         };
       });
@@ -1794,9 +1909,15 @@ export function ReportView({
       const totBar = rows.reduce((s, r) => s + r.w.bar, 0);
       const totKit = rows.reduce((s, r) => s + r.w.kitchen, 0);
       const totH = rows.reduce((s, r) => s + r.totH, 0);
-      const totB = rows.reduce((s, r) => s + (r.w.budget || 0), 0);
-      const totE = rows.reduce((s, r) => s + r.est, 0);
+      const totB = rows.reduce((s, r) => s + r.w.budget, 0);
+      const totE = rows.reduce((s, r) => s + r.w.est, 0);
       const totS = totB - totE;
+      const totSakit = rows.reduce((s, r) => s + r.w.absence.sakit, 0);
+      const totIzin = rows.reduce((s, r) => s + r.w.absence.izin, 0);
+      const totAlfa = rows.reduce((s, r) => s + r.w.absence.alfa, 0);
+      const totResign = rows.reduce((s, r) => s + r.w.absence.resign, 0);
+      const totCasNom = rows.reduce((s, r) => s + r.w.casual.totalNominal, 0);
+      const totCasCnt = rows.reduce((s, r) => s + r.w.casual.count, 0);
       return {
         title: 'REKAP OVERTIME MINGGUAN (CUT OFF 26 – 25)',
         headers: [
@@ -1808,6 +1929,11 @@ export function ReportView({
           { label: 'BUDGET OT' },
           { label: 'ESTIMASI BIAYA' },
           { label: 'SISA / VARIAN' },
+          { label: 'SAKIT', align: 'center' as const },
+          { label: 'IZIN', align: 'center' as const },
+          { label: 'ALFA', align: 'center' as const },
+          { label: 'RESIGN', align: 'center' as const },
+          { label: 'CASUAL (PATTY CASH)', align: 'left' as const },
         ],
         rows: rows.map((r) => ({ key: r.key, cells: r.cells })),
         footer: [
@@ -1819,23 +1945,55 @@ export function ReportView({
           formatRupiah(totB),
           formatRupiah(totE),
           totS < 0 ? `-${formatRupiah(Math.abs(totS))}` : formatRupiah(totS),
+          totSakit,
+          totIzin,
+          totAlfa,
+          totResign,
+          renderCasualFooterCell(totCasNom, totCasCnt, 'ot-wk-cas-foot'),
         ],
       };
     }
 
     if (!dateRange && !dateFilter && period === 'tahunan') {
+      const calcMonthTotal = (targetYr: number, mIdx: number) => {
+        const prefix = `${targetYr}-${String(mIdx + 1).padStart(2, '0')}`;
+        const monthRef = new Date(targetYr, mIdx, 15);
+        const aggWeeks = aggregateWeeksForDate(monthRef);
+        const service = aggWeeks.reduce((s, w) => s + w.service, 0);
+        const bar = aggWeeks.reduce((s, w) => s + w.bar, 0);
+        const kitchen = aggWeeks.reduce((s, w) => s + w.kitchen, 0);
+        const budget = aggWeeks.reduce((s, w) => s + w.budget, 0);
+        const weeklyHours = service + bar + kitchen;
+        const weeklyCost = aggWeeks.reduce((s, w) => s + w.est, 0);
+        const absence = aggWeeks.reduce(
+          (acc, w) => addAbsence(acc, w.absence),
+          emptyAbsence(),
+        );
+        const legacy = calcRecMetrics(
+          scopedMenuRecords.filter((r) => r.date?.startsWith(prefix)),
+          loadOvertimeSummary(outletFilter, monthRef).rate,
+        );
+        const lastDay = new Date(targetYr, mIdx + 1, 0).getDate();
+        const casual = loadCasualExpensesInRange(
+          outletFilter,
+          `${prefix}-01`,
+          `${prefix}-${String(lastDay).padStart(2, '0')}`,
+        );
+        const hours = weeklyHours + legacy.hours;
+        const cost = weeklyCost + legacy.cost;
+        const sisa = budget - cost;
+        return { service, bar, kitchen, hours, budget, cost, sisa, absence, casual };
+      };
+
       const rows = MONTH_NAMES_ID.map((monthName, mIdx) => {
-        const prefix = `${yr}-${String(mIdx + 1).padStart(2, '0')}`;
-        const m = calcRecMetrics(filteredRecords.filter((r) => r.date?.startsWith(prefix)));
+        const m = calcMonthTotal(yr, mIdx);
         return {
           key: `ot-yr-${mIdx}`,
           monthName,
           ...m,
         };
       });
-      const prevDecCost = calcRecMetrics(
-        scopedMenuRecords.filter((r) => r.date?.startsWith(`${yr - 1}-12`)),
-      ).cost;
+      const prevDecCost = calcMonthTotal(yr - 1, 11).cost;
       const latestMom = computeLatestActiveMomDelta(
         rows.map((r) => r.cost),
         {
@@ -1843,13 +2001,36 @@ export function ReportView({
           maxMonthIdx: effectiveToday.getMonth(),
         },
       );
+      const totSvc = rows.reduce((s, r) => s + r.service, 0);
+      const totBar = rows.reduce((s, r) => s + r.bar, 0);
+      const totKit = rows.reduce((s, r) => s + r.kitchen, 0);
+      const totHours = rows.reduce((s, r) => s + r.hours, 0);
+      const totBudget = rows.reduce((s, r) => s + r.budget, 0);
+      const totCost = rows.reduce((s, r) => s + r.cost, 0);
+      const totSisa = totBudget - totCost;
+      const totSakit = rows.reduce((s, r) => s + r.absence.sakit, 0);
+      const totIzin = rows.reduce((s, r) => s + r.absence.izin, 0);
+      const totAlfa = rows.reduce((s, r) => s + r.absence.alfa, 0);
+      const totResign = rows.reduce((s, r) => s + r.absence.resign, 0);
+      const totCasNom = rows.reduce((s, r) => s + r.casual.totalNominal, 0);
+      const totCasCnt = rows.reduce((s, r) => s + r.casual.count, 0);
+
       return {
         title: `REKAP OVERTIME TAHUNAN (${yr})`,
         headers: [
           { label: 'BULAN', align: 'left' as const },
-          { label: 'JUMLAH DATA', align: 'center' as const },
-          { label: 'TOTAL JAM LEMBUR', align: 'center' as const },
+          { label: 'SERVICE', align: 'center' as const },
+          { label: 'BAR', align: 'center' as const },
+          { label: 'KITCHEN', align: 'center' as const },
+          { label: 'TOTAL JAM', align: 'center' as const },
+          { label: 'BUDGET OT' },
           { label: 'ESTIMASI BIAYA' },
+          { label: 'SISA / VARIAN' },
+          { label: 'SAKIT', align: 'center' as const },
+          { label: 'IZIN', align: 'center' as const },
+          { label: 'ALFA', align: 'center' as const },
+          { label: 'RESIGN', align: 'center' as const },
+          { label: 'CASUAL (PATTY CASH)', align: 'left' as const },
           { label: 'VS BULAN LALU' },
         ],
         rows: rows.map((r, mIdx) => {
@@ -1863,9 +2044,18 @@ export function ReportView({
             key: r.key,
             cells: [
               r.monthName,
-              r.count,
+              `${r.service} Jam`,
+              `${r.bar} Jam`,
+              `${r.kitchen} Jam`,
               `${r.hours} Jam`,
+              formatRupiah(r.budget),
               formatRupiah(r.cost),
+              r.sisa < 0 ? `-${formatRupiah(Math.abs(r.sisa))}` : formatRupiah(r.sisa),
+              r.absence.sakit,
+              r.absence.izin,
+              r.absence.alfa,
+              r.absence.resign,
+              renderCasualCell(r.casual, `ot-yr-cas-${mIdx}`),
               <MomGrowthBadge
                 key={`ot-mom-${mIdx}`}
                 current={r.cost}
@@ -1879,9 +2069,18 @@ export function ReportView({
         }),
         footer: [
           `TOTAL ${yr}`,
-          rows.reduce((s, r) => s + r.count, 0),
-          `${rows.reduce((s, r) => s + r.hours, 0)} Jam`,
-          formatRupiah(rows.reduce((s, r) => s + r.cost, 0)),
+          `${totSvc} Jam`,
+          `${totBar} Jam`,
+          `${totKit} Jam`,
+          `${totHours} Jam`,
+          formatRupiah(totBudget),
+          formatRupiah(totCost),
+          totSisa < 0 ? `-${formatRupiah(Math.abs(totSisa))}` : formatRupiah(totSisa),
+          totSakit,
+          totIzin,
+          totAlfa,
+          totResign,
+          renderCasualFooterCell(totCasNom, totCasCnt, 'ot-yr-cas-foot'),
           <span
             key="ot-yr-foot-mom"
             className={`font-mono font-bold ${getMomColorClass(latestMom.delta, true)}`}
@@ -1902,12 +2101,32 @@ export function ReportView({
       if (dateRange && !matchesReportDateRange(iso, dateRange)) continue;
       if (dateFilter && iso !== dateFilter) continue;
       const m = calcRecMetrics(filteredRecords.filter((r) => r.date === iso));
+      const absence = loadCrewAbsenceInRange(outletFilter, iso, iso);
+      const casual = loadCasualExpensesInRange(outletFilter, iso, iso);
       rows.push({
         key: `ot-day-${iso}`,
-        cells: [`${String(d).padStart(2, '0')} ${mShort}`, m.count, `${m.hours} Jam`, formatRupiah(m.cost)],
+        cells: [
+          `${String(d).padStart(2, '0')} ${mShort}`,
+          m.count,
+          `${m.hours} Jam`,
+          formatRupiah(m.cost),
+          absence.sakit,
+          absence.izin,
+          absence.alfa,
+          absence.resign,
+          renderCasualCell(casual, `ot-day-cas-${iso}`),
+        ],
         ...m,
+        absence,
+        casual,
       });
     }
+    const totSakit = rows.reduce((s, r) => s + r.absence.sakit, 0);
+    const totIzin = rows.reduce((s, r) => s + r.absence.izin, 0);
+    const totAlfa = rows.reduce((s, r) => s + r.absence.alfa, 0);
+    const totResign = rows.reduce((s, r) => s + r.absence.resign, 0);
+    const totCasNom = rows.reduce((s, r) => s + r.casual.totalNominal, 0);
+    const totCasCnt = rows.reduce((s, r) => s + r.casual.count, 0);
     return {
       title:
         period === 'harian'
@@ -1918,6 +2137,11 @@ export function ReportView({
         { label: 'JUMLAH DATA', align: 'center' as const },
         { label: 'TOTAL JAM LEMBUR', align: 'center' as const },
         { label: 'ESTIMASI BIAYA' },
+        { label: 'SAKIT', align: 'center' as const },
+        { label: 'IZIN', align: 'center' as const },
+        { label: 'ALFA', align: 'center' as const },
+        { label: 'RESIGN', align: 'center' as const },
+        { label: 'CASUAL (PATTY CASH)', align: 'left' as const },
       ],
       rows: rows.map((r) => ({ key: r.key, cells: r.cells })),
       footer: [
@@ -1925,9 +2149,14 @@ export function ReportView({
         rows.reduce((s, r) => s + r.count, 0),
         `${rows.reduce((s, r) => s + r.hours, 0)} Jam`,
         formatRupiah(rows.reduce((s, r) => s + r.cost, 0)),
+        totSakit,
+        totIzin,
+        totAlfa,
+        totResign,
+        renderCasualFooterCell(totCasNom, totCasCnt, 'ot-day-cas-foot'),
       ],
     };
-  }, [isOvertime, outletFilter, effectiveToday, dateRange, dateFilter, period, filteredRecords]);
+  }, [isOvertime, outletFilter, effectiveToday, dateRange, dateFilter, period, filteredRecords, scopedMenuRecords, otSyncTick]);
 
   const reservasiSummaryData = useMemo(() => {
     if (!isReservasi) return null;

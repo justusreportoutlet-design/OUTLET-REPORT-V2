@@ -41,6 +41,7 @@ import {
   SCHEDULE_SHIFT_CODES,
   buildWorkingScheduleWaText,
   getScheduleCodeDef,
+  isAlfaShiftCode,
   isCasualPosition,
   isIzinShiftCode,
   isOffShiftCode,
@@ -799,7 +800,10 @@ export function DashboardManpowerAndCompetencySection({
         const izinCount = regularOffRows.filter((r) =>
           isIzinShiftCode(r.code),
         ).length;
-        const offCount = regularOffRows.length - sickCount - izinCount;
+        const alfaCount = regularOffRows.filter((r) =>
+          isAlfaShiftCode(r.code),
+        ).length;
+        const offCount = regularOffRows.length - sickCount - izinCount - alfaCount;
         return {
           outlet: s.outlet,
           inchargeStaff: s.inchargeRows.map((r) => ({
@@ -810,6 +814,7 @@ export function DashboardManpowerAndCompetencySection({
           offCount,
           sickCount,
           izinCount,
+          alfaCount,
         };
       }),
     });

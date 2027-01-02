@@ -1,3 +1,4 @@
+import { OUTLETS } from '../data/menus';
 import { syncLocalObjectStoreToCloud } from './cloudSync';
 
 export const MANPOWER_SCHEDULE_UPDATED_EVENT = 'manpowerschedule-updated';
@@ -113,6 +114,16 @@ export const SCHEDULE_EXTRA_CODES: readonly ScheduleCodeDef[] = [
     pillInactiveClasses:
       'border-yellow-200 bg-yellow-50 text-yellow-800 hover:bg-yellow-100',
   },
+  {
+    code: 'A',
+    time: 'Alfa',
+    label: 'A',
+    isWorkShift: false,
+    cellClasses: 'bg-red-50 text-red-700 font-extrabold',
+    pillActiveClasses: 'border-red-600 bg-red-600 text-white shadow-xs',
+    pillInactiveClasses:
+      'border-red-200 bg-red-50 text-red-700 hover:bg-red-100',
+  },
 ];
 
 export const ALL_SCHEDULE_CODES: readonly ScheduleCodeDef[] = [
@@ -154,6 +165,59 @@ export function isSickShiftCode(code?: string): boolean {
 export function isIzinShiftCode(code?: string): boolean {
   const clean = (code ?? '').trim().toUpperCase();
   return clean === 'I';
+}
+
+export function isAlfaShiftCode(code?: string): boolean {
+  const clean = (code ?? '').trim().toUpperCase();
+  return clean === 'A' || clean === 'ALFA' || clean === 'ALPA' || clean === 'ALPHA';
+}
+
+/**
+ * Counts Sakit (S), Izin (I), and Alfa (A) automatically from Schedule entries
+ * across every calendar date in [startISO, endISO].
+ */
+export function countScheduleAbsenceInRange(
+  outletFilter: string | undefined,
+  startISO: string,
+  endISO: string,
+): { sakit: number; izin: number; alfa: number } {
+  const totals = { sakit: 0, izin: 0, alfa: 0 };
+  const sMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startISO.trim());
+  const eMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(endISO.trim());
+  if (!sMatch || !eMatch) return totals;
+
+  const startDt = new Date(Number(sMatch[1]), Number(sMatch[2]) - 1, Number(sMatch[3]));
+  const endDt = new Date(Number(eMatch[1]), Number(eMatch[2]) - 1, Number(eMatch[3]));
+  if (startDt > endDt) return totals;
+
+  const norm = normalizeOutlet(outletFilter);
+  const outletsToScan: string[] = norm ? [norm] : [...OUTLETS];
+
+  for (const out of outletsToScan) {
+    const store = loadManpowerScheduleStore(out);
+    const months = store.months;
+    if (!months || typeof months !== 'object') continue;
+
+    const cur = new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate());
+    while (cur <= endDt) {
+      const mKey = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}`;
+      const dayStr = String(cur.getDate());
+      const monthMap = months[mKey];
+      if (monthMap && typeof monthMap === 'object') {
+        for (const staffMap of Object.values(monthMap)) {
+          if (!staffMap || typeof staffMap !== 'object') continue;
+          const code = staffMap[dayStr];
+          if (!code) continue;
+          if (isSickShiftCode(code)) totals.sakit += 1;
+          else if (isIzinShiftCode(code)) totals.izin += 1;
+          else if (isAlfaShiftCode(code)) totals.alfa += 1;
+        }
+      }
+      cur.setDate(cur.getDate() + 1);
+    }
+  }
+
+  return totals;
 }
 
 export interface ManpowerScheduleStore {
@@ -334,6 +398,7 @@ export interface WorkingScheduleWaOutletBlock {
   offCount: number;
   sickCount?: number;
   izinCount?: number;
+  alfaCount?: number;
 }
 
 const MONTH_NAME_ID = [
@@ -429,11 +494,13 @@ export function buildWorkingScheduleWaText(params: {
   let offCount = 0;
   let sickCount = 0;
   let izinCount = 0;
+  let alfaCount = 0;
 
   for (const block of outletBlocks) {
     offCount += block.offCount;
     sickCount += block.sickCount ?? 0;
     izinCount += block.izinCount ?? 0;
+    alfaCount += block.alfaCount ?? 0;
     for (const s of block.inchargeStaff) {
       if (isCasualPosition(s.role, s.jabatan)) {
         casualCount += 1;
@@ -457,6 +524,9 @@ export function buildWorkingScheduleWaText(params: {
   }
   if (izinCount > 0) {
     lines.push(`*STAFF IZIN* : ${izinCount}`);
+  }
+  if (alfaCount > 0) {
+    lines.push(`*STAFF ALFA* : ${alfaCount}`);
   }
 
   lines.push(

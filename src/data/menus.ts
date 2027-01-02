@@ -393,7 +393,7 @@ export const MENUS: MenuDefinition[] = [
       {
         label: 'Shift / Status',
         placeholder: 'Shift / Status',
-        quickOptions: ['Shift Pagi', 'Middle', 'Closing', 'Off', 'Izin', 'Sakit'],
+        quickOptions: ['Shift Pagi', 'Middle', 'Closing', 'Off', 'Izin', 'Sakit', 'Alfa', 'Resign'],
       },
     ],
   },
