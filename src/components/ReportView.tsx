@@ -101,6 +101,11 @@ import {
   isSpecialRecapMenuId,
 } from './SpecialMenuRecapSection';
 import {
+  MomGrowthBadge,
+  computeLatestActiveMomDelta,
+  getMomColorClass,
+} from './MomGrowthBadge';
+import {
   WeeklyOvertimeSection,
   loadOvertimeSummary,
 } from './WeeklyOvertimeSection';
@@ -903,6 +908,39 @@ export function ReportView({
       { key: 'thirdParty' as const, label: 'Third Party' },
     ];
 
+    type PettyCatColKey =
+      | 'commodity'
+      | 'nonCommodity'
+      | 'maintenance'
+      | 'atk'
+      | 'asset'
+      | 'casual'
+      | 'pettyLain'
+      | 'thirdParty';
+
+    const mapPcCatToKey = (category?: string): PettyCatColKey => {
+      const norm = (category ?? '').trim().toLowerCase();
+      if (norm.includes('non commodity')) return 'nonCommodity';
+      if (norm.includes('commodity')) return 'commodity';
+      if (norm.includes('maintenance')) return 'maintenance';
+      if (norm === 'atk' || norm.includes('atk')) return 'atk';
+      if (norm.includes('asset')) return 'asset';
+      if (norm.includes('casual')) return 'casual';
+      if (norm.includes('third party')) return 'thirdParty';
+      return 'pettyLain';
+    };
+
+    const emptyCatTotals = (): Record<PettyCatColKey, number> => ({
+      commodity: 0,
+      nonCommodity: 0,
+      maintenance: 0,
+      atk: 0,
+      asset: 0,
+      casual: 0,
+      pettyLain: 0,
+      thirdParty: 0,
+    });
+
     type YearlyPattyItem = {
       key: string;
       date: string;
@@ -917,6 +955,7 @@ export function ReportView({
       mtdRevenue: 0,
       itemNames: [] as string[],
       pcItems: [] as YearlyPattyItem[],
+      catTotals: emptyCatTotals(),
       budgetPct: null as number | null,
       nominalBudget: 0,
       usagePct: null as number | null,
@@ -1004,15 +1043,23 @@ export function ReportView({
           : 0;
       let count = moRecs.length;
       if (isPattyCash) {
-        const pcItems: YearlyPattyItem[] = moRecs.map((r, rIdx) => ({
-          key: `f-${prefix}-${r.ts}-${rIdx}`,
-          date: r.date || prefix,
-          outlet: r.outlet?.trim() || '-',
-          category: r.vals?.[0]?.trim() || '-',
-          itemName: r.vals?.[1]?.trim() || '-',
-          nominal: parseNumericInput(r.vals?.[2]),
-          source: 'form' as const,
-        }));
+        const catTotals = emptyCatTotals();
+        const pcItems: YearlyPattyItem[] = moRecs.map((r, rIdx) => {
+          const catRaw = r.vals?.[0]?.trim() || '-';
+          const itemNominal = parseNumericInput(r.vals?.[2]);
+          if (itemNominal > 0) {
+            catTotals[mapPcCatToKey(catRaw)] += itemNominal;
+          }
+          return {
+            key: `f-${prefix}-${r.ts}-${rIdx}`,
+            date: r.date || prefix,
+            outlet: r.outlet?.trim() || '-',
+            category: catRaw,
+            itemName: r.vals?.[1]?.trim() || '-',
+            nominal: itemNominal,
+            source: 'form' as const,
+          };
+        });
         const outletsWithPc = new Set<string>();
         for (const r of moRecs) {
           outletsWithPc.add(r.outlet?.trim() || 'DEFAULT');
@@ -1029,6 +1076,7 @@ export function ReportView({
             const val = Number(mRow[colDef.key] ?? 0) || 0;
             if (val > 0) {
               sumCols += val;
+              catTotals[colDef.key] += val;
               pcItems.push({
                 key: `m-${prefix}-${mRow.date ?? ''}-${mIdx}-${colDef.key}`,
                 date: mRow.date || prefix,
@@ -1140,6 +1188,7 @@ export function ReportView({
           mtdRevenue,
           itemNames,
           pcItems,
+          catTotals,
           budgetPct,
           nominalBudget,
           usagePct,
@@ -1333,22 +1382,32 @@ export function ReportView({
         const ach = mtdBudget > 0 ? `${((actual / mtdBudget) * 100).toFixed(1)}%` : '-';
         return {
           key: `mb-yr-${mIdx}`,
-          cells: [
-            monthName,
-            formatRupiah(mtdBudget),
-            formatRupiah(targetSum),
-            formatRupiah(actual),
-            mtdBudget > 0 || actual > 0 ? formatRupiah(variance) : '-',
-            ach,
-          ],
+          mIdx,
+          monthName,
           mtdBudget,
           targetSum,
           actual,
+          variance,
+          ach,
         };
       });
+      const prevDecActual = dailyRevRecs
+        .filter((r) => r.date?.startsWith(`${yr - 1}-12`))
+        .reduce((s, r) => {
+          const vals = r.vals ?? [];
+          const cr = parseNumericInput(vals[11]);
+          return s + (cr > 0 ? cr : parseNumericInput(vals[1]) + parseNumericInput(vals[4]));
+        }, 0);
       const totB = rows.reduce((s, r) => s + r.mtdBudget, 0);
       const totT = rows.reduce((s, r) => s + r.targetSum, 0);
       const totA = rows.reduce((s, r) => s + r.actual, 0);
+      const latestMom = computeLatestActiveMomDelta(
+        rows.map((r) => r.actual),
+        {
+          prevYearDec: prevDecActual > 0 ? prevDecActual : null,
+          maxMonthIdx: effectiveToday.getMonth(),
+        },
+      );
       return {
         currentBudgetData,
         title: `REKAP TAHUNAN MTD BUDGET & TARGET (${yr})`,
@@ -1359,8 +1418,34 @@ export function ReportView({
           { label: 'ACTUAL REVENUE' },
           { label: 'VARIANCE' },
           { label: 'ACH', align: 'center' as const },
+          { label: 'VS BULAN LALU' },
         ],
-        rows: rows.map((r) => ({ key: r.key, cells: r.cells })),
+        rows: rows.map((r, mIdx) => {
+          const prevVal =
+            mIdx === 0
+              ? prevDecActual > 0
+                ? prevDecActual
+                : null
+              : rows[mIdx - 1].actual;
+          return {
+            key: r.key,
+            cells: [
+              r.monthName,
+              formatRupiah(r.mtdBudget),
+              formatRupiah(r.targetSum),
+              formatRupiah(r.actual),
+              r.mtdBudget > 0 || r.actual > 0 ? formatRupiah(r.variance) : '-',
+              r.ach,
+              <MomGrowthBadge
+                key={`mb-mom-${mIdx}`}
+                current={r.actual}
+                previous={prevVal}
+                isFutureEmpty={mIdx > effectiveToday.getMonth() && r.actual === 0}
+                prevLabel={mIdx === 0 ? `Des ${yr - 1}` : rows[mIdx - 1].monthName}
+              />,
+            ],
+          };
+        }),
         footer: [
           `TOTAL ${yr}`,
           formatRupiah(totB),
@@ -1368,6 +1453,12 @@ export function ReportView({
           formatRupiah(totA),
           formatRupiah(totA - totB),
           totB > 0 ? `${((totA / totB) * 100).toFixed(1)}%` : '-',
+          <span
+            key="mb-yr-foot-mom"
+            className={`font-mono font-bold ${getMomColorClass(latestMom.delta)}`}
+          >
+            {latestMom.label}
+          </span>,
         ],
       };
     }
@@ -1498,10 +1589,20 @@ export function ReportView({
         const st = countStatus(filteredRecords.filter((r) => r.date?.startsWith(prefix)));
         return {
           key: `mp-yr-${mIdx}`,
-          cells: [monthName, mpSum.totalBudget, mpSum.totalActual, st.hadir, st.offIzin, st.total],
+          monthName,
           ...st,
         };
       });
+      const prevDecMp = countStatus(
+        scopedMenuRecords.filter((r) => r.date?.startsWith(`${yr - 1}-12`)),
+      ).hadir;
+      const latestMom = computeLatestActiveMomDelta(
+        rows.map((r) => r.hadir),
+        {
+          prevYearDec: prevDecMp > 0 ? prevDecMp : null,
+          maxMonthIdx: effectiveToday.getMonth(),
+        },
+      );
       return {
         title: `REKAP MAN POWER TAHUNAN (${yr})`,
         headers: [
@@ -1511,8 +1612,34 @@ export function ReportView({
           { label: 'SHIFT HADIR', align: 'center' as const },
           { label: 'OFF / IZIN / SAKIT', align: 'center' as const },
           { label: 'TOTAL INPUT', align: 'center' as const },
+          { label: 'VS BULAN LALU' },
         ],
-        rows: rows.map((r) => ({ key: r.key, cells: r.cells })),
+        rows: rows.map((r, mIdx) => {
+          const prevVal =
+            mIdx === 0
+              ? prevDecMp > 0
+                ? prevDecMp
+                : null
+              : rows[mIdx - 1].hadir;
+          return {
+            key: r.key,
+            cells: [
+              r.monthName,
+              mpSum.totalBudget,
+              mpSum.totalActual,
+              r.hadir,
+              r.offIzin,
+              r.total,
+              <MomGrowthBadge
+                key={`mp-mom-${mIdx}`}
+                current={r.hadir}
+                previous={prevVal}
+                isFutureEmpty={mIdx > effectiveToday.getMonth() && r.total === 0}
+                prevLabel={mIdx === 0 ? `Des ${yr - 1}` : rows[mIdx - 1].monthName}
+              />,
+            ],
+          };
+        }),
         footer: [
           `TOTAL ${yr}`,
           mpSum.totalBudget,
@@ -1520,6 +1647,12 @@ export function ReportView({
           rows.reduce((s, r) => s + r.hadir, 0),
           rows.reduce((s, r) => s + r.offIzin, 0),
           rows.reduce((s, r) => s + r.total, 0),
+          <span
+            key="mp-yr-foot-mom"
+            className={`font-mono font-bold ${getMomColorClass(latestMom.delta)}`}
+          >
+            {latestMom.label}
+          </span>,
         ],
       };
     }
@@ -1696,10 +1829,20 @@ export function ReportView({
         const m = calcRecMetrics(filteredRecords.filter((r) => r.date?.startsWith(prefix)));
         return {
           key: `ot-yr-${mIdx}`,
-          cells: [monthName, m.count, `${m.hours} Jam`, formatRupiah(m.cost)],
+          monthName,
           ...m,
         };
       });
+      const prevDecCost = calcRecMetrics(
+        scopedMenuRecords.filter((r) => r.date?.startsWith(`${yr - 1}-12`)),
+      ).cost;
+      const latestMom = computeLatestActiveMomDelta(
+        rows.map((r) => r.cost),
+        {
+          prevYearDec: prevDecCost > 0 ? prevDecCost : null,
+          maxMonthIdx: effectiveToday.getMonth(),
+        },
+      );
       return {
         title: `REKAP OVERTIME TAHUNAN (${yr})`,
         headers: [
@@ -1707,13 +1850,44 @@ export function ReportView({
           { label: 'JUMLAH DATA', align: 'center' as const },
           { label: 'TOTAL JAM LEMBUR', align: 'center' as const },
           { label: 'ESTIMASI BIAYA' },
+          { label: 'VS BULAN LALU' },
         ],
-        rows: rows.map((r) => ({ key: r.key, cells: r.cells })),
+        rows: rows.map((r, mIdx) => {
+          const prevVal =
+            mIdx === 0
+              ? prevDecCost > 0
+                ? prevDecCost
+                : null
+              : rows[mIdx - 1].cost;
+          return {
+            key: r.key,
+            cells: [
+              r.monthName,
+              r.count,
+              `${r.hours} Jam`,
+              formatRupiah(r.cost),
+              <MomGrowthBadge
+                key={`ot-mom-${mIdx}`}
+                current={r.cost}
+                previous={prevVal}
+                invertColor
+                isFutureEmpty={mIdx > effectiveToday.getMonth() && r.cost === 0}
+                prevLabel={mIdx === 0 ? `Des ${yr - 1}` : rows[mIdx - 1].monthName}
+              />,
+            ],
+          };
+        }),
         footer: [
           `TOTAL ${yr}`,
           rows.reduce((s, r) => s + r.count, 0),
           `${rows.reduce((s, r) => s + r.hours, 0)} Jam`,
           formatRupiah(rows.reduce((s, r) => s + r.cost, 0)),
+          <span
+            key="ot-yr-foot-mom"
+            className={`font-mono font-bold ${getMomColorClass(latestMom.delta, true)}`}
+          >
+            {latestMom.label}
+          </span>,
         ],
       };
     }
@@ -1921,6 +2095,9 @@ export function ReportView({
     };
 
     if (!dateRange && !dateFilter && period === 'tahunan') {
+      const prevDecPax = calcResMetrics(
+        scopedMenuRecords.filter((r) => r.date?.startsWith(`${yr - 1}-12`)),
+      ).totalPax;
       const items = MONTH_NAMES_ID.map((monthName, mIdx) => {
         const prefix = `${yr}-${String(mIdx + 1).padStart(2, '0')}`;
         const dayRecords = filteredRecords.filter((r) =>
@@ -1934,11 +2111,50 @@ export function ReportView({
           ...m,
         };
       });
+      const latestMom = computeLatestActiveMomDelta(
+        items.map((i) => i.totalPax),
+        {
+          prevYearDec: prevDecPax > 0 ? prevDecPax : null,
+          maxMonthIdx: effectiveToday.getMonth(),
+        },
+      );
       return {
         title: `REKAP RESERVASI TAHUNAN (${yr})`,
-        headers: [{ label: 'BULAN', align: 'left' as const }, ...metricHeaders],
-        items,
-        footer: buildFooter(`TOTAL ${yr}`, items),
+        headers: [
+          { label: 'BULAN', align: 'left' as const },
+          ...metricHeaders,
+          { label: 'VS BULAN LALU' },
+        ],
+        items: items.map((it, mIdx) => {
+          const prevVal =
+            mIdx === 0
+              ? prevDecPax > 0
+                ? prevDecPax
+                : null
+              : items[mIdx - 1].totalPax;
+          return {
+            ...it,
+            cells: [
+              ...it.cells,
+              <MomGrowthBadge
+                key={`res-mom-${mIdx}`}
+                current={it.totalPax}
+                previous={prevVal}
+                isFutureEmpty={mIdx > effectiveToday.getMonth() && it.totalPax === 0}
+                prevLabel={mIdx === 0 ? `Des ${yr - 1}` : items[mIdx - 1].label}
+              />,
+            ] as ReactNode[],
+          };
+        }),
+        footer: [
+          ...buildFooter(`TOTAL ${yr}`, items),
+          <span
+            key="res-yr-foot-mom"
+            className={`font-mono font-bold ${getMomColorClass(latestMom.delta)}`}
+          >
+            {latestMom.label}
+          </span>,
+        ] as ReactNode[],
       };
     }
 
@@ -2116,11 +2332,69 @@ export function ReportView({
         const m = buildMetricsCells(filteredRecords.filter((r) => r.date?.startsWith(prefix)));
         return { key: `gen-yr-${mIdx}`, label: monthName, ...m };
       });
+      const metricIdx =
+        menu.id === 'operationalIssue'
+          ? 0
+          : menu.id === 'menuStrategi' || menu.id === 'energyCost'
+            ? 2
+            : 1;
+      const invertGen =
+        menu.id === 'operationalIssue' ||
+        menu.id === 'energyCost' ||
+        menu.id === 'voidBill' ||
+        menu.id === 'thirdParty' ||
+        menu.id === 'guestComplaintReport';
+      const prevDecNums = buildMetricsCells(
+        scopedMenuRecords.filter((r) => r.date?.startsWith(`${yr - 1}-12`)),
+      ).nums;
+      const prevDecVal = prevDecNums[metricIdx] ?? 0;
+      const latestMom = computeLatestActiveMomDelta(
+        items.map((i) => i.nums[metricIdx] ?? 0),
+        {
+          prevYearDec: prevDecVal > 0 ? prevDecVal : null,
+          maxMonthIdx: effectiveToday.getMonth(),
+        },
+      );
       return {
         title: `REKAP TAHUNAN ${menu.label} (${yr})`,
-        headers: [{ label: 'BULAN', align: 'left' as const }, ...metricHeaders],
-        rows: items.map((i) => ({ key: i.key, cells: [i.label, ...i.cells] })),
-        footer: buildFooter(`TOTAL ${yr}`, items.map((i) => i.nums)),
+        headers: [
+          { label: 'BULAN', align: 'left' as const },
+          ...metricHeaders,
+          { label: 'VS BULAN LALU' },
+        ],
+        rows: items.map((i, mIdx) => {
+          const curVal = i.nums[metricIdx] ?? 0;
+          const prevVal =
+            mIdx === 0
+              ? prevDecVal > 0
+                ? prevDecVal
+                : null
+              : (items[mIdx - 1].nums[metricIdx] ?? 0);
+          return {
+            key: i.key,
+            cells: [
+              i.label,
+              ...i.cells,
+              <MomGrowthBadge
+                key={`gen-mom-${mIdx}`}
+                current={curVal}
+                previous={prevVal}
+                invertColor={invertGen}
+                isFutureEmpty={mIdx > effectiveToday.getMonth() && curVal === 0}
+                prevLabel={mIdx === 0 ? `Des ${yr - 1}` : items[mIdx - 1].label}
+              />,
+            ],
+          };
+        }),
+        footer: [
+          ...buildFooter(`TOTAL ${yr}`, items.map((i) => i.nums)),
+          <span
+            key="gen-yr-foot-mom"
+            className={`font-mono font-bold ${getMomColorClass(latestMom.delta, invertGen)}`}
+          >
+            {latestMom.label}
+          </span>,
+        ],
       };
     }
 
@@ -2606,12 +2880,21 @@ export function ReportView({
     });
     const grandTotal = rows.reduce((s, r) => s + r.agg.rowTotal, 0);
 
+    const isYearly = !dateRange && !dateFilter && period === 'tahunan';
+    const prevDecDiscountTotal = isYearly
+      ? aggregateList(
+          scopedMenuRecords.filter((r) => r.date?.startsWith(`${yr - 1}-12`)),
+        ).rowTotal
+      : 0;
+
     return {
       title,
       firstColHeader,
       bankCols,
       backupCols,
       rows,
+      isYearly,
+      prevDecDiscountTotal,
       totals: {
         totalCeo,
         totalInvestor,
@@ -2626,7 +2909,7 @@ export function ReportView({
       },
       normalizeKey,
     };
-  }, [isDailyRevenue, effectiveToday, filteredRecords, allRecordsForPeriod, outletFilter, dateRange, dateFilter, period]);
+  }, [isDailyRevenue, effectiveToday, filteredRecords, scopedMenuRecords, allRecordsForPeriod, outletFilter, dateRange, dateFilter, period]);
 
   const weeklyRevenueImage = useMemo(() => {
     if (!isDailyRevenue) return null;
@@ -3625,44 +3908,105 @@ export function ReportView({
               />
             )}
 
-            {yearlySummaryData && (
-              <ReportPeriodTable
-                title={`REKAP GOOGLE REVIEW TAHUNAN (JANUARI – DESEMBER ${now.getFullYear()})`}
-                headers={[
-                  { label: 'BULAN', align: 'left' },
-                  { label: '5 ★', align: 'center' },
-                  { label: '4 ★', align: 'center' },
-                  { label: '3 ★', align: 'center' },
-                  { label: '2 ★', align: 'center' },
-                  { label: '1 ★', align: 'center' },
-                  { label: 'TOTAL ULASAN' },
-                  { label: 'RATING', align: 'center' },
-                ]}
-                rows={yearlySummaryData.map((mo) => ({
-                  key: `gr-yr-${mo.monthName}`,
-                  cells: [
-                    mo.monthName,
-                    mo.stars[0],
-                    mo.stars[1],
-                    mo.stars[2],
-                    mo.stars[3],
-                    mo.stars[4],
-                    mo.grTotal,
-                    mo.grAvg !== null ? `★ ${mo.grAvg.toFixed(1)}` : '-',
-                  ],
-                }))}
-                footer={[
-                  `TOTAL ${now.getFullYear()}`,
-                  yearlySummaryData.reduce((s, m) => s + m.stars[0], 0),
-                  yearlySummaryData.reduce((s, m) => s + m.stars[1], 0),
-                  yearlySummaryData.reduce((s, m) => s + m.stars[2], 0),
-                  yearlySummaryData.reduce((s, m) => s + m.stars[3], 0),
-                  yearlySummaryData.reduce((s, m) => s + m.stars[4], 0),
-                  yearlySummaryData.reduce((s, m) => s + m.grTotal, 0),
-                  '-',
-                ]}
-              />
-            )}
+            {yearlySummaryData && (() => {
+              const yr = now.getFullYear();
+              const prevDecGrRecs = scopedMenuRecords.filter((r) =>
+                r.date?.startsWith(`${yr - 1}-12`),
+              );
+              const prevDecStars = [0, 0, 0, 0, 0];
+              for (const r of prevDecGrRecs) {
+                for (const row of r.matrix?.values ?? []) {
+                  for (let ci = 0; ci < 5; ci++) {
+                    prevDecStars[ci] += Number(row?.[ci] ?? 0) || 0;
+                  }
+                }
+              }
+              const prevDecGrTotal = prevDecStars.reduce((a, b) => a + b, 0);
+              const prevDecGrAvg =
+                prevDecGrTotal > 0
+                  ? (prevDecStars[0] * 5 +
+                      prevDecStars[1] * 4 +
+                      prevDecStars[2] * 3 +
+                      prevDecStars[3] * 2 +
+                      prevDecStars[4]) /
+                    prevDecGrTotal
+                  : null;
+              const latestMom = computeLatestActiveMomDelta(
+                yearlySummaryData.map((m) => m.grAvg),
+                {
+                  mode: 'points',
+                  prevYearDec: prevDecGrAvg,
+                  maxMonthIdx: effectiveToday.getMonth(),
+                },
+              );
+              return (
+                <ReportPeriodTable
+                  title={`REKAP GOOGLE REVIEW TAHUNAN (JANUARI – DESEMBER ${yr})`}
+                  headers={[
+                    { label: 'BULAN', align: 'left' },
+                    { label: '5 ★', align: 'center' },
+                    { label: '4 ★', align: 'center' },
+                    { label: '3 ★', align: 'center' },
+                    { label: '2 ★', align: 'center' },
+                    { label: '1 ★', align: 'center' },
+                    { label: 'TOTAL ULASAN' },
+                    { label: 'RATING', align: 'center' },
+                    { label: 'VS BULAN LALU' },
+                  ]}
+                  rows={yearlySummaryData.map((mo, mIdx) => {
+                    const prevAvg =
+                      mIdx === 0
+                        ? prevDecGrAvg
+                        : yearlySummaryData[mIdx - 1].grAvg;
+                    return {
+                      key: `gr-yr-${mo.monthName}`,
+                      cells: [
+                        mo.monthName,
+                        mo.stars[0],
+                        mo.stars[1],
+                        mo.stars[2],
+                        mo.stars[3],
+                        mo.stars[4],
+                        mo.grTotal,
+                        mo.grAvg !== null ? `★ ${mo.grAvg.toFixed(1)}` : '-',
+                        <MomGrowthBadge
+                          key={`gr-mom-${mIdx}`}
+                          current={mo.grAvg ?? 0}
+                          previous={mo.grAvg !== null ? prevAvg : null}
+                          mode="points"
+                          unit="★"
+                          decimals={1}
+                          isFutureEmpty={mo.grAvg === null}
+                          prevLabel={
+                            mIdx === 0
+                              ? `Des ${yr - 1}`
+                              : yearlySummaryData[mIdx - 1].monthName
+                          }
+                        />,
+                      ],
+                    };
+                  })}
+                  footer={[
+                    `TOTAL ${yr}`,
+                    yearlySummaryData.reduce((s, m) => s + m.stars[0], 0),
+                    yearlySummaryData.reduce((s, m) => s + m.stars[1], 0),
+                    yearlySummaryData.reduce((s, m) => s + m.stars[2], 0),
+                    yearlySummaryData.reduce((s, m) => s + m.stars[3], 0),
+                    yearlySummaryData.reduce((s, m) => s + m.stars[4], 0),
+                    yearlySummaryData.reduce((s, m) => s + m.grTotal, 0),
+                    '-',
+                    <span
+                      key="gr-yr-foot-mom"
+                      className={`font-mono font-bold ${getMomColorClass(latestMom.delta)}`}
+                    >
+                      {latestMom.label === '-'
+                        ? '-'
+                        : `${latestMom.delta.direction === 'up' ? '▲ +' : latestMom.delta.direction === 'down' ? '▼ ' : '▬ '}${latestMom.delta.diff.toLocaleString('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}★`}
+                    </span>,
+                  ]}
+                />
+              );
+            })()}
           </div>
         )}
 
@@ -3772,52 +4116,100 @@ export function ReportView({
               />
             )}
 
-            {yearlySummaryData && (
-              <>
-                <ReportPeriodTable
-                  title={`REKAP DAILY REVENUE TAHUNAN (JANUARI – DESEMBER ${now.getFullYear()})`}
-                  headers={[
-                    { label: 'BULAN', align: 'left' },
-                    { label: 'HARI', align: 'center' },
-                    { label: 'LUNCH REV' },
-                    { label: 'DINNER REV' },
-                    { label: 'TOTAL COVER' },
-                    { label: 'TOTAL REVENUE' },
-                    { label: 'AVG CHECK' },
-                    { label: 'DISCOUNT' },
-                  ]}
-                  rows={yearlySummaryData.map((mo) => ({
-                    key: `dr-yr-${mo.monthName}`,
-                    cells: [
-                      mo.monthName,
-                      mo.count,
-                      formatRupiah(mo.lr),
-                      formatRupiah(mo.dr),
-                      mo.tc.toLocaleString('id-ID'),
-                      formatRupiah(mo.tr),
-                      formatRupiah(mo.tac),
-                      formatRupiah(mo.td),
-                    ],
-                  }))}
-                  footer={[
-                    `TOTAL ${now.getFullYear()}`,
-                    yearlySummaryData.reduce((s, m) => s + m.count, 0),
-                    formatRupiah(yearlySummaryData.reduce((s, m) => s + m.lr, 0)),
-                    formatRupiah(yearlySummaryData.reduce((s, m) => s + m.dr, 0)),
-                    yearlySummaryData.reduce((s, m) => s + m.tc, 0).toLocaleString('id-ID'),
-                    formatRupiah(yearlySummaryData.reduce((s, m) => s + m.tr, 0)),
-                    '-',
-                    formatRupiah(yearlySummaryData.reduce((s, m) => s + m.td, 0)),
-                  ]}
-                />
-                <WeeklyWeekdayWeekendCompareTable
-                  mode="yearly"
-                  records={scopedMenuRecords}
-                  refDate={now}
-                  outletLabel={outletFilter || 'Semua Outlet'}
-                />
-              </>
-            )}
+            {yearlySummaryData && (() => {
+              const yr = now.getFullYear();
+              const prevDecRev = scopedMenuRecords
+                .filter((r) => r.date?.startsWith(`${yr - 1}-12`))
+                .reduce((s, r) => {
+                  const vals = r.vals ?? [];
+                  const cRev = parseNumericInput(vals[11]);
+                  return (
+                    s +
+                    (cRev > 0
+                      ? cRev
+                      : parseNumericInput(vals[1]) + parseNumericInput(vals[4]))
+                  );
+                }, 0);
+              const latestMom = computeLatestActiveMomDelta(
+                yearlySummaryData.map((m) => m.tr),
+                {
+                  prevYearDec: prevDecRev > 0 ? prevDecRev : null,
+                  maxMonthIdx: effectiveToday.getMonth(),
+                },
+              );
+              return (
+                <>
+                  <ReportPeriodTable
+                    title={`REKAP DAILY REVENUE TAHUNAN (JANUARI – DESEMBER ${yr})`}
+                    headers={[
+                      { label: 'BULAN', align: 'left' },
+                      { label: 'HARI', align: 'center' },
+                      { label: 'LUNCH REV' },
+                      { label: 'DINNER REV' },
+                      { label: 'TOTAL COVER' },
+                      { label: 'TOTAL REVENUE' },
+                      { label: 'VS BULAN LALU' },
+                      { label: 'AVG CHECK' },
+                      { label: 'DISCOUNT' },
+                    ]}
+                    rows={yearlySummaryData.map((mo, mIdx) => {
+                      const prevRev =
+                        mIdx === 0
+                          ? prevDecRev > 0
+                            ? prevDecRev
+                            : null
+                          : yearlySummaryData[mIdx - 1].tr;
+                      return {
+                        key: `dr-yr-${mo.monthName}`,
+                        cells: [
+                          mo.monthName,
+                          mo.count,
+                          formatRupiah(mo.lr),
+                          formatRupiah(mo.dr),
+                          mo.tc.toLocaleString('id-ID'),
+                          formatRupiah(mo.tr),
+                          <MomGrowthBadge
+                            key={`dr-mom-${mIdx}`}
+                            current={mo.tr}
+                            previous={prevRev}
+                            isFutureEmpty={mIdx > effectiveToday.getMonth() && mo.tr === 0}
+                            prevLabel={
+                              mIdx === 0
+                                ? `Des ${yr - 1}`
+                                : yearlySummaryData[mIdx - 1].monthName
+                            }
+                          />,
+                          formatRupiah(mo.tac),
+                          formatRupiah(mo.td),
+                        ],
+                      };
+                    })}
+                    footer={[
+                      `TOTAL ${yr}`,
+                      yearlySummaryData.reduce((s, m) => s + m.count, 0),
+                      formatRupiah(yearlySummaryData.reduce((s, m) => s + m.lr, 0)),
+                      formatRupiah(yearlySummaryData.reduce((s, m) => s + m.dr, 0)),
+                      yearlySummaryData.reduce((s, m) => s + m.tc, 0).toLocaleString('id-ID'),
+                      formatRupiah(yearlySummaryData.reduce((s, m) => s + m.tr, 0)),
+                      <span
+                        key="dr-yr-foot-mom"
+                        className={`font-mono font-bold ${getMomColorClass(latestMom.delta)}`}
+                      >
+                        {latestMom.label}
+                      </span>,
+                      '-',
+                      formatRupiah(yearlySummaryData.reduce((s, m) => s + m.td, 0)),
+                    ]}
+                  />
+                  <WeeklyWeekdayWeekendCompareTable
+                    mode="yearly"
+                    records={scopedMenuRecords}
+                    refDate={now}
+                    outletLabel={outletFilter || 'Semua Outlet'}
+                  />
+                </>
+              );
+            })()}
 
             {discountRecapTable && (
               <div
@@ -3877,6 +4269,11 @@ export function ReportView({
                         <th className="px-2.5 py-2.5 text-[#DC2626] whitespace-nowrap">
                           TOTAL DISCOUNT
                         </th>
+                        {discountRecapTable.isYearly && (
+                          <th className="px-2.5 py-2.5 whitespace-nowrap">
+                            VS BULAN LALU
+                          </th>
+                        )}
                       </tr>
                     </thead>
                     <tbody className="font-mono tabular-nums text-slate-900">
@@ -3884,7 +4281,7 @@ export function ReportView({
                         <tr>
                           <td
                             colSpan={
-                              8 +
+                              (discountRecapTable.isYearly ? 9 : 8) +
                               discountRecapTable.bankCols.length +
                               discountRecapTable.backupCols.length
                             }
@@ -4010,6 +4407,29 @@ export function ReportView({
                               <td className="px-2.5 py-2 font-extrabold text-[#DC2626] whitespace-nowrap">
                                 {a.rowTotal > 0 ? formatRupiah(a.rowTotal) : '-'}
                               </td>
+                              {discountRecapTable.isYearly && (
+                                <td className="px-2.5 py-2 text-right whitespace-nowrap">
+                                  <MomGrowthBadge
+                                    current={a.rowTotal}
+                                    previous={
+                                      idx === 0
+                                        ? discountRecapTable.prevDecDiscountTotal > 0
+                                          ? discountRecapTable.prevDecDiscountTotal
+                                          : null
+                                        : discountRecapTable.rows[idx - 1].agg.rowTotal
+                                    }
+                                    invertColor
+                                    isFutureEmpty={
+                                      idx > effectiveToday.getMonth() && a.rowTotal === 0
+                                    }
+                                    prevLabel={
+                                      idx === 0
+                                        ? `Des ${effectiveToday.getFullYear() - 1}`
+                                        : discountRecapTable.rows[idx - 1].label
+                                    }
+                                  />
+                                </td>
+                              )}
                             </tr>
                           );
                         })
@@ -4062,6 +4482,22 @@ export function ReportView({
                         <td className="px-2.5 py-2.5 text-[#FBBF24] whitespace-nowrap">
                           {formatRupiah(discountRecapTable.totals.grandTotal)}
                         </td>
+                        {discountRecapTable.isYearly && (
+                          <td className="px-2.5 py-2.5 text-right whitespace-nowrap text-[#C7D2FE]">
+                            {
+                              computeLatestActiveMomDelta(
+                                discountRecapTable.rows.map((r) => r.agg.rowTotal),
+                                {
+                                  prevYearDec:
+                                    discountRecapTable.prevDecDiscountTotal > 0
+                                      ? discountRecapTable.prevDecDiscountTotal
+                                      : null,
+                                  maxMonthIdx: effectiveToday.getMonth(),
+                                },
+                              ).label
+                            }
+                          </td>
+                        )}
                       </tr>
                     </tfoot>
                   </table>
@@ -5675,7 +6111,17 @@ export function ReportView({
                 return <span className="text-slate-400">-</span>;
               };
 
-              const totalCount = yearlySummaryData.reduce((s, m) => s + m.count, 0);
+              const categoryCols = [
+                { key: 'commodity' as const, label: 'COMMODITY' },
+                { key: 'nonCommodity' as const, label: 'NON COMMODITY' },
+                { key: 'maintenance' as const, label: 'MAINTENANCE' },
+                { key: 'atk' as const, label: 'ATK' },
+                { key: 'asset' as const, label: 'ASSET' },
+                { key: 'casual' as const, label: 'CASUAL' },
+                { key: 'pettyLain' as const, label: 'PETTY CASH LAIN' },
+                { key: 'thirdParty' as const, label: 'THIRD PARTY' },
+              ];
+
               const totalNominal = yearlySummaryData.reduce((s, m) => s + m.nominal, 0);
               const totalMtdRevenue = yearlySummaryData.reduce(
                 (s, m) => s + m.mtdRevenue,
@@ -5685,41 +6131,49 @@ export function ReportView({
                 (s, m) => s + m.nominalBudget,
                 0,
               );
-              const uniqueYearItems = new Set<string>();
-              for (const mo of yearlySummaryData) {
-                for (const nm of mo.itemNames) {
-                  uniqueYearItems.add(nm.toLowerCase());
-                }
-              }
+              const totalByCategory = categoryCols.map((col) =>
+                yearlySummaryData.reduce((s, m) => s + m.catTotals[col.key], 0),
+              );
               const activeMonthPct =
                 yearlySummaryData.find((m) => m.budgetPct !== null)?.budgetPct ?? null;
               const totalBudgetPct =
                 totalMtdRevenue > 0 && totalNominalBudget > 0
                   ? Number(((totalNominalBudget / totalMtdRevenue) * 100).toFixed(2))
                   : activeMonthPct;
+              const yr = now.getFullYear();
+              const prevDecPc = scopedMenuRecords
+                .filter((r) => r.date?.startsWith(`${yr - 1}-12`))
+                .reduce((s, r) => s + parseNumericInput(r.vals?.[2]), 0);
+              const latestPcMom = computeLatestActiveMomDelta(
+                yearlySummaryData.map((m) => m.nominal),
+                {
+                  prevYearDec: prevDecPc > 0 ? prevDecPc : null,
+                  maxMonthIdx: effectiveToday.getMonth(),
+                },
+              );
 
               return (
                 <ReportPeriodTable
-                  title={`REKAP TAHUNAN PATTY CASH (JANUARI – DESEMBER ${now.getFullYear()})`}
+                  title={`REKAP TAHUNAN PATTY CASH (JANUARI – DESEMBER ${yr})`}
                   headers={[
                     { label: 'BULAN', align: 'left' },
                     { label: 'MTD REVENUE' },
-                    { label: 'JUMLAH ITEM', align: 'center' },
-                    { label: 'NAMA ITEM', align: 'left' },
+                    ...categoryCols.map((c) => ({ label: c.label })),
                     { label: 'TOTAL PENGELUARAN' },
+                    { label: 'VS BULAN LALU' },
                     { label: 'NOMINAL BUDGET PATTY CASH' },
                     { label: 'PERFORMANCE VS PERSENTASE BUDGET' },
                   ]}
-                  rows={yearlySummaryData.map((mo) => {
+                  rows={yearlySummaryData.map((mo, mIdx) => {
                     const hasItems = mo.pcItems.length > 0;
                     const rowKey = `pc-yr-${mo.monthName}`;
                     const isExpanded = Boolean(expandedPattyYearMonths[rowKey]);
-                    const itemPreview =
-                      mo.itemNames.length === 0
-                        ? '-'
-                        : mo.itemNames.length <= 2
-                          ? mo.itemNames.join(', ')
-                          : `${mo.itemNames.slice(0, 2).join(', ')} (+${mo.itemNames.length - 2} lainnya)`;
+                    const prevNominal =
+                      mIdx === 0
+                        ? prevDecPc > 0
+                          ? prevDecPc
+                          : null
+                        : yearlySummaryData[mIdx - 1].nominal;
                     const budgetLabel =
                       mo.nominalBudget > 0
                         ? mo.budgetPct !== null
@@ -5743,7 +6197,7 @@ export function ReportView({
                       expandedContent: hasItems ? (
                         <div className="overflow-x-auto rounded-xl border border-indigo-100 bg-white p-2.5">
                           <div className="mb-1.5 text-[10px] font-extrabold tracking-wide text-[#1E2A8A] uppercase">
-                            Detail Item Patty Cash · {mo.monthName} {now.getFullYear()} ({mo.pcItems.length} baris)
+                            Detail Item Patty Cash · {mo.monthName} {yr} ({mo.pcItems.length} baris)
                           </div>
                           <table className="w-full border-collapse text-[11px]">
                             <thead>
@@ -5781,15 +6235,29 @@ export function ReportView({
                       cells: [
                         mo.monthName,
                         mo.mtdRevenue > 0 ? formatRupiah(mo.mtdRevenue) : '-',
-                        mo.count,
-                        <span
-                          key={`${rowKey}-items`}
-                          className="block max-w-[220px] truncate text-slate-700"
-                          title={mo.itemNames.join(', ') || undefined}
-                        >
-                          {itemPreview}
-                        </span>,
+                        ...categoryCols.map((col) => {
+                          const catVal = mo.catTotals[col.key];
+                          return catVal > 0 ? (
+                            formatRupiah(catVal)
+                          ) : (
+                            <span key={`${rowKey}-${col.key}`} className="text-slate-400">
+                              -
+                            </span>
+                          );
+                        }),
                         formatRupiah(mo.nominal),
+                        <MomGrowthBadge
+                          key={`pc-mom-${mIdx}`}
+                          current={mo.nominal}
+                          previous={prevNominal}
+                          invertColor
+                          isFutureEmpty={mIdx > effectiveToday.getMonth() && mo.nominal === 0}
+                          prevLabel={
+                            mIdx === 0
+                              ? `Des ${yr - 1}`
+                              : yearlySummaryData[mIdx - 1].monthName
+                          }
+                        />,
                         budgetLabel,
                         renderPerfVsBudget(
                           mo.nominal,
@@ -5801,13 +6269,18 @@ export function ReportView({
                     };
                   })}
                   footer={[
-                    `TOTAL ${now.getFullYear()}`,
+                    `TOTAL ${yr}`,
                     totalMtdRevenue > 0 ? formatRupiah(totalMtdRevenue) : '-',
-                    totalCount,
-                    uniqueYearItems.size > 0
-                      ? `${uniqueYearItems.size} item unik`
-                      : '-',
+                    ...totalByCategory.map((catSum) =>
+                      catSum > 0 ? formatRupiah(catSum) : '-',
+                    ),
                     formatRupiah(totalNominal),
+                    <span
+                      key="pc-yr-foot-mom"
+                      className={`font-mono font-bold ${getMomColorClass(latestPcMom.delta, true)}`}
+                    >
+                      {latestPcMom.label}
+                    </span>,
                     totalNominalBudget > 0
                       ? totalBudgetPct !== null
                         ? `${formatRupiah(totalNominalBudget)} (${totalBudgetPct.toLocaleString('id-ID', { maximumFractionDigits: 2 })}%)`

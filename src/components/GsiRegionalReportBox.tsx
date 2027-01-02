@@ -19,6 +19,7 @@ import {
   CLOUD_DATA_UPDATED_EVENT,
   syncLocalArrayStoreToCloud,
 } from '../utils/cloudSync';
+import { MomGrowthBadge } from './MomGrowthBadge';
 
 type GsiAreaKey = 'ALL' | 'JAKARTA' | 'TANGERANG' | 'BEKASI';
 type GsiExtraMode = 'NONE' | 'COMPARE' | 'OUTLET';
@@ -584,17 +585,30 @@ export function GsiRegionalReportBox({
   const yearlyBreakdown = useMemo(() => {
     if (dateRange || dateFilter || period !== 'tahunan') return [];
     const yr = String(effectiveToday.getFullYear());
+    const prevDecPrefix = `${effectiveToday.getFullYear() - 1}-12`;
+    const prevDecV2 = records.filter(
+      (r) =>
+        r.menu === 'gsi' &&
+        Boolean(r.matrix?.values) &&
+        r.date?.startsWith(prevDecPrefix),
+    );
+    const prevDecGsi = readDataGsi().filter((x) => x.date?.startsWith(prevDecPrefix));
+    const prevDecSummary = computeCountsSummaryForSubset(prevDecV2, prevDecGsi);
+    const prevDecScore = prevDecSummary.resp > 0 ? prevDecSummary.skor : null;
+
     return MONTH_NAMES_ID.map((monthName, mIdx) => {
       const prefix = `${yr}-${String(mIdx + 1).padStart(2, '0')}`;
       const v2Sub = gsiV2Records.filter((r) => r.date?.startsWith(prefix));
       const gsiSub = dataGsiEntries.filter((x) => x.date?.startsWith(prefix));
       return {
         monthName,
+        monthIdx: mIdx,
+        prevDecScore: mIdx === 0 ? prevDecScore : null,
         ...computeCountsSummaryForSubset(v2Sub, gsiSub),
       };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dateRange, dateFilter, period, effectiveToday, gsiV2Records, dataGsiEntries, outletFilter, effectiveArea]);
+  }, [dateRange, dateFilter, period, effectiveToday, gsiV2Records, dataGsiEntries, records, outletFilter, effectiveArea]);
 
   return (
     <div
@@ -1334,12 +1348,23 @@ export function GsiRegionalReportBox({
                   <th className="px-2 py-2">TOTAL RESPON</th>
                   <th className="px-2 py-2">TOTAL POIN</th>
                   <th className="px-2 py-2">SKOR GSI (%)</th>
+                  <th className="px-2 py-2 whitespace-nowrap">VS BULAN LALU</th>
                   <th className="px-2 py-2">PREDIKAT</th>
                 </tr>
               </thead>
               <tbody className="font-mono tabular-nums">
-                {yearlyBreakdown.map((mo) => {
+                {yearlyBreakdown.map((mo, mIdx) => {
                   const badge = getPredicateBadgeStyle(mo.pred);
+                  const prevScore =
+                    mIdx === 0
+                      ? mo.prevDecScore
+                      : yearlyBreakdown[mIdx - 1].resp > 0
+                        ? yearlyBreakdown[mIdx - 1].skor
+                        : null;
+                  const isFutureEmpty =
+                    effectiveToday.getFullYear() === now.getFullYear() &&
+                    mIdx > effectiveToday.getMonth() &&
+                    mo.resp === 0;
                   return (
                     <tr
                       key={mo.monthName}
@@ -1357,6 +1382,21 @@ export function GsiRegionalReportBox({
                       <td className="px-2 py-2 font-bold text-slate-800">{fmtNum(mo.poin)}</td>
                       <td className="px-2 py-2 font-extrabold text-[#1E2A8A]">
                         {mo.resp > 0 ? `${mo.skor.toFixed(1)}%` : '-'}
+                      </td>
+                      <td className="px-2 py-2 whitespace-nowrap">
+                        <MomGrowthBadge
+                          current={mo.resp > 0 ? mo.skor : 0}
+                          previous={mo.resp > 0 ? prevScore : null}
+                          mode="points"
+                          unit="%"
+                          decimals={1}
+                          isFutureEmpty={isFutureEmpty || mo.resp === 0}
+                          prevLabel={
+                            mIdx === 0
+                              ? `Des ${effectiveToday.getFullYear() - 1}`
+                              : yearlyBreakdown[mIdx - 1].monthName
+                          }
+                        />
                       </td>
                       <td className="px-2 py-2 font-sans">
                         <span

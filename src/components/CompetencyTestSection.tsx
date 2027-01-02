@@ -24,7 +24,8 @@ import {
   DEFAULT_NPD_SEED_MAP,
 } from '../data/npdDefaultDescriptions';
 import { OUTLETS } from '../data/menus';
-import { formatRupiah, getTodayDateISO } from '../utils/analytics';
+import { MONTH_NAMES_ID, formatRupiah, getTodayDateISO } from '../utils/analytics';
+import { MomGrowthBadge } from './MomGrowthBadge';
 import {
   COMPETENCY_MATERI_UPDATED_EVENT,
   getEffectiveMenuDescription,
@@ -87,7 +88,26 @@ interface EvaluableItem {
   photoUrl?: string;
 }
 
-type ReportTab = 'staff' | 'detail';
+type ReportTab = 'staff' | 'monthly' | 'detail';
+
+function formatPeriodLabelID(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  if (!y || !m || m < 1 || m > 12) return ym;
+  return `${MONTH_NAMES_ID[m - 1]} ${y}`;
+}
+
+function formatPeriodShortID(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  if (!y || !m || m < 1 || m > 12) return ym;
+  return `${MONTH_NAMES_ID[m - 1].slice(0, 3)} ${String(y).slice(-2)}`;
+}
+
+function getPrevPeriodKey(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  if (!y || !m) return '';
+  if (m === 1) return `${y - 1}-12`;
+  return `${y}-${String(m - 1).padStart(2, '0')}`;
+}
 
 function normalizeOutlet(outlet?: string): string {
   const trimmed = (outlet ?? '').trim();
@@ -170,6 +190,9 @@ export function CompetencyTestSection({
 
   // Report state
   const [reportTab, setReportTab] = useState<ReportTab>('staff');
+  const [reportPeriod, setReportPeriod] = useState<string>(() =>
+    getTodayDateISO().slice(0, 7),
+  );
   const [reportTestType, setReportTestType] = useState<
     'ALL' | CompetencyTestType
   >('ALL');
@@ -404,7 +427,29 @@ export function CompetencyTestSection({
     return loadCompetencyTestItems(normalizedOutlet);
   }, [isAllOutlets, normalizedOutlet, version]);
 
-  // Summary per Test Type (SOS, NPD Menu Description, Product Knowledge) across all stored items
+  // Available monthly periods from stored test records (always include current month)
+  const availablePeriods = useMemo(() => {
+    const set = new Set<string>([getTodayDateISO().slice(0, 7)]);
+    for (const it of storedItems) {
+      if (it.tanggal && /^\d{4}-\d{2}/.test(it.tanggal)) {
+        set.add(it.tanggal.slice(0, 7));
+      }
+    }
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [storedItems]);
+
+  const effectivePeriod = useMemo(() => {
+    if (availablePeriods.includes(reportPeriod)) return reportPeriod;
+    return availablePeriods[0] ?? getTodayDateISO().slice(0, 7);
+  }, [availablePeriods, reportPeriod]);
+
+  // All items in the selected ranking period (before test type/search filters)
+  const periodStoredItems = useMemo(
+    () => storedItems.filter((it) => (it.tanggal ?? '').startsWith(effectivePeriod)),
+    [storedItems, effectivePeriod],
+  );
+
+  // Summary per Test Type (SOS, NPD Menu Description, Product Knowledge) for selected period
   const testTypeSummary = useMemo(() => {
     const map: Record<
       CompetencyTestType,
@@ -430,7 +475,7 @@ export function CompetencyTestSection({
       'Product Knowledge': 0,
     };
 
-    for (const it of storedItems) {
+    for (const it of periodStoredItems) {
       const bucket = map[it.testType];
       bucket.total += 1;
       scoreSums[it.testType] += it.score;
@@ -445,9 +490,10 @@ export function CompetencyTestSection({
       }
     }
     return map;
-  }, [storedItems]);
+  }, [periodStoredItems]);
 
-  const filteredReportItems = useMemo(() => {
+  // Filtered across ALL months (used to show each staff's monthly progression history)
+  const baseFilteredItems = useMemo(() => {
     const q = reportSearch.trim().toLowerCase();
     return storedItems.filter((it) => {
       if (reportTestType !== 'ALL' && it.testType !== reportTestType) {
@@ -479,10 +525,99 @@ export function CompetencyTestSection({
     npdItemRemarkMap,
   ]);
 
+  // Filtered strictly to selected period (used for Ranking & KPI cards)
+  const filteredReportItems = useMemo(
+    () =>
+      baseFilteredItems.filter((it) =>
+        (it.tanggal ?? '').startsWith(effectivePeriod),
+      ),
+    [baseFilteredItems, effectivePeriod],
+  );
+
+  // Per-period ranking (STRICTLY scoped to effectivePeriod)
   const staffSummary = useMemo(
     () => buildCompetencyStaffSummary(filteredReportItems),
     [filteredReportItems],
   );
+
+  // Full monthly history across all months per staff key (for delta & progression display)
+  const monthlyHistoryData = useMemo(() => {
+    const monthSet = new Set<string>([effectivePeriod]);
+    const staffMeta = new Map<
+      string,
+      { outlet: string; staffName: string; staffRole: string }
+    >();
+    const rawMap = new Map<string, Map<string, number[]>>();
+
+    for (const it of baseFilteredItems) {
+      if (!it.tanggal || !/^\d{4}-\d{2}/.test(it.tanggal)) continue;
+      const ym = it.tanggal.slice(0, 7);
+      monthSet.add(ym);
+      const staffKey = `${it.outlet.toLowerCase()}::${it.staffName.toLowerCase()}`;
+      if (!staffMeta.has(staffKey)) {
+        staffMeta.set(staffKey, {
+          outlet: it.outlet,
+          staffName: it.staffName,
+          staffRole: it.staffRole || '',
+        });
+      } else if (!staffMeta.get(staffKey)!.staffRole && it.staffRole) {
+        staffMeta.get(staffKey)!.staffRole = it.staffRole;
+      }
+      const mMap = rawMap.get(staffKey) ?? new Map<string, number[]>();
+      const scores = mMap.get(ym) ?? [];
+      scores.push(it.score);
+      mMap.set(ym, scores);
+      rawMap.set(staffKey, mMap);
+    }
+
+    const monthsAsc = Array.from(monthSet).sort((a, b) => a.localeCompare(b));
+    const staffMonthMap = new Map<
+      string,
+      Map<string, { avg: number; count: number }>
+    >();
+
+    for (const [staffKey, mMap] of rawMap.entries()) {
+      const avgMap = new Map<string, { avg: number; count: number }>();
+      for (const [ym, scores] of mMap.entries()) {
+        const avg =
+          Math.round(
+            (scores.reduce((s, n) => s + n, 0) / scores.length) * 10,
+          ) / 10;
+        avgMap.set(ym, { avg, count: scores.length });
+      }
+      staffMonthMap.set(staffKey, avgMap);
+    }
+
+    const trendRows = Array.from(staffMeta.entries())
+      .map(([key, meta]) => {
+        const avgMap = staffMonthMap.get(key) ?? new Map();
+        const populated = monthsAsc
+          .filter((ym) => avgMap.has(ym))
+          .map((ym) => ({ ym, ...avgMap.get(ym)! }));
+        const firstAvg = populated.length > 0 ? populated[0].avg : null;
+        const lastAvg =
+          populated.length > 0 ? populated[populated.length - 1].avg : null;
+        return {
+          key,
+          ...meta,
+          avgMap,
+          populated,
+          firstAvg,
+          lastAvg,
+          overallDelta:
+            populated.length >= 2 && firstAvg !== null && lastAvg !== null
+              ? Math.round((lastAvg - firstAvg) * 10) / 10
+              : null,
+        };
+      })
+      .sort(
+        (a, b) =>
+          a.outlet.localeCompare(b.outlet) ||
+          a.staffName.localeCompare(b.staffName),
+      );
+
+    return { monthsAsc, staffMonthMap, trendRows };
+  }, [baseFilteredItems, effectivePeriod]);
 
   const reportStats = useMemo(() => {
     const total = filteredReportItems.length;
@@ -1348,10 +1483,34 @@ export function CompetencyTestSection({
         </div>
       </div>
 
+      {/* Period Ranking Banner + Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#C7D2FE] bg-[#EEF2FF]/70 px-4 py-2.5">
+        <div>
+          <p className="text-xs font-extrabold text-[#1E2A8A]">
+            Periode Ranking: {formatPeriodLabelID(effectivePeriod)}
+          </p>
+          <p className="text-[11px] text-slate-600">
+            Ranking hanya berlaku per periode bulan terpilih. Riwayat hasil tiap bulan tetap ditampilkan untuk menilai peningkatan / penurunan tiap nama.
+          </p>
+        </div>
+        <select
+          value={effectivePeriod}
+          onChange={(e) => setReportPeriod(e.target.value)}
+          aria-label="Pilih periode ranking competency test"
+          className="min-h-[38px] rounded-xl border border-[#C7D2FE] bg-white px-3 py-1.5 text-xs font-extrabold text-[#1E2A8A] shadow-2xs focus:border-[#6C3BFF] focus:outline-none"
+        >
+          {availablePeriods.map((ym) => (
+            <option key={ym} value={ym}>
+              {formatPeriodLabelID(ym)}
+            </option>
+          ))}
+        </select>
+      </div>
+
       {/* Controls */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white p-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl bg-[#F4F5F9] p-1">
+          <div className="inline-flex flex-wrap rounded-xl bg-[#F4F5F9] p-1">
             <button
               type="button"
               onClick={() => setReportTab('staff')}
@@ -1361,7 +1520,18 @@ export function CompetencyTestSection({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Rekap per Staff ({staffSummary.length})
+              Ranking Periode ({staffSummary.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setReportTab('monthly')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-extrabold whitespace-nowrap transition-colors ${
+                reportTab === 'monthly'
+                  ? 'bg-[#1E2A8A] text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Progres Bulanan ({monthlyHistoryData.trendRows.length})
             </button>
             <button
               type="button"
@@ -1384,7 +1554,9 @@ export function CompetencyTestSection({
             aria-label="Filter kategori test"
             className="min-h-[36px] rounded-xl border border-slate-200 bg-[#F4F5F9] px-2.5 py-1.5 text-xs font-bold text-slate-800 focus:border-[#6C3BFF] focus:bg-white focus:outline-none"
           >
-            <option value="ALL">Semua Kategori Test ({storedItems.length})</option>
+            <option value="ALL">
+              Semua Kategori Test ({periodStoredItems.length})
+            </option>
             {COMPETENCY_TEST_TYPES.map((t) => (
               <option key={t} value={t}>
                 {t} ({testTypeSummary[t].total})
@@ -1446,14 +1618,27 @@ export function CompetencyTestSection({
             <div className="p-8 text-center">
               <ClipboardCheck className="mx-auto mb-2 h-8 w-8 text-slate-300" />
               <p className="text-xs font-bold text-slate-600">
-                Belum ada data penilaian Competency Test untuk filter ini.
+                Belum ada data penilaian Competency Test pada periode{' '}
+                {formatPeriodLabelID(effectivePeriod)}.
               </p>
+              {monthlyHistoryData.trendRows.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setReportTab('monthly')}
+                  className="mt-3 rounded-lg bg-[#1E2A8A] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#3B5BDB]"
+                >
+                  Lihat Riwayat Progres Bulanan
+                </button>
+              )}
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[820px] border-collapse text-xs">
+              <table className="w-full min-w-[1040px] border-collapse text-xs">
                 <thead className="bg-slate-50 text-[10px] font-extrabold tracking-wide text-slate-600 uppercase">
                   <tr className="border-b border-slate-200">
+                    <th className="px-3 py-2.5 text-center whitespace-nowrap">
+                      Rank
+                    </th>
                     {isAllOutlets && (
                       <th className="px-4 py-2.5 text-left">Outlet</th>
                     )}
@@ -1468,86 +1653,287 @@ export function CompetencyTestSection({
                       Product Knowledge
                     </th>
                     <th className="px-3 py-2.5 text-center">Total Diuji</th>
-                    <th className="px-3 py-2.5 text-center">Rata-Rata</th>
+                    <th className="px-3 py-2.5 text-center">
+                      Rata-Rata ({formatPeriodShortID(effectivePeriod)})
+                    </th>
+                    <th className="px-3 py-2.5 text-center whitespace-nowrap">
+                      Vs Bulan Lalu
+                    </th>
+                    <th className="px-3 py-2.5 text-left whitespace-nowrap">
+                      Hasil Tiap Bulan
+                    </th>
                     <th className="px-3 py-2.5 text-center">Status</th>
                     <th className="px-4 py-2.5 text-right">Test Terakhir</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {staffSummary.map((s) => (
-                    <tr key={s.key} className="hover:bg-slate-50/70">
+                  {staffSummary.map((s, idx) => {
+                    const rankNum = idx + 1;
+                    const rankCls =
+                      rankNum === 1
+                        ? 'border-amber-300 bg-amber-100 text-amber-900'
+                        : rankNum === 2
+                          ? 'border-slate-300 bg-slate-200 text-slate-800'
+                          : rankNum === 3
+                            ? 'border-orange-300 bg-orange-100 text-orange-900'
+                            : 'border-slate-200 bg-slate-50 text-slate-600';
+                    const avgMap =
+                      monthlyHistoryData.staffMonthMap.get(s.key) ?? new Map();
+                    const prevKey = getPrevPeriodKey(effectivePeriod);
+                    const prevEntry = avgMap.get(prevKey) ?? null;
+                    const historyMonths = monthlyHistoryData.monthsAsc.filter(
+                      (ym) => avgMap.has(ym),
+                    );
+                    return (
+                      <tr key={s.key} className="hover:bg-slate-50/70">
+                        <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                          <span
+                            className={`inline-flex h-6 min-w-[28px] items-center justify-center rounded-md border px-1.5 font-mono text-[11px] font-black ${rankCls}`}
+                          >
+                            #{rankNum}
+                          </span>
+                        </td>
+                        {isAllOutlets && (
+                          <td className="px-4 py-2.5 font-semibold text-slate-600 whitespace-nowrap">
+                            {s.outlet}
+                          </td>
+                        )}
+                        <td className="px-4 py-2.5">
+                          <p className="font-bold text-[#1E2A8A]">{s.staffName}</p>
+                          {s.staffRole && (
+                            <p className="text-[10px] text-slate-500">
+                              {s.staffRole}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-center font-mono tabular-nums">
+                          {s.sosAvg !== null ? (
+                            <div>
+                              <span className="font-black text-emerald-700">
+                                {formatCompetencyScore(s.sosAvg)}
+                              </span>
+                              <span className="block text-[9px] text-slate-400">
+                                ({s.sosCount})
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-slate-300">-</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-center font-mono tabular-nums">
+                          {s.npdAvg !== null ? (
+                            <div>
+                              <span className="font-black text-[#6C3BFF]">
+                                {formatCompetencyScore(s.npdAvg)}
+                              </span>
+                              <span className="block text-[9px] text-slate-400">
+                                ({s.npdCount})
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-slate-300">-</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-center font-mono tabular-nums">
+                          {s.pkAvg !== null ? (
+                            <div>
+                              <span className="font-black text-[#1E2A8A]">
+                                {formatCompetencyScore(s.pkAvg)}
+                              </span>
+                              <span className="block text-[9px] text-slate-400">
+                                ({s.pkCount})
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-slate-300">-</span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-800 tabular-nums">
+                          {s.totalTests}
+                        </td>
+                        <td className="px-3 py-2.5 text-center font-mono font-black text-slate-900 tabular-nums">
+                          {formatCompetencyScore(s.avgScore)}
+                        </td>
+                        <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                          <MomGrowthBadge
+                            current={s.avgScore}
+                            previous={prevEntry ? prevEntry.avg : null}
+                            mode="points"
+                            unit=" pt"
+                            decimals={1}
+                            prevLabel={formatPeriodLabelID(prevKey)}
+                          />
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="flex max-w-[260px] flex-wrap gap-1">
+                            {historyMonths.map((ym) => {
+                              const entry = avgMap.get(ym)!;
+                              const isSelected = ym === effectivePeriod;
+                              return (
+                                <span
+                                  key={`${s.key}-${ym}`}
+                                  title={`${formatPeriodLabelID(ym)}: rata-rata ${formatCompetencyScore(entry.avg)} (${entry.count} tes)`}
+                                  className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold whitespace-nowrap ${
+                                    isSelected
+                                      ? 'bg-[#1E2A8A] text-white'
+                                      : 'border border-slate-200 bg-slate-50 text-slate-700'
+                                  }`}
+                                >
+                                  <span className="font-sans font-semibold opacity-80">
+                                    {formatPeriodShortID(ym)}:
+                                  </span>
+                                  <span>{formatCompetencyScore(entry.avg)}</span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-center whitespace-nowrap">
+                          <span
+                            className={`inline-block rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${getCompetencyStatusBadgeClasses(
+                              s.status,
+                            )}`}
+                          >
+                            {s.status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-right font-mono text-slate-600 whitespace-nowrap">
+                          {formatCompetencyDateID(s.lastDate)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : reportTab === 'monthly' ? (
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          <div className="border-b border-slate-200 bg-slate-50 px-4 py-2.5">
+            <p className="text-xs font-extrabold text-[#1E2A8A]">
+              Progres Hasil Competency Test Tiap Bulan (Non-Ranking)
+            </p>
+            <p className="text-[11px] text-slate-500">
+              Menampilkan skor rata-rata dan selisih naik/turun setiap nama dari bulan ke bulan tanpa menggabungkan ranking lintas periode.
+            </p>
+          </div>
+          {monthlyHistoryData.trendRows.length === 0 ? (
+            <div className="p-8 text-center">
+              <ClipboardCheck className="mx-auto mb-2 h-8 w-8 text-slate-300" />
+              <p className="text-xs font-bold text-slate-600">
+                Belum ada riwayat nilai Competency Test untuk filter ini.
+              </p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[720px] border-collapse text-xs">
+                <thead className="bg-slate-100 text-[10px] font-extrabold tracking-wide text-slate-600 uppercase">
+                  <tr className="border-b border-slate-200">
+                    {isAllOutlets && (
+                      <th className="px-4 py-2.5 text-left whitespace-nowrap">
+                        Outlet
+                      </th>
+                    )}
+                    <th className="px-4 py-2.5 text-left whitespace-nowrap">
+                      Nama Staff
+                    </th>
+                    {monthlyHistoryData.monthsAsc.map((ym) => (
+                      <th
+                        key={`th-mo-${ym}`}
+                        className={`px-3 py-2.5 text-center whitespace-nowrap ${
+                          ym === effectivePeriod
+                            ? 'bg-[#EEF2FF] text-[#1E2A8A]'
+                            : ''
+                        }`}
+                      >
+                        {formatPeriodShortID(ym)}
+                      </th>
+                    ))}
+                    <th className="px-4 py-2.5 text-center whitespace-nowrap">
+                      Tren Awal → Akhir
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {monthlyHistoryData.trendRows.map((row) => (
+                    <tr key={row.key} className="hover:bg-slate-50/70">
                       {isAllOutlets && (
                         <td className="px-4 py-2.5 font-semibold text-slate-600 whitespace-nowrap">
-                          {s.outlet}
+                          {row.outlet}
                         </td>
                       )}
-                      <td className="px-4 py-2.5">
-                        <p className="font-bold text-[#1E2A8A]">{s.staffName}</p>
-                        {s.staffRole && (
+                      <td className="px-4 py-2.5 whitespace-nowrap">
+                        <p className="font-bold text-[#1E2A8A]">
+                          {row.staffName}
+                        </p>
+                        {row.staffRole && (
                           <p className="text-[10px] text-slate-500">
-                            {s.staffRole}
+                            {row.staffRole}
                           </p>
                         )}
                       </td>
-                      <td className="px-3 py-2.5 text-center font-mono tabular-nums">
-                        {s.sosAvg !== null ? (
-                          <div>
-                            <span className="font-black text-emerald-700">
-                              {formatCompetencyScore(s.sosAvg)}
-                            </span>
-                            <span className="block text-[9px] text-slate-400">
-                              ({s.sosCount})
-                            </span>
-                          </div>
+                      {monthlyHistoryData.monthsAsc.map((ym, mIdx) => {
+                        const entry = row.avgMap.get(ym) ?? null;
+                        // Find previous recorded month strictly before ym for this staff
+                        let prevAvg: number | null = null;
+                        let prevYm = '';
+                        for (let p = mIdx - 1; p >= 0; p--) {
+                          const pKey = monthlyHistoryData.monthsAsc[p];
+                          const pEntry = row.avgMap.get(pKey);
+                          if (pEntry) {
+                            prevAvg = pEntry.avg;
+                            prevYm = pKey;
+                            break;
+                          }
+                        }
+                        return (
+                          <td
+                            key={`${row.key}-col-${ym}`}
+                            className={`px-3 py-2.5 text-center font-mono tabular-nums whitespace-nowrap ${
+                              ym === effectivePeriod ? 'bg-[#EEF2FF]/45' : ''
+                            }`}
+                          >
+                            {entry ? (
+                              <div className="inline-flex flex-col items-center gap-0.5">
+                                <span className="font-black text-slate-900">
+                                  {formatCompetencyScore(entry.avg)}
+                                </span>
+                                <span className="text-[9px] text-slate-400">
+                                  ({entry.count} tes)
+                                </span>
+                                {prevAvg !== null && (
+                                  <MomGrowthBadge
+                                    current={entry.avg}
+                                    previous={prevAvg}
+                                    mode="points"
+                                    unit=" pt"
+                                    decimals={1}
+                                    prevLabel={formatPeriodLabelID(prevYm)}
+                                  />
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-slate-300">-</span>
+                            )}
+                          </td>
+                        );
+                      })}
+                      <td className="px-4 py-2.5 text-center whitespace-nowrap">
+                        {row.overallDelta !== null &&
+                        row.firstAvg !== null &&
+                        row.lastAvg !== null ? (
+                          <MomGrowthBadge
+                            current={row.lastAvg}
+                            previous={row.firstAvg}
+                            mode="points"
+                            unit=" pt"
+                            decimals={1}
+                            prevLabel={formatPeriodLabelID(row.populated[0].ym)}
+                          />
                         ) : (
                           <span className="text-slate-300">-</span>
                         )}
-                      </td>
-                      <td className="px-3 py-2.5 text-center font-mono tabular-nums">
-                        {s.npdAvg !== null ? (
-                          <div>
-                            <span className="font-black text-[#6C3BFF]">
-                              {formatCompetencyScore(s.npdAvg)}
-                            </span>
-                            <span className="block text-[9px] text-slate-400">
-                              ({s.npdCount})
-                            </span>
-                          </div>
-                        ) : (
-                          <span className="text-slate-300">-</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 text-center font-mono tabular-nums">
-                        {s.pkAvg !== null ? (
-                          <div>
-                            <span className="font-black text-[#1E2A8A]">
-                              {formatCompetencyScore(s.pkAvg)}
-                            </span>
-                            <span className="block text-[9px] text-slate-400">
-                              ({s.pkCount})
-                            </span>
-                          </div>
-                        ) : (
-                          <span className="text-slate-300">-</span>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-800 tabular-nums">
-                        {s.totalTests}
-                      </td>
-                      <td className="px-3 py-2.5 text-center font-mono font-black text-slate-900 tabular-nums">
-                        {formatCompetencyScore(s.avgScore)}
-                      </td>
-                      <td className="px-3 py-2.5 text-center whitespace-nowrap">
-                        <span
-                          className={`inline-block rounded-md border px-2 py-0.5 text-[10px] font-extrabold ${getCompetencyStatusBadgeClasses(
-                            s.status,
-                          )}`}
-                        >
-                          {s.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-2.5 text-right font-mono text-slate-600 whitespace-nowrap">
-                        {formatCompetencyDateID(s.lastDate)}
                       </td>
                     </tr>
                   ))}

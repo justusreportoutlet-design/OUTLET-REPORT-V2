@@ -24,6 +24,12 @@ import {
   type EyeReportPeriod,
 } from '../utils/analytics';
 import { useCurrentDayDate } from '../utils/useCurrentDayDate';
+import {
+  computeLatestActiveMomDelta,
+  computeMomDelta,
+  formatMomText,
+  getMomColorClass,
+} from './MomGrowthBadge';
 
 export type AnalyticsDetailScope =
   | 'revenue'
@@ -471,33 +477,67 @@ export function AnalyticsDetailModal({
                 />
               )}
 
-              {period === 'tahunan' && (
-                <ModalCategoryTable
-                  title={`REKAP PATTY CASH TAHUNAN (JANUARI – DESEMBER ${now.getFullYear()})`}
-                  columns={['BULAN', 'JUMLAH ITEM', 'TOTAL NOMINAL']}
-                  rows={MONTH_NAMES_ID.map((monthName, mIdx) => {
-                    const prefix = `${now.getFullYear()}-${String(mIdx + 1).padStart(2, '0')}`;
-                    const moItems = pettyRecords.filter((r) => r.date?.startsWith(prefix));
-                    const total = moItems.reduce(
-                      (s, d) => s + parseNumericInput(d.vals?.[2]),
-                      0,
-                    );
-                    return {
-                      key: `pc-yr-${monthName}`,
-                      cells: [
-                        { text: monthName },
-                        { text: moItems.length.toLocaleString('id-ID') },
-                        { text: formatRupiah(total), className: 'font-bold' },
-                      ],
-                    };
-                  })}
-                  totalRow={[
-                    { text: `TOTAL ${now.getFullYear()}` },
-                    { text: pettyRecords.length.toLocaleString('id-ID') },
-                    { text: formatRupiah(periodPattyTotal) },
-                  ]}
-                />
-              )}
+              {period === 'tahunan' && (() => {
+                const yr = now.getFullYear();
+                const prevDecPrefix = `${yr - 1}-12`;
+                const prevDecTotal = scoped
+                  .filter((r) => r.menu === 'pettyCash' && r.date?.startsWith(prevDecPrefix))
+                  .reduce((s, d) => s + parseNumericInput(d.vals?.[2]), 0);
+                const monthly = MONTH_NAMES_ID.map((monthName, mIdx) => {
+                  const prefix = `${yr}-${String(mIdx + 1).padStart(2, '0')}`;
+                  const moItems = pettyRecords.filter((r) => r.date?.startsWith(prefix));
+                  const total = moItems.reduce(
+                    (s, d) => s + parseNumericInput(d.vals?.[2]),
+                    0,
+                  );
+                  return { monthName, count: moItems.length, total };
+                });
+                const latestMom = computeLatestActiveMomDelta(
+                  monthly.map((m) => m.total),
+                  {
+                    prevYearDec: prevDecTotal > 0 ? prevDecTotal : null,
+                    maxMonthIdx: now.getMonth(),
+                  },
+                );
+                return (
+                  <ModalCategoryTable
+                    title={`REKAP PATTY CASH TAHUNAN (JANUARI – DESEMBER ${yr})`}
+                    columns={['BULAN', 'JUMLAH ITEM', 'TOTAL NOMINAL', 'VS BULAN LALU']}
+                    rows={monthly.map((mo, mIdx) => {
+                      const prevVal =
+                        mIdx === 0
+                          ? prevDecTotal > 0
+                            ? prevDecTotal
+                            : null
+                          : monthly[mIdx - 1].total;
+                      const delta = computeMomDelta(mo.total, prevVal, {
+                        isFutureEmpty: mIdx > now.getMonth() && mo.total === 0,
+                      });
+                      return {
+                        key: `pc-yr-${mo.monthName}`,
+                        cells: [
+                          { text: mo.monthName },
+                          { text: mo.count.toLocaleString('id-ID') },
+                          { text: formatRupiah(mo.total), className: 'font-bold' },
+                          {
+                            text: formatMomText(delta),
+                            className: `font-bold ${getMomColorClass(delta, true)}`,
+                          },
+                        ],
+                      };
+                    })}
+                    totalRow={[
+                      { text: `TOTAL ${yr}` },
+                      { text: pettyRecords.length.toLocaleString('id-ID') },
+                      { text: formatRupiah(periodPattyTotal) },
+                      {
+                        text: latestMom.label,
+                        className: getMomColorClass(latestMom.delta, true),
+                      },
+                    ]}
+                  />
+                );
+              })()}
 
               {pettyRecords.length > 0 && (
                 <div className="space-y-1.5">
@@ -1316,44 +1356,82 @@ export function AnalyticsDetailModal({
                 />
               )}
 
-              {period === 'tahunan' && (
-                <ModalCategoryTable
-                  title={`REKAP REVENUE TAHUNAN (JANUARI – DESEMBER ${now.getFullYear()})`}
-                  columns={['BULAN', 'HARI', 'REVENUE', 'PAX', 'TARGET']}
-                  rows={MONTH_NAMES_ID.map((monthName, mIdx) => {
-                    const prefix = `${now.getFullYear()}-${String(mIdx + 1).padStart(2, '0')}`;
-                    const moRecs = dailyRecords.filter((r) => r.date?.startsWith(prefix));
-                    let rev = 0;
-                    let pax = 0;
-                    let tgt = 0;
-                    for (const item of moRecs) {
-                      const vals = item.vals ?? [];
-                      tgt += parseNumericInput(vals[0]);
-                      const cRev = parseNumericInput(vals[11]);
-                      const cPax = parseNumericInput(vals[12]);
-                      rev += cRev > 0 ? cRev : parseNumericInput(vals[1]) + parseNumericInput(vals[4]);
-                      pax += cPax > 0 ? cPax : parseNumericInput(vals[2]) + parseNumericInput(vals[5]);
-                    }
-                    return {
-                      key: `dr-modal-yr-${monthName}`,
-                      cells: [
-                        { text: monthName },
-                        { text: moRecs.length.toLocaleString('id-ID') },
-                        { text: formatRupiah(rev), className: 'font-bold' },
-                        { text: pax.toLocaleString('id-ID') },
-                        { text: formatRupiah(tgt) },
-                      ],
-                    };
-                  })}
-                  totalRow={[
-                    { text: `TOTAL ${now.getFullYear()}` },
-                    { text: dailyRecords.length.toLocaleString('id-ID') },
-                    { text: formatRupiah(dailyTotals.rev) },
-                    { text: dailyTotals.pax.toLocaleString('id-ID') },
-                    { text: formatRupiah(dailyTotals.target) },
-                  ]}
-                />
-              )}
+              {period === 'tahunan' && (() => {
+                const yr = now.getFullYear();
+                const prevDecPrefix = `${yr - 1}-12`;
+                const prevDecRev = scoped
+                  .filter((r) => r.menu === 'dailyRevenue' && r.date?.startsWith(prevDecPrefix))
+                  .reduce((s, item) => {
+                    const vals = item.vals ?? [];
+                    const cRev = parseNumericInput(vals[11]);
+                    return s + (cRev > 0 ? cRev : parseNumericInput(vals[1]) + parseNumericInput(vals[4]));
+                  }, 0);
+                const monthly = MONTH_NAMES_ID.map((monthName, mIdx) => {
+                  const prefix = `${yr}-${String(mIdx + 1).padStart(2, '0')}`;
+                  const moRecs = dailyRecords.filter((r) => r.date?.startsWith(prefix));
+                  let rev = 0;
+                  let pax = 0;
+                  let tgt = 0;
+                  for (const item of moRecs) {
+                    const vals = item.vals ?? [];
+                    tgt += parseNumericInput(vals[0]);
+                    const cRev = parseNumericInput(vals[11]);
+                    const cPax = parseNumericInput(vals[12]);
+                    rev += cRev > 0 ? cRev : parseNumericInput(vals[1]) + parseNumericInput(vals[4]);
+                    pax += cPax > 0 ? cPax : parseNumericInput(vals[2]) + parseNumericInput(vals[5]);
+                  }
+                  return { monthName, count: moRecs.length, rev, pax, tgt };
+                });
+                const latestMom = computeLatestActiveMomDelta(
+                  monthly.map((m) => m.rev),
+                  {
+                    prevYearDec: prevDecRev > 0 ? prevDecRev : null,
+                    maxMonthIdx: now.getMonth(),
+                  },
+                );
+                return (
+                  <ModalCategoryTable
+                    title={`REKAP REVENUE TAHUNAN (JANUARI – DESEMBER ${yr})`}
+                    columns={['BULAN', 'HARI', 'REVENUE', 'VS BULAN LALU', 'PAX', 'TARGET']}
+                    rows={monthly.map((mo, mIdx) => {
+                      const prevVal =
+                        mIdx === 0
+                          ? prevDecRev > 0
+                            ? prevDecRev
+                            : null
+                          : monthly[mIdx - 1].rev;
+                      const delta = computeMomDelta(mo.rev, prevVal, {
+                        isFutureEmpty: mIdx > now.getMonth() && mo.rev === 0,
+                      });
+                      return {
+                        key: `dr-modal-yr-${mo.monthName}`,
+                        cells: [
+                          { text: mo.monthName },
+                          { text: mo.count.toLocaleString('id-ID') },
+                          { text: formatRupiah(mo.rev), className: 'font-bold' },
+                          {
+                            text: formatMomText(delta),
+                            className: `font-bold ${getMomColorClass(delta)}`,
+                          },
+                          { text: mo.pax.toLocaleString('id-ID') },
+                          { text: formatRupiah(mo.tgt) },
+                        ],
+                      };
+                    })}
+                    totalRow={[
+                      { text: `TOTAL ${yr}` },
+                      { text: dailyRecords.length.toLocaleString('id-ID') },
+                      { text: formatRupiah(dailyTotals.rev) },
+                      {
+                        text: latestMom.label,
+                        className: getMomColorClass(latestMom.delta),
+                      },
+                      { text: dailyTotals.pax.toLocaleString('id-ID') },
+                      { text: formatRupiah(dailyTotals.target) },
+                    ]}
+                  />
+                );
+              })()}
 
               {dailyRecords.length === 0 ? (
                 <p className="rounded-xl bg-[#F4F5F9] p-5 text-center text-sm text-slate-500">

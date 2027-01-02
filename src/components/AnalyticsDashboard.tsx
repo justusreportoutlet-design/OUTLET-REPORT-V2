@@ -92,6 +92,7 @@ import { DashboardManagerTableVisitSection } from './DashboardManagerTableVisitS
 import { DashboardManpowerAndCompetencySection } from './DashboardManpowerAndCompetencySection';
 import { DashboardRevenueVsLastMonthChart } from './DashboardRevenueVsLastMonthChart';
 import { MigrationButtonCard } from './MigrationButtonCard';
+import { getManpowerRegularVsCasualCounts } from './ManpowerTableSection';
 
 interface AnalyticsDashboardProps {
   records: SubmissionRecord[];
@@ -206,11 +207,13 @@ export function AnalyticsDashboard({
     window.addEventListener('storage', refreshBudget);
     window.addEventListener('focus', refreshBudget);
     window.addEventListener('overtime-updated', refreshBudget);
+    window.addEventListener('manpower-updated', refreshBudget);
     window.addEventListener(REPORT_FILTER_EVENT, syncDateRange);
     return () => {
       window.removeEventListener('storage', refreshBudget);
       window.removeEventListener('focus', refreshBudget);
       window.removeEventListener('overtime-updated', refreshBudget);
+      window.removeEventListener('manpower-updated', refreshBudget);
       window.removeEventListener(REPORT_FILTER_EVENT, syncDateRange);
     };
   }, []);
@@ -355,6 +358,8 @@ export function AnalyticsDashboard({
       mtdRevByOutlet.set(card.name, card.mtdRev);
     }
 
+    let totalMpAll = 0;
+
     const rows = targetOutlets.map((outletName) => {
       const ot = loadOvertimeSummaryStrict(outletName, effectiveDate);
       const weeks = ot.weeks ?? [];
@@ -366,6 +371,9 @@ export function AnalyticsDashboard({
       const cost = hours * (ot.rate || 0);
       const mtdRev = mtdRevByOutlet.get(outletName) ?? 0;
       const pctVsMtdRev = mtdRev > 0 ? (cost / mtdRev) * 100 : 0;
+      const mpCounts = getManpowerRegularVsCasualCounts(outletName);
+      const totalMp = mpCounts.regular;
+      const avgOvertime = totalMp > 0 ? hours / totalMp : 0;
 
       totalHours += hours;
       serviceHours += svc;
@@ -373,10 +381,13 @@ export function AnalyticsDashboard({
       kitchenHours += kit;
       totalBudget += budget;
       totalCost += cost;
+      totalMpAll += totalMp;
 
       return {
         outletName,
+        totalMp,
         hours,
+        avgOvertime,
         cost,
         budget,
         mtdRev,
@@ -387,10 +398,13 @@ export function AnalyticsDashboard({
     const mtdRevenue = summary.mtdRevenue;
     const percentVsMtdRev = mtdRevenue > 0 ? (totalCost / mtdRevenue) * 100 : 0;
     const budgetVariance = totalBudget - totalCost;
+    const avgOvertimeAll = totalMpAll > 0 ? totalHours / totalMpAll : 0;
 
     return {
       cutOff,
       totalHours,
+      totalMp: totalMpAll,
+      avgOvertime: avgOvertimeAll,
       serviceHours,
       barHours,
       kitchenHours,
@@ -1410,14 +1424,16 @@ export function AnalyticsDashboard({
             <div className="mb-1.5 text-[11px] font-bold tracking-wide text-slate-500 uppercase">
               Rincian Overtime per Outlet
             </div>
-            <table className="w-full min-w-[460px] border-collapse text-xs">
+            <table className="w-full min-w-[640px] border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-200/80 text-[10px] font-bold tracking-wider text-slate-500 uppercase">
                   <th className="py-1.5 pr-2 text-left">Outlet</th>
-                  <th className="px-2 py-1.5 text-right">Jam OT</th>
-                  <th className="px-2 py-1.5 text-right">Biaya OT</th>
-                  <th className="px-2 py-1.5 text-right">MTD Revenue</th>
-                  <th className="py-1.5 pl-2 text-right">% vs MTD Rev</th>
+                  <th className="px-2 py-1.5 text-right whitespace-nowrap">Total MP</th>
+                  <th className="px-2 py-1.5 text-right whitespace-nowrap">Jam OT</th>
+                  <th className="px-2 py-1.5 text-right whitespace-nowrap">Rata&quot; Overtime</th>
+                  <th className="px-2 py-1.5 text-right whitespace-nowrap">Biaya OT</th>
+                  <th className="px-2 py-1.5 text-right whitespace-nowrap">MTD Revenue</th>
+                  <th className="py-1.5 pl-2 text-right whitespace-nowrap">% vs MTD Rev</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1427,7 +1443,13 @@ export function AnalyticsDashboard({
                       {row.outletName}
                     </td>
                     <td className="px-2 py-1.5 text-right font-mono text-slate-700 tabular-nums whitespace-nowrap">
+                      {row.totalMp > 0 ? `${row.totalMp} Org` : '-'}
+                    </td>
+                    <td className="px-2 py-1.5 text-right font-mono text-slate-700 tabular-nums whitespace-nowrap">
                       {row.hours} Jam
+                    </td>
+                    <td className="px-2 py-1.5 text-right font-mono font-semibold text-[#1E2A8A] tabular-nums whitespace-nowrap">
+                      {row.totalMp > 0 ? `${row.avgOvertime.toFixed(1)} Jam` : '-'}
                     </td>
                     <td className="px-2 py-1.5 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
                       {formatRupiah(row.cost)}
@@ -1451,6 +1473,43 @@ export function AnalyticsDashboard({
                   </tr>
                 ))}
               </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-slate-200 bg-slate-50/90 font-mono font-extrabold text-slate-900 tabular-nums">
+                  <td className="py-2 pr-2 text-left font-sans text-[11px] text-[#1E2A8A] uppercase">
+                    Total
+                  </td>
+                  <td className="px-2 py-2 text-right whitespace-nowrap">
+                    {overtimeSummary.totalMp > 0 ? `${overtimeSummary.totalMp} Org` : '-'}
+                  </td>
+                  <td className="px-2 py-2 text-right whitespace-nowrap">
+                    {overtimeSummary.totalHours} Jam
+                  </td>
+                  <td className="px-2 py-2 text-right text-[#1E2A8A] whitespace-nowrap">
+                    {overtimeSummary.totalMp > 0
+                      ? `${overtimeSummary.avgOvertime.toFixed(1)} Jam`
+                      : '-'}
+                  </td>
+                  <td className="px-2 py-2 text-right whitespace-nowrap">
+                    {formatRupiah(overtimeSummary.totalCost)}
+                  </td>
+                  <td className="px-2 py-2 text-right whitespace-nowrap">
+                    {formatRupiah(overtimeSummary.mtdRevenue)}
+                  </td>
+                  <td
+                    className={`py-2 pl-2 text-right whitespace-nowrap ${
+                      overtimeSummary.mtdRevenue <= 0
+                        ? 'text-slate-400'
+                        : overtimeSummary.percentVsMtdRev <= 2
+                          ? 'text-emerald-600'
+                          : overtimeSummary.percentVsMtdRev > 5
+                            ? 'text-rose-600'
+                            : 'text-amber-600'
+                    }`}
+                  >
+                    {overtimeSummary.percentVsMtdRev.toFixed(2)}%
+                  </td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         )}
