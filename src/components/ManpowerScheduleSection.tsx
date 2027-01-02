@@ -16,6 +16,7 @@ import {
   clearManpowerScheduleMonth,
   formatMonthLabelID,
   getCurrentMonthKey,
+  getCutOffPeriodEndBefore26ISO,
   getDaysInMonthInfo,
   getNextCutOff26DateISO,
   getScheduleCodeDef,
@@ -881,9 +882,14 @@ export function ManpowerScheduleSection({
               </div>
 
               <div className="rounded-xl border border-purple-200 bg-purple-50 px-3 py-2 text-[11px] font-medium text-purple-900">
-                Jumlah Man Power pada periode berjalan &amp; bulan sebelumnya{' '}
-                <b>tidak langsung berkurang</b>. Pengurangan Man Power otomatis berlaku mulai
-                tanggal cut off 26 selanjutnya:{' '}
+                Status schedule otomatis terisi <b>R (Resign)</b> dari{' '}
+                <b className="font-mono">{resignModal.resignDate}</b> sampai akhir periode cut
+                off{' '}
+                <b className="font-mono">
+                  {getCutOffPeriodEndBefore26ISO(resignModal.resignDate)}
+                </b>
+                . Jumlah Man Power pada periode berjalan &amp; bulan sebelumnya{' '}
+                <b>tidak langsung berkurang</b>, dan baru berkurang mulai cut off 26:{' '}
                 <b className="font-mono">
                   {getNextCutOff26DateISO(resignModal.resignDate)}
                 </b>

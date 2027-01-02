@@ -208,6 +208,40 @@ export function getNextCutOff26DateISO(resignDateISO: string): string {
   return `${y}-${String(mo).padStart(2, '0')}-26`;
 }
 
+/**
+ * Returns the last calendar date ('YYYY-MM-25') of the cut-off period containing dateISO.
+ * Example: '2027-01-10' -> '2027-01-25', '2027-01-26' -> '2027-02-25', '2026-12-28' -> '2027-01-25'.
+ */
+export function getCutOffPeriodEndBefore26ISO(dateISO: string): string {
+  const next26 = getNextCutOff26DateISO(dateISO);
+  const m = /^(\d{4})-(\d{2})-26$/.exec(next26);
+  if (!m) return dateISO.trim();
+  return `${m[1]}-${m[2]}-25`;
+}
+
+function forEachIsoDateInclusive(
+  startISO: string,
+  endISO: string,
+  cb: (monthKey: string, dayStr: string, isoDate: string) => void,
+): void {
+  const sMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startISO.trim());
+  const eMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(endISO.trim());
+  if (!sMatch || !eMatch) return;
+  const cur = new Date(Number(sMatch[1]), Number(sMatch[2]) - 1, Number(sMatch[3]));
+  const end = new Date(Number(eMatch[1]), Number(eMatch[2]) - 1, Number(eMatch[3]));
+  if (cur > end) return;
+  while (cur <= end) {
+    const y = cur.getFullYear();
+    const m = String(cur.getMonth() + 1).padStart(2, '0');
+    const d = cur.getDate();
+    const mKey = `${y}-${m}`;
+    const dStr = String(d);
+    const iso = `${mKey}-${String(d).padStart(2, '0')}`;
+    cb(mKey, dStr, iso);
+    cur.setDate(cur.getDate() + 1);
+  }
+}
+
 export interface StaffResignRecord {
   staffKey: string;
   staffName: string;
@@ -243,14 +277,13 @@ export function countScheduleAbsenceInRange(
   for (const out of outletsToScan) {
     const store = loadManpowerScheduleStore(out);
     const months = store.months;
-    const seenResignKeys = new Set<string>();
+    const seenResignStaff = new Set<string>();
 
     if (months && typeof months === 'object') {
       const cur = new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate());
       while (cur <= endDt) {
         const mKey = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}`;
         const dayStr = String(cur.getDate());
-        const isoDate = `${mKey}-${String(cur.getDate()).padStart(2, '0')}`;
         const monthMap = months[mKey];
         if (monthMap && typeof monthMap === 'object') {
           for (const [staffKey, staffMap] of Object.entries(monthMap)) {
@@ -261,8 +294,10 @@ export function countScheduleAbsenceInRange(
             else if (isIzinShiftCode(code)) totals.izin += 1;
             else if (isAlfaShiftCode(code)) totals.alfa += 1;
             else if (isResignShiftCode(code)) {
-              totals.resign += 1;
-              seenResignKeys.add(`${staffKey}|${isoDate}`);
+              if (!seenResignStaff.has(staffKey)) {
+                totals.resign += 1;
+                seenResignStaff.add(staffKey);
+              }
             }
           }
         }
@@ -274,10 +309,9 @@ export function countScheduleAbsenceInRange(
       for (const rec of Object.values(store.resigns)) {
         if (!rec || !rec.resignDate) continue;
         if (rec.resignDate < startISO || rec.resignDate > endISO) continue;
-        const rk = `${rec.staffKey}|${rec.resignDate}`;
-        if (!seenResignKeys.has(rk)) {
+        if (!seenResignStaff.has(rec.staffKey)) {
           totals.resign += 1;
-          seenResignKeys.add(rk);
+          seenResignStaff.add(rec.staffKey);
         }
       }
     }
@@ -501,12 +535,28 @@ export function loadManpowerScheduleStore(outlet?: string): ManpowerScheduleStor
     const raw = localStorage.getItem(key);
     if (!raw) return { months: {}, updatedAt: 0 };
     const parsed = JSON.parse(raw) as Partial<ManpowerScheduleStore>;
+    const months: ManpowerScheduleStore['months'] =
+      parsed.months && typeof parsed.months === 'object' ? { ...parsed.months } : {};
+    const resigns =
+      parsed.resigns && typeof parsed.resigns === 'object' ? parsed.resigns : undefined;
+    if (resigns) {
+      for (const rec of Object.values(resigns)) {
+        if (!rec || !rec.staffKey || !rec.resignDate) continue;
+        const cutOffEnd = getCutOffPeriodEndBefore26ISO(rec.resignDate);
+        forEachIsoDateInclusive(rec.resignDate, cutOffEnd, (monthKey, dayStr) => {
+          const monthMap = { ...(months[monthKey] ?? {}) };
+          const staffMap = { ...(monthMap[rec.staffKey] ?? {}) };
+          if (!isResignShiftCode(staffMap[dayStr])) {
+            staffMap[dayStr] = 'R';
+            monthMap[rec.staffKey] = staffMap;
+            months[monthKey] = monthMap;
+          }
+        });
+      }
+    }
     return {
-      months:
-        parsed.months && typeof parsed.months === 'object' ? parsed.months : {},
-      ...(parsed.resigns && typeof parsed.resigns === 'object'
-        ? { resigns: parsed.resigns }
-        : {}),
+      months,
+      ...(resigns ? { resigns } : {}),
       updatedAt: Number(parsed.updatedAt) || 0,
     };
   } catch {
@@ -570,13 +620,46 @@ export function recordStaffResign(params: {
   if (!norm || !staffKey || !m) return;
 
   const resignDate = params.resignDate.trim();
-  const monthKey = `${m[1]}-${m[2]}`;
-  const day = Number(m[3]);
+  const effectiveReduceDate = getNextCutOff26DateISO(resignDate);
+  const cutOffEndDate = getCutOffPeriodEndBefore26ISO(resignDate);
+
   const store = loadManpowerScheduleStore(norm);
-  const monthMap = { ...(store.months[monthKey] ?? {}) };
-  const staffMap = { ...(monthMap[staffKey] ?? {}) };
-  staffMap[String(day)] = 'R';
-  monthMap[staffKey] = staffMap;
+  const nextMonths = { ...store.months };
+
+  const clearResignRange = (startISO: string, endISO: string) => {
+    forEachIsoDateInclusive(startISO, endISO, (monthKey, dayStr) => {
+      const existingMonth = nextMonths[monthKey];
+      if (!existingMonth || !existingMonth[staffKey]) return;
+      if (!isResignShiftCode(existingMonth[staffKey][dayStr])) return;
+      const monthMap = { ...existingMonth };
+      const staffMap = { ...monthMap[staffKey] };
+      delete staffMap[dayStr];
+      if (Object.keys(staffMap).length > 0) {
+        monthMap[staffKey] = staffMap;
+      } else {
+        delete monthMap[staffKey];
+      }
+      nextMonths[monthKey] = monthMap;
+    });
+  };
+
+  // Clear previous resign range if user updates the resign date
+  const prevRec = store.resigns?.[staffKey];
+  if (prevRec?.resignDate) {
+    clearResignRange(
+      prevRec.resignDate,
+      getCutOffPeriodEndBefore26ISO(prevRec.resignDate),
+    );
+  }
+
+  // Mark every day from resignDate through the end of that cut-off period (25th) as 'R'
+  forEachIsoDateInclusive(resignDate, cutOffEndDate, (monthKey, dayStr) => {
+    const monthMap = { ...(nextMonths[monthKey] ?? {}) };
+    const staffMap = { ...(monthMap[staffKey] ?? {}) };
+    staffMap[dayStr] = 'R';
+    monthMap[staffKey] = staffMap;
+    nextMonths[monthKey] = monthMap;
+  });
 
   const nextResigns = { ...(store.resigns ?? {}) };
   nextResigns[staffKey] = {
@@ -585,17 +668,14 @@ export function recordStaffResign(params: {
     ...(params.position ? { position: params.position.trim() } : {}),
     ...(params.department ? { department: params.department.trim() } : {}),
     resignDate,
-    effectiveReduceDate: getNextCutOff26DateISO(resignDate),
+    effectiveReduceDate,
     reason: params.reason.trim() || '-',
     recordedAt: Date.now(),
   };
 
   persistManpowerScheduleStore(norm, {
     ...store,
-    months: {
-      ...store.months,
-      [monthKey]: monthMap,
-    },
+    months: nextMonths,
     resigns: nextResigns,
   });
 }
@@ -612,22 +692,21 @@ export function removeStaffResign(outlet: string, staffNameOrKey: string): void 
   delete nextResigns[staffKey];
 
   const nextMonths = { ...store.months };
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(existing.resignDate);
-  if (m) {
-    const monthKey = `${m[1]}-${m[2]}`;
-    const dayStr = String(Number(m[3]));
-    const monthMap = { ...(nextMonths[monthKey] ?? {}) };
-    const staffMap = { ...(monthMap[staffKey] ?? {}) };
-    if (isResignShiftCode(staffMap[dayStr])) {
-      delete staffMap[dayStr];
-      if (Object.keys(staffMap).length > 0) {
-        monthMap[staffKey] = staffMap;
-      } else {
-        delete monthMap[staffKey];
-      }
-      nextMonths[monthKey] = monthMap;
+  const cutOffEndDate = getCutOffPeriodEndBefore26ISO(existing.resignDate);
+  forEachIsoDateInclusive(existing.resignDate, cutOffEndDate, (monthKey, dayStr) => {
+    const existingMonth = nextMonths[monthKey];
+    if (!existingMonth || !existingMonth[staffKey]) return;
+    if (!isResignShiftCode(existingMonth[staffKey][dayStr])) return;
+    const monthMap = { ...existingMonth };
+    const staffMap = { ...monthMap[staffKey] };
+    delete staffMap[dayStr];
+    if (Object.keys(staffMap).length > 0) {
+      monthMap[staffKey] = staffMap;
+    } else {
+      delete monthMap[staffKey];
     }
-  }
+    nextMonths[monthKey] = monthMap;
+  });
 
   persistManpowerScheduleStore(norm, {
     ...store,
