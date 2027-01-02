@@ -74,6 +74,8 @@ import {
 } from '../utils/cloudSync';
 import {
   getDailyTargetForDate,
+  getGlobalPattyCashPercent,
+  getOutletBudgetSummary,
   loadMtdBudgetForDailyRevenue,
   loadMtdBudgetPeriod,
 } from '../utils/mtdBudgetPeriod';
@@ -177,7 +179,7 @@ function ReportPeriodTable({
     onToggleExpand?: () => void;
     expandedContent?: ReactNode;
   }>;
-  footer: Array<string | number>;
+  footer: Array<ReactNode>;
   headerAction?: ReactNode;
 }) {
   return (
@@ -317,6 +319,9 @@ export function ReportView({
     getReportDateFilter(),
   );
   const [expandedReservasiKeys, setExpandedReservasiKeys] = useState<
+    Record<string, boolean>
+  >({});
+  const [expandedPattyYearMonths, setExpandedPattyYearMonths] = useState<
     Record<string, boolean>
   >({});
   const [resNowMs, setResNowMs] = useState<number>(() => Date.now());
@@ -857,6 +862,11 @@ export function ReportView({
       pettyLain?: number;
       thirdParty?: number;
     }> = [];
+    const monthlyRevMap = new Map<string, number>();
+    const monthlyRevByOutletMap = new Map<string, Map<string, number>>();
+    const activeGlobalPct = isPattyCash
+      ? getGlobalPattyCashPercent(effectiveToday)
+      : null;
     if (isPattyCash) {
       try {
         const raw = localStorage.getItem('data_pettyCash');
@@ -865,7 +875,52 @@ export function ReportView({
       } catch {
         manualPattyRows = [];
       }
+      for (const r of allRecordsForPeriod) {
+        if (r.menu !== 'dailyRevenue' || !r.date?.startsWith(`${yr}-`)) continue;
+        const vals = r.vals ?? [];
+        const lunchRev = parseNumericInput(vals[1]);
+        const dinnerRev = parseNumericInput(vals[4]);
+        const closingRev = parseNumericInput(vals[11]);
+        const rev = closingRev > 0 ? closingRev : lunchRev + dinnerRev;
+        if (rev <= 0) continue;
+        const prefix = r.date.slice(0, 7);
+        monthlyRevMap.set(prefix, (monthlyRevMap.get(prefix) ?? 0) + rev);
+        const oKey = r.outlet?.trim() || 'DEFAULT';
+        const oMap = monthlyRevByOutletMap.get(prefix) ?? new Map<string, number>();
+        oMap.set(oKey, (oMap.get(oKey) ?? 0) + rev);
+        monthlyRevByOutletMap.set(prefix, oMap);
+      }
     }
+
+    const manualColDefs = [
+      { key: 'commodity' as const, label: 'Commodity' },
+      { key: 'nonCommodity' as const, label: 'Non Commodity' },
+      { key: 'maintenance' as const, label: 'Maintenance' },
+      { key: 'atk' as const, label: 'ATK' },
+      { key: 'asset' as const, label: 'Asset' },
+      { key: 'casual' as const, label: 'Casual' },
+      { key: 'pettyLain' as const, label: 'Petty Cash Lain' },
+      { key: 'thirdParty' as const, label: 'Third Party' },
+    ];
+
+    type YearlyPattyItem = {
+      key: string;
+      date: string;
+      outlet: string;
+      category: string;
+      itemName: string;
+      nominal: number;
+      source: 'form' | 'manual';
+    };
+
+    const emptyPattyFields = () => ({
+      mtdRevenue: 0,
+      itemNames: [] as string[],
+      pcItems: [] as YearlyPattyItem[],
+      budgetPct: null as number | null,
+      nominalBudget: 0,
+      usagePct: null as number | null,
+    });
 
     return MONTH_NAMES_ID.map((monthName, mIdx) => {
       const prefix = `${yr}-${String(mIdx + 1).padStart(2, '0')}`;
@@ -913,6 +968,7 @@ export function ReportView({
           stars: [0, 0, 0, 0, 0],
           grTotal: 0,
           grAvg: null as number | null,
+          ...emptyPattyFields(),
         };
       }
       if (isGoogleReview) {
@@ -939,6 +995,7 @@ export function ReportView({
           stars,
           grTotal,
           grAvg: grTotal > 0 ? pts / grTotal : null,
+          ...emptyPattyFields(),
         };
       }
       let nominal =
@@ -947,26 +1004,146 @@ export function ReportView({
           : 0;
       let count = moRecs.length;
       if (isPattyCash) {
+        const pcItems: YearlyPattyItem[] = moRecs.map((r, rIdx) => ({
+          key: `f-${prefix}-${r.ts}-${rIdx}`,
+          date: r.date || prefix,
+          outlet: r.outlet?.trim() || '-',
+          category: r.vals?.[0]?.trim() || '-',
+          itemName: r.vals?.[1]?.trim() || '-',
+          nominal: parseNumericInput(r.vals?.[2]),
+          source: 'form' as const,
+        }));
+        const outletsWithPc = new Set<string>();
+        for (const r of moRecs) {
+          outletsWithPc.add(r.outlet?.trim() || 'DEFAULT');
+        }
+
         const manualMo = manualPattyRows.filter(
           (x) =>
             x.date?.startsWith(prefix) &&
             (!outletFilter || (x.outlet?.trim() || '') === outletFilter),
         );
-        for (const mRow of manualMo) {
-          const sumCols =
-            (Number(mRow.commodity ?? 0) || 0) +
-            (Number(mRow.nonCommodity ?? 0) || 0) +
-            (Number(mRow.maintenance ?? 0) || 0) +
-            (Number(mRow.atk ?? 0) || 0) +
-            (Number(mRow.asset ?? 0) || 0) +
-            (Number(mRow.casual ?? 0) || 0) +
-            (Number(mRow.pettyLain ?? 0) || 0) +
-            (Number(mRow.thirdParty ?? 0) || 0);
+        manualMo.forEach((mRow, mIdx) => {
+          let sumCols = 0;
+          for (const colDef of manualColDefs) {
+            const val = Number(mRow[colDef.key] ?? 0) || 0;
+            if (val > 0) {
+              sumCols += val;
+              pcItems.push({
+                key: `m-${prefix}-${mRow.date ?? ''}-${mIdx}-${colDef.key}`,
+                date: mRow.date || prefix,
+                outlet: mRow.outlet?.trim() || outletFilter || '-',
+                category: colDef.label,
+                itemName: colDef.label,
+                nominal: val,
+                source: 'manual' as const,
+              });
+            }
+          }
           if (sumCols > 0) {
             nominal += sumCols;
             count += 1;
+            outletsWithPc.add(mRow.outlet?.trim() || 'DEFAULT');
+          }
+        });
+
+        pcItems.sort(
+          (a, b) => a.date.localeCompare(b.date) || a.itemName.localeCompare(b.itemName),
+        );
+        const itemNames: string[] = [];
+        const seenItemNames = new Set<string>();
+        for (const it of pcItems) {
+          const nm = it.itemName.trim();
+          if (!nm || nm === '-') continue;
+          const lower = nm.toLowerCase();
+          if (!seenItemNames.has(lower)) {
+            seenItemNames.add(lower);
+            itemNames.push(nm);
           }
         }
+
+        const mtdRevenue = monthlyRevMap.get(prefix) ?? 0;
+        const moRevByOutlet = monthlyRevByOutletMap.get(prefix) ?? new Map<string, number>();
+        const moDate = new Date(Number(yr), mIdx, 1);
+
+        let budgetPct: number | null = null;
+        let nominalBudget = 0;
+        if (outletFilter) {
+          const moPct = getOutletBudgetSummary(outletFilter, moDate).pattyCashPercent;
+          const fallbackPct = getOutletBudgetSummary(
+            outletFilter,
+            effectiveToday,
+          ).pattyCashPercent;
+          const effectivePct = moPct ?? fallbackPct;
+          budgetPct = effectivePct;
+          if (effectivePct !== null) {
+            nominalBudget = Math.round(mtdRevenue * (effectivePct / 100));
+          } else {
+            nominalBudget = mtdRevenue > 0 || nominal > 0 ? 1_500_000 : 0;
+          }
+        } else {
+          const activeOutletKeys = new Set<string>([
+            ...moRevByOutlet.keys(),
+            ...outletsWithPc,
+          ]);
+          const moGlobalPct = getGlobalPattyCashPercent(moDate) ?? activeGlobalPct;
+          if (activeOutletKeys.size === 0) {
+            budgetPct = moGlobalPct;
+            nominalBudget = 0;
+          } else {
+            const pctSet = new Set<number | null>();
+            let hasConfiguredPct = false;
+            let sumBudget = 0;
+            for (const oKey of activeOutletKeys) {
+              const pct =
+                oKey === 'DEFAULT'
+                  ? moGlobalPct
+                  : (getOutletBudgetSummary(oKey, moDate).pattyCashPercent ??
+                    getOutletBudgetSummary(oKey, effectiveToday).pattyCashPercent);
+              pctSet.add(pct);
+              if (pct !== null) {
+                hasConfiguredPct = true;
+                sumBudget += Math.round((moRevByOutlet.get(oKey) ?? 0) * (pct / 100));
+              } else {
+                sumBudget += 1_500_000;
+              }
+            }
+            nominalBudget = sumBudget;
+            const nonNullPcts = Array.from(pctSet).filter(
+              (v): v is number => v !== null,
+            );
+            if (nonNullPcts.length === 1 && !pctSet.has(null)) {
+              budgetPct = nonNullPcts[0];
+            } else if (hasConfiguredPct && mtdRevenue > 0) {
+              budgetPct = Number(((sumBudget / mtdRevenue) * 100).toFixed(2));
+            } else {
+              budgetPct = moGlobalPct;
+            }
+          }
+        }
+
+        const usagePct = mtdRevenue > 0 ? (nominal / mtdRevenue) * 100 : null;
+
+        return {
+          monthName,
+          count,
+          lr: 0,
+          dr: 0,
+          tc: 0,
+          tr: 0,
+          tac: 0,
+          td: 0,
+          nominal,
+          stars: [0, 0, 0, 0, 0],
+          grTotal: 0,
+          grAvg: null as number | null,
+          mtdRevenue,
+          itemNames,
+          pcItems,
+          budgetPct,
+          nominalBudget,
+          usagePct,
+        };
       }
       return {
         monthName,
@@ -981,9 +1158,10 @@ export function ReportView({
         stars: [0, 0, 0, 0, 0],
         grTotal: 0,
         grAvg: null as number | null,
+        ...emptyPattyFields(),
       };
     });
-  }, [dateRange, dateFilter, period, effectiveToday, filteredRecords, isDailyRevenue, isGoogleReview, isPattyCash, menu.fields, outletFilter]);
+  }, [dateRange, dateFilter, period, effectiveToday, filteredRecords, allRecordsForPeriod, isDailyRevenue, isGoogleReview, isPattyCash, menu.fields, outletFilter]);
 
   const dailyDateSummaryData = useMemo(() => {
     if (dateRange || dateFilter || (period !== 'harian' && period !== 'bulanan')) {
@@ -5443,29 +5621,208 @@ export function ReportView({
               now={now}
             />
 
-            {yearlySummaryData && (
-              <ReportPeriodTable
-                title={`REKAP TAHUNAN PATTY CASH (JANUARI – DESEMBER ${now.getFullYear()})`}
-                headers={[
-                  { label: 'BULAN', align: 'left' },
-                  { label: 'JUMLAH ITEM', align: 'center' },
-                  { label: 'TOTAL PENGELUARAN' },
-                ]}
-                rows={yearlySummaryData.map((mo) => ({
-                  key: `pc-yr-${mo.monthName}`,
-                  cells: [
-                    mo.monthName,
-                    mo.count,
-                    formatRupiah(mo.nominal),
-                  ],
-                }))}
-                footer={[
-                  `TOTAL ${now.getFullYear()}`,
-                  yearlySummaryData.reduce((s, m) => s + m.count, 0),
-                  formatRupiah(yearlySummaryData.reduce((s, m) => s + m.nominal, 0)),
-                ]}
-              />
-            )}
+            {yearlySummaryData && (() => {
+              const fmtPctId = (val: number) =>
+                `${val.toLocaleString('id-ID', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}%`;
+              const renderPerfVsBudget = (
+                expense: number,
+                revenue: number,
+                budgetNominal: number,
+                budgetPct: number | null,
+              ) => {
+                if (revenue > 0) {
+                  const actualPct = (expense / revenue) * 100;
+                  if (budgetPct !== null && budgetPct > 0) {
+                    const diff = actualPct - budgetPct;
+                    const diffLabel = `${diff > 0 ? '+' : ''}${fmtPctId(diff)}`;
+                    const colorCls =
+                      actualPct <= budgetPct
+                        ? 'text-emerald-700'
+                        : actualPct <= budgetPct * 1.2
+                          ? 'text-amber-700'
+                          : 'text-rose-700';
+                    const targetLabel = `${budgetPct.toLocaleString('id-ID', {
+                      maximumFractionDigits: 2,
+                    })}%`;
+                    return (
+                      <span
+                        className={`font-bold ${colorCls}`}
+                        title={`Realisasi ${fmtPctId(actualPct)} dari revenue vs Target ${targetLabel} (selisih ${diffLabel})`}
+                      >
+                        {fmtPctId(actualPct)} vs {targetLabel} ({diffLabel})
+                      </span>
+                    );
+                  }
+                  return (
+                    <span className="font-bold text-slate-700">
+                      {fmtPctId(actualPct)}
+                    </span>
+                  );
+                }
+                if (expense > 0 && budgetNominal > 0) {
+                  const ratioPct = (expense / budgetNominal) * 100;
+                  const colorCls =
+                    ratioPct <= 100 ? 'text-emerald-700' : 'text-rose-700';
+                  return (
+                    <span className={`font-bold ${colorCls}`}>
+                      {fmtPctId(ratioPct)} Budget
+                    </span>
+                  );
+                }
+                return <span className="text-slate-400">-</span>;
+              };
+
+              const totalCount = yearlySummaryData.reduce((s, m) => s + m.count, 0);
+              const totalNominal = yearlySummaryData.reduce((s, m) => s + m.nominal, 0);
+              const totalMtdRevenue = yearlySummaryData.reduce(
+                (s, m) => s + m.mtdRevenue,
+                0,
+              );
+              const totalNominalBudget = yearlySummaryData.reduce(
+                (s, m) => s + m.nominalBudget,
+                0,
+              );
+              const uniqueYearItems = new Set<string>();
+              for (const mo of yearlySummaryData) {
+                for (const nm of mo.itemNames) {
+                  uniqueYearItems.add(nm.toLowerCase());
+                }
+              }
+              const activeMonthPct =
+                yearlySummaryData.find((m) => m.budgetPct !== null)?.budgetPct ?? null;
+              const totalBudgetPct =
+                totalMtdRevenue > 0 && totalNominalBudget > 0
+                  ? Number(((totalNominalBudget / totalMtdRevenue) * 100).toFixed(2))
+                  : activeMonthPct;
+
+              return (
+                <ReportPeriodTable
+                  title={`REKAP TAHUNAN PATTY CASH (JANUARI – DESEMBER ${now.getFullYear()})`}
+                  headers={[
+                    { label: 'BULAN', align: 'left' },
+                    { label: 'MTD REVENUE' },
+                    { label: 'JUMLAH ITEM', align: 'center' },
+                    { label: 'NAMA ITEM', align: 'left' },
+                    { label: 'TOTAL PENGELUARAN' },
+                    { label: 'NOMINAL BUDGET PATTY CASH' },
+                    { label: 'PERFORMANCE VS PERSENTASE BUDGET' },
+                  ]}
+                  rows={yearlySummaryData.map((mo) => {
+                    const hasItems = mo.pcItems.length > 0;
+                    const rowKey = `pc-yr-${mo.monthName}`;
+                    const isExpanded = Boolean(expandedPattyYearMonths[rowKey]);
+                    const itemPreview =
+                      mo.itemNames.length === 0
+                        ? '-'
+                        : mo.itemNames.length <= 2
+                          ? mo.itemNames.join(', ')
+                          : `${mo.itemNames.slice(0, 2).join(', ')} (+${mo.itemNames.length - 2} lainnya)`;
+                    const budgetLabel =
+                      mo.nominalBudget > 0
+                        ? mo.budgetPct !== null
+                          ? `${formatRupiah(mo.nominalBudget)} (${mo.budgetPct.toLocaleString('id-ID', { maximumFractionDigits: 2 })}%)`
+                          : formatRupiah(mo.nominalBudget)
+                        : mo.budgetPct !== null
+                          ? `Rp 0 (${mo.budgetPct.toLocaleString('id-ID', { maximumFractionDigits: 2 })}%)`
+                          : '-';
+
+                    return {
+                      key: rowKey,
+                      expandable: hasItems,
+                      expanded: isExpanded,
+                      onToggleExpand: hasItems
+                        ? () =>
+                            setExpandedPattyYearMonths((prev) => ({
+                              ...prev,
+                              [rowKey]: !prev[rowKey],
+                            }))
+                        : undefined,
+                      expandedContent: hasItems ? (
+                        <div className="overflow-x-auto rounded-xl border border-indigo-100 bg-white p-2.5">
+                          <div className="mb-1.5 text-[10px] font-extrabold tracking-wide text-[#1E2A8A] uppercase">
+                            Detail Item Patty Cash · {mo.monthName} {now.getFullYear()} ({mo.pcItems.length} baris)
+                          </div>
+                          <table className="w-full border-collapse text-[11px]">
+                            <thead>
+                              <tr className="bg-[#EEF2FF] text-[10px] font-bold text-[#1E2A8A]">
+                                <th className="px-2 py-1.5 text-left whitespace-nowrap">TANGGAL</th>
+                                <th className="px-2 py-1.5 text-left whitespace-nowrap">OUTLET</th>
+                                <th className="px-2 py-1.5 text-left whitespace-nowrap">KATEGORI</th>
+                                <th className="px-2 py-1.5 text-left whitespace-nowrap">NAMA ITEM</th>
+                                <th className="px-2 py-1.5 text-right whitespace-nowrap">NOMINAL</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 font-mono tabular-nums text-slate-800">
+                              {mo.pcItems.map((it) => (
+                                <tr key={it.key}>
+                                  <td className="px-2 py-1 text-left whitespace-nowrap">{it.date}</td>
+                                  <td className="px-2 py-1 text-left font-sans whitespace-nowrap">{it.outlet}</td>
+                                  <td className="px-2 py-1 text-left font-sans whitespace-nowrap">{it.category}</td>
+                                  <td className="px-2 py-1 text-left font-sans font-semibold whitespace-nowrap">
+                                    {it.itemName}
+                                    {it.source === 'manual' && (
+                                      <span className="ml-1.5 rounded bg-slate-100 px-1 py-0.5 text-[9px] font-bold text-slate-500">
+                                        Manual
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="px-2 py-1 text-right font-bold whitespace-nowrap">
+                                    {formatRupiah(it.nominal)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : undefined,
+                      cells: [
+                        mo.monthName,
+                        mo.mtdRevenue > 0 ? formatRupiah(mo.mtdRevenue) : '-',
+                        mo.count,
+                        <span
+                          key={`${rowKey}-items`}
+                          className="block max-w-[220px] truncate text-slate-700"
+                          title={mo.itemNames.join(', ') || undefined}
+                        >
+                          {itemPreview}
+                        </span>,
+                        formatRupiah(mo.nominal),
+                        budgetLabel,
+                        renderPerfVsBudget(
+                          mo.nominal,
+                          mo.mtdRevenue,
+                          mo.nominalBudget,
+                          mo.budgetPct,
+                        ),
+                      ],
+                    };
+                  })}
+                  footer={[
+                    `TOTAL ${now.getFullYear()}`,
+                    totalMtdRevenue > 0 ? formatRupiah(totalMtdRevenue) : '-',
+                    totalCount,
+                    uniqueYearItems.size > 0
+                      ? `${uniqueYearItems.size} item unik`
+                      : '-',
+                    formatRupiah(totalNominal),
+                    totalNominalBudget > 0
+                      ? totalBudgetPct !== null
+                        ? `${formatRupiah(totalNominalBudget)} (${totalBudgetPct.toLocaleString('id-ID', { maximumFractionDigits: 2 })}%)`
+                        : formatRupiah(totalNominalBudget)
+                      : '-',
+                    renderPerfVsBudget(
+                      totalNominal,
+                      totalMtdRevenue,
+                      totalNominalBudget,
+                      totalBudgetPct,
+                    ),
+                  ]}
+                />
+              );
+            })()}
 
             <ReportPeriodTable
               title="PATTY CASH PER OUTLET"
